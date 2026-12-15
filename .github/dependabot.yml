@@ -4,28 +4,31 @@
 # 收编 PR #2–#5/#12 时把账还完，这里把口径固化：
 #   * `interval: monthly` —— 一个月来一次；
 #   * 顶层 `groups` 每生态一张打包 PR（"一个个报"的根因就是每个依赖一张）；
-#   * `open-pull-requests-limit: 5` —— 就算有积压也别堆成山。
+#   * `open-pull-requests-limit` —— 平时 5，积压也别堆成山。
+#
+# 2026-12-15 起项目暂缓开发：三个生态的 limit 一并置 0（GitHub 文档认可的临时停法），
+# Dependabot 不再开新 PR。恢复时把下面三处 0 改回 5 即可，其余配置原样保留。
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /requirements
     schedule:
       interval: monthly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     groups:
       - pip-all
   - package-ecosystem: npm
     directory: /shell
     schedule:
       interval: monthly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     groups:
       - shell-npm
   - package-ecosystem: npm
     directory: /frontend
     schedule:
       interval: monthly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     groups:
       - frontend-npm
 groups:
