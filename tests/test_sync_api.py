@@ -404,6 +404,177 @@ def test_apply_sends_only_what_was_chosen_and_audits_no_text(
     assert "用户住在上海" not in audit and SECRET not in audit
 
 
+def test_apply_and_pull_flag_partial_when_some_items_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """部分失败要给顶层 `partial` 旗标，别让调用方只靠 errors 的条数去猜（报告 P0-3）。
+
+    三个方向都验：apply（对面回的旧形状没有 `partial`，本机按 errors 自己算）、
+    pull（本机导入有失败）、import（对面那台自己回 `partial`）。
+    """
+    from rolecard_agent.core import memory as mem
+
+    client = _app(tmp_path, monkeypatch)
+    with client:
+        conn = client.app.state.ctx.conn
+        mem.add_item(conn, bucket=mem.GLOBAL_BUCKET, text="要推出去的一条", user_id="local-user")
+        conn.commit()
+        mine = client.get("/api/sync/inventory").json()["items"]
+        memory = next(row for row in mine if row["kind"] == "memory")
+        theirs = [dict(memory, hash="8" * 16, preview="对面也有一份")]
+        monkeypatch.setattr(
+            "httpx.get",
+            lambda url, **kw: type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": staticmethod(lambda: {"items": theirs, "skipped": []}),
+                },
+            )(),
+        )
+
+        # 1) 对面是旧版：响应里没有 `partial`，只有一条错误 —— 本机必须自己算出来。
+        monkeypatch.setattr(
+            "httpx.post",
+            lambda url, **kw: type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": staticmethod(
+                        lambda: {
+                            "written": {},
+                            "skipped": {},
+                            "errors": [{"kind": "memory", "ident": "x", "error": "对面没收下"}],
+                        }
+                    ),
+                },
+            )(),
+        )
+        out = client.post(
+            "/api/sync/apply",
+            json={
+                "base_url": "http://cloud.test:8123",
+                "user": "local-user",
+                "secret": SECRET,
+                "kinds": ["memory"],
+                "mode": "merge",
+                "resolutions": {f"memory:{memory['ident']}": "mine"},
+            },
+        ).json()
+        assert out["partial"] is True, f"apply 部分失败却没报 partial：{out}"
+        assert out["remote"]["errors"], out
+
+        # 2) 全成功：partial 必须是 false（否则这个旗标永远亮着，等于没有）
+        monkeypatch.setattr(
+            "httpx.post",
+            lambda url, **kw: type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": staticmethod(
+                        lambda: {"written": {"memory": 1}, "skipped": {}, "errors": []}
+                    ),
+                },
+            )(),
+        )
+        clean = client.post(
+            "/api/sync/apply",
+            json={
+                "base_url": "http://cloud.test:8123",
+                "user": "local-user",
+                "secret": SECRET,
+                "kinds": ["memory"],
+                "mode": "merge",
+                "resolutions": {f"memory:{memory['ident']}": "mine"},
+            },
+        ).json()
+        assert clean["partial"] is False, f"全成功却报 partial：{clean}"
+
+        # 3) import 端点自己：一条必失败（importance 不是数字）
+        res = client.post(
+            "/api/sync/import",
+            json={
+                "items": [
+                    {
+                        "kind": "memory",
+                        "ident": "uid-bad-1",
+                        "payload": {"text": "这条会失败", "importance": "不是数字"},
+                    },
+                    {
+                        "kind": "memory",
+                        "ident": "uid-good-1",
+                        "payload": {"text": "这条能写进去", "role_id": ""},
+                    },
+                ]
+            },
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["partial"] is True, f"import 部分失败却没报 partial：{body}"
+        assert body["written"].get("memory") == 1 and body["errors"], body
+
+        # 4) pull：对面交来一条必失败的载荷（importance 不是数字）⇒ 本机 partial
+        monkeypatch.setattr(
+            "httpx.get",
+            lambda url, **kw: type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": staticmethod(
+                        lambda: {
+                            "items": [
+                                {
+                                    "kind": "memory",
+                                    "ident": "uid-remote-bad",
+                                    "hash": "d" * 16,
+                                    "preview": "对面那条",
+                                }
+                            ],
+                            "skipped": [],
+                        }
+                    ),
+                },
+            )(),
+        )
+        monkeypatch.setattr(
+            "httpx.post",
+            lambda url, **kw: type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": staticmethod(
+                        lambda: {
+                            "items": [
+                                {
+                                    "kind": "memory",
+                                    "ident": "uid-remote-bad",
+                                    "payload": {"text": "这条会失败", "importance": "不是数字"},
+                                }
+                            ],
+                            "absent": 0,
+                        }
+                    ),
+                },
+            )(),
+        )
+        pulled = client.post(
+            "/api/sync/pull",
+            json={
+                "base_url": "http://cloud.test:8123",
+                "user": "local-user",
+                "secret": SECRET,
+                "kinds": ["memory"],
+            },
+        ).json()
+        assert pulled["partial"] is True, f"pull 部分失败却没报 partial：{pulled}"
+        assert pulled["local"]["errors"], pulled
+
+
 # -- 下行（pull）与批量载荷出口（export）----------------------------------------------
 
 

@@ -104,6 +104,8 @@ export interface ApplyResult {
   mode: UploadMode;
   kinds: SyncKind[];
   conflicts_left: number;
+  /** 有条目没写进去（对面有拒收）。与 `remote.errors` 说的是同一件事，取其一即可。 */
+  partial?: boolean;
   remote: {
     written?: Record<string, number>;
     skipped?: Record<string, number>;
@@ -124,6 +126,8 @@ export function canKeepBoth(kind: SyncKind): boolean {
 export interface PullResult {
   pulled: number;
   conflicts_left: number;
+  /** 有条目没写进去（本机导入有拒收）。与 `local.errors` 说的是同一件事，取其一即可。 */
+  partial?: boolean;
   local: {
     written?: Record<string, number>;
     skipped?: Record<string, number>;
@@ -142,6 +146,8 @@ export interface ReconcileResult {
   pushed: number;
   pulled: number;
   written: { remote?: Record<string, number>; local?: Record<string, number> };
+  /** 有条目没写进去（远端或本机）。后端 `errors` 两格的并集。 */
+  partial?: boolean;
   left_for_human: LeftConflict[];
 }
 

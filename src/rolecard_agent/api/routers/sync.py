@@ -308,7 +308,15 @@ def post_import(
             "errors": len(outcome.errors),
         },
     )
-    return {**outcome.as_dict(), "cleared": outcome.cleared}
+    return {
+        **outcome.as_dict(),
+        "cleared": outcome.cleared,
+        # 2026-12-22（报告 P0-3）：有条目没写进去时，状态码仍是 200（那是 per-item 语义：
+        # 写进去的留下、失败的记进 errors），但调用方不该只能靠 errors 的条数去猜。
+        # 选顶层旗标而不是 207：前端 `toLocal` 把非 2xx 一律抛异常，换状态码要连带改
+        # 前端那条错误路径；而"部分成"不是失败，不该被画成失败。
+        "partial": bool(outcome.errors),
+    }
 
 
 MODES = ("merge", "append", "replace")
@@ -492,6 +500,10 @@ def post_apply(
         "kinds": kinds,
         "remote": written,
         "conflicts_left": len(result.conflicts),
+        # 2026-12-22（报告 P0-3）：对面有条目没收下时给一个顶层旗标，别让调用方只靠
+        # `remote.errors` 的条数去猜。对面那台若还停在旧版（响应里没有这个键），这里
+        # 按 errors 自己算一遍 —— 两个信号说的是同一件事，取并集。
+        "partial": bool(written.get("partial")) or error_count > 0,
     }
 
 
@@ -617,7 +629,13 @@ def post_pull(
             "errors": len(applied["errors"]),
         },
     )
-    return {"pulled": len(rows), "local": applied, "conflicts_left": len(result.conflicts)}
+    return {
+        "pulled": len(rows),
+        "local": applied,
+        "conflicts_left": len(result.conflicts),
+        # 2026-12-22（报告 P0-3）：同 `post_apply` —— 有条目没写进去时给顶层旗标。
+        "partial": bool(applied.get("errors")),
+    }
 
 
 class ReconcileBody(TargetBody):
@@ -690,6 +708,8 @@ def post_reconcile(
             "remote": remote_out.get("errors") or [],
             "local": local_out["errors"],
         },
+        # 2026-12-22（报告 P0-3）：与 apply / pull 同一个顶层旗标，三处口径一致。
+        "partial": bool(remote_out.get("errors")) or bool(local_out["errors"]),
         "left_for_human": [
             {
                 "kind": c.kind,
