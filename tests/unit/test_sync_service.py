@@ -398,6 +398,75 @@ def test_imported_thread_rows_do_not_commit_when_the_caller_owns_the_txn(
     assert _count(conn, "session_thread", thread_id="s_mine") == 1
 
 
+def test_thread_metadata_and_checkpoints_come_from_one_source(
+    conn: sqlite3.Connection, data_root: Path
+) -> None:
+    """判归属、写会话行、换检查点必须在**同一个临界区**（报告 P0-2）。
+
+    从前只有 `update_state` 在锁里，判归属与写会话行在锁外 —— 存在这个窗口：
+    判归属读到"这一行是我的"，主线程改成别人，导入方醒来后覆盖检查点。
+    同一 `thread_id` 的元数据与消息就可能来自两个不同来源。
+
+    构造：主线程持锁 → 导入方卡在锁上 → 主线程改归属为 `thief` → 放锁。
+    导入方醒来后必须读到 `thief`、报 `foreign`，`graph.calls` 为空。
+
+    局限（如实写）：这条用例无法通过外部并发稳定区分"锁包 SELECT+INSERT"与
+    "锁只包 update_state" 两种代码形状 —— 导入方在锁外读到 `thief` 后，两种形状
+    都报 `foreign`。真正的旧 bug 要求 SELECT 在归属改变前执行、写入在改变后执行，
+    这个时序无法用外部线程插入精确复现。所以这条用例守的是**新语义**（归属变更后
+    检查点一个字节都不动），不是"能捕获回退到旧锁形状"。那条锁形状本身由代码审阅
+    和 `update_imported_thread` 的 `rowcount` 判据兜底。
+    """
+    import threading
+    import time
+
+    from rolecard_agent.core.common.thread_locks import thread_write
+    from rolecard_agent.features import sync as sync_lib
+
+    tid = "s_race"
+    conn.execute(
+        "INSERT INTO session_thread (thread_id, user_id, current_role_id, tool_epoch) "
+        "VALUES (?, ?, 'girl', 1)",
+        (tid, DEFAULT_USER_ID),
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO app_user (user_id, tenant_id, display_name) "
+        "VALUES ('thief', 'local', '抢走的那个')"
+    )
+    conn.commit()
+
+    graph = _RecordingGraph()
+    out: dict[str, Any] = {}
+
+    def _importer() -> None:
+        out["result"] = sync_lib.apply_import(
+            conn,
+            user_id=DEFAULT_USER_ID,
+            graph=graph,
+            settings=None,
+            items=[_imported_thread(tid)],
+        )
+
+    with thread_write(tid):
+        worker = threading.Thread(target=_importer)
+        worker.start()
+        time.sleep(0.2)
+        assert worker.is_alive(), "导入方没在等锁 —— 这个窗口没造出来，用例在空转"
+        conn.execute("UPDATE session_thread SET user_id = 'thief' WHERE thread_id = ?", (tid,))
+        conn.commit()
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "导入方没能在放锁之后跑完"
+
+    result = out["result"]
+    assert result["written"].get("thread", 0) == 0, f"别人的会话被当成自己的导入了：{result}"
+    assert result["errors"] and result["errors"][0]["error"] == "这条身份已经属于别人", result
+    assert graph.calls == [], "归属已不归我，检查点却仍被整段覆盖了（元数据与消息来自两个来源）"
+    owner = conn.execute(
+        "SELECT user_id FROM session_thread WHERE thread_id = ?", (tid,)
+    ).fetchone()
+    assert owner is not None and owner["user_id"] == "thief", "别人的会话行被改写了"
+
+
 def _imported_packages(module: Any) -> set[str]:
     """这个模块 import 到的 `rolecard_agent.<pkg>` 里的那些 `<pkg>`。"""
     tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))

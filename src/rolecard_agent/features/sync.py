@@ -563,6 +563,13 @@ def _write_thread(
     从前这两条路各自提交，导入进行到一半失败时 `run_import` 的 rollback 收不回来
     （2026-12-21，`docs/架构优化评审报告.md` P0-1）。检查点那半边不受影响 ——
     langgraph 的 saver 在同一个连接上自己提交，这一格由删前备份 + 失败补偿兜底。
+
+    **判归属、写会话行、换检查点三步在同一个 `thread_write` 里**（2026-12-22，报告 P0-2）：
+    从前只有第三步在锁里，于是存在这样的窗口 —— 判归属时这一行不属于我，写入时它已经
+    属于别人（或反过来），而检查点整段替换是**无条件覆盖**。同一 `thread_id` 的元数据与
+    消息就可能来自两个不同来源。锁序与其余写检查点的口子一致（`sessions.py` 的编辑、
+    `session_service.delete_everywhere`、`proactive` 的投递都是"先拿锁再写检查点"），
+    saver 自己那把全局锁始终在后，没有反向路径。
     """
     from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
     from langgraph.graph.message import REMOVE_ALL_MESSAGES
@@ -570,16 +577,6 @@ def _write_thread(
     from rolecard_agent.core.agent.graph import build_graph_config
 
     tid = str(payload["thread_id"])
-    row = conn.execute("SELECT user_id FROM session_thread WHERE thread_id = ?", (tid,)).fetchone()
-    if row is not None and str(row["user_id"]) != user_id:
-        return "foreign"
-    if row is None:
-        insert_imported_thread(conn, thread_id=tid, user_id=user_id, payload=payload, commit=commit)
-    elif not update_imported_thread(
-        conn, thread_id=tid, user_id=user_id, payload=payload, commit=commit
-    ):
-        # 行在"判归属"与"写这一行"之间不见了（或换了主人）：这一条什么都没写，别报 updated。
-        return "foreign"
     messages: list[Any] = []
     for item in payload.get("messages") or []:
         role = str(item.get("role") or "")
@@ -593,8 +590,22 @@ def _write_thread(
     # 中间插进用户那一轮的 `stream`，两边会各自基于同一个父检查点分叉，后写的把先写的盖掉
     # —— 而这一条链路盖掉的是一整段历史，不是单条消息。
     with thread_write(tid):
+        row = conn.execute(
+            "SELECT user_id FROM session_thread WHERE thread_id = ?", (tid,)
+        ).fetchone()
+        if row is not None and str(row["user_id"]) != user_id:
+            return "foreign"
+        if row is None:
+            insert_imported_thread(
+                conn, thread_id=tid, user_id=user_id, payload=payload, commit=commit
+            )
+        elif not update_imported_thread(
+            conn, thread_id=tid, user_id=user_id, payload=payload, commit=commit
+        ):
+            # 行在"判归属"与"写这一行"之间不见了（或换了主人）：这一条什么都没写，别报 updated。
+            return "foreign"
         graph.update_state(config, {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *messages]})
-    return "created" if row is None else "updated"
+        return "created" if row is None else "updated"
 
 
 #: 写入顺序 = 依赖顺序：会话行引用角色卡，所以卡必须先到。
