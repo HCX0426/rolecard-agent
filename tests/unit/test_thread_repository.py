@@ -262,3 +262,82 @@ def test_imported_columns_tuple_is_what_the_update_writes(conn) -> None:
     got = _row(conn, "s_all")
     for col in _IMPORTED_COLUMNS:
         assert got[col] == payload[col], f"`{col}` 没被 UPDATE 写进去：{got}"
+
+
+def test_restore_thread_backup_replays_rows_and_blobs(tmp_path: Path) -> None:
+    """删前备份的**重放**入口（`docs/架构优化评审报告.md` P0-1 的失败补偿）。
+
+    走真机械：删前备份 → 级联真删 → 重放。断的是三件事：
+      1. 载体行逐列回来（含毫秒时刻这类 TEXT 列，靠 SQLite 列亲和性还原）；
+      2. 检查点 blob 逐字回来（base64 解码那半）；
+      3. 已经在了的行不重写（`INSERT OR IGNORE`，重放两遍不报错、不多行）。
+    """
+    from rolecard_agent.storage.threads import restore_thread_backup
+
+    c = connect(tmp_path / "replay.db")
+    bootstrap(c, enabled_domains=())
+    try:
+        from rolecard_agent.core.storage.checkpointer import make_checkpointer
+
+        make_checkpointer(c)
+        c.execute(
+            "INSERT OR IGNORE INTO tenant (tenant_id, display_name) VALUES (?, '本地演示')",
+            (DEFAULT_TENANT_ID,),
+        )
+        c.execute(
+            "INSERT OR IGNORE INTO app_user (user_id, tenant_id, display_name) VALUES (?, ?, ?)",
+            (DEFAULT_USER_ID, DEFAULT_TENANT_ID, "本地用户"),
+        )
+        create_thread(
+            c,
+            thread_id="s_rep",
+            user_id=DEFAULT_USER_ID,
+            role_id="girl",
+            tool_epoch=1,
+            title="要被删的那条",
+        )
+        payload = bytes(range(64))
+        c.execute(
+            "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id, type,"
+            " checkpoint, metadata) VALUES ('s_rep', '', 'ck1', 'msgpack', ?, x'00')",
+            (payload,),
+        )
+        c.commit()
+        from rolecard_agent.storage.db import dump_before_delete
+
+        backup_dir = tmp_path / "backups"
+        for table in ("session_thread", "checkpoints"):
+            dump_before_delete(
+                c,
+                table=table,
+                where="WHERE thread_id = ?",
+                params=("s_rep",),
+                backup_dir=backup_dir,
+                stamp="20260101-000000",
+            )
+        delete_thread_everywhere(c, "s_rep")
+        assert c.execute("SELECT COUNT(*) FROM session_thread").fetchone()[0] == 0
+
+        paths = sorted(backup_dir.glob("*.jsonl"))
+        restored = restore_thread_backup(c, paths=paths, user_id=DEFAULT_USER_ID)
+        c.commit()
+        assert restored == 1, "载体行没有写回"
+        row = c.execute(
+            "SELECT user_id, title FROM session_thread WHERE thread_id = 's_rep'"
+        ).fetchone()
+        assert (
+            row is not None
+            and row["user_id"] == DEFAULT_USER_ID
+            and row["title"] == ("要被删的那条")
+        )
+        blob = c.execute("SELECT checkpoint FROM checkpoints WHERE thread_id = 's_rep'").fetchone()
+        assert blob is not None and bytes(blob[0]) == payload, "检查点 blob 没有逐字写回"
+        # 重放两遍：已经在的那一行不重写、不报错
+        assert restore_thread_backup(c, paths=paths, user_id=DEFAULT_USER_ID) == 0
+        c.commit()
+        assert (
+            c.execute("SELECT COUNT(*) FROM checkpoints WHERE thread_id = 's_rep'").fetchone()[0]
+            == 1
+        )
+    finally:
+        c.close()

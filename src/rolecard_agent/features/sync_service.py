@@ -40,6 +40,7 @@ from rolecard_agent.storage.db import (
 from rolecard_agent.storage.threads import (
     delete_thread_everywhere,
     delete_threads_for_user,
+    restore_thread_backup,
     thread_id_carriers,
 )
 
@@ -73,18 +74,34 @@ DELETABLE_KINDS: frozenset[str] = frozenset(
 class ReplaceAborted(Exception):
     """replace 档的导入有失败，已**整批回滚**（清空与已导入的条目一起还原）。
 
-    带的三个数就是路由那一记 400 要说出口的东西：失败几条、本机清掉了多少行、第一条错是什么。
+    带的几个数就是路由那一记 400 要说出口的东西：失败几条、本机清掉了多少行、第一条错是什么。
     `card_partial` 单独一位：card 类写入自提交、回滚收不回来，这句话不能说成"全部还原"。
+    `cleared_threads` 与 `backup_paths` 是 2026-12-21（`docs/架构优化评审报告.md` P0-1）加的：
+    会话的级联删在图侧、事务罩不住，所以"已删 N 条会话"与"备份在哪个目录"必须如实报出去
+    —— 从前这两样都在 400 的响应体里整个缺席，用户只看到一句"已整批回滚"。
+    `restored_threads` 是同一趟补偿的读数（`run_import` 在 rollback 之后把删前备份重放回去）：
+    报"已还原 M 条"，用户才知道备份该不该自己去翻。
     """
 
     def __init__(
-        self, *, failed: int, cleared_rows: int, first_error: str, card_partial: bool
+        self,
+        *,
+        failed: int,
+        cleared_rows: int,
+        first_error: str,
+        card_partial: bool,
+        cleared_threads: int = 0,
+        backup_paths: tuple[str, ...] = (),
+        restored_threads: int = 0,
     ) -> None:
         super().__init__(f"replace 档导入失败 {failed} 条，已整批回滚")
         self.failed = failed
         self.cleared_rows = cleared_rows
         self.first_error = first_error
         self.card_partial = card_partial
+        self.cleared_threads = cleared_threads
+        self.backup_paths = backup_paths
+        self.restored_threads = restored_threads
 
 
 @dataclass(slots=True)
@@ -112,15 +129,45 @@ def _backup_dir() -> Path:
     return user_data_root() / RETENTION_BACKUP_DIRNAME / "sync"
 
 
-def dump_before_clear(conn: SqlConnection, *, user_id: str, kinds: list[str]) -> dict[str, int]:
+def _display_path(path: Path) -> str:
+    """备份目录相对**数据根**的写法（报给人看的那一种；拿不到相对关系就退回绝对路径）。"""
+    from rolecard_agent.base.paths import user_data_root
+
+    try:
+        return path.relative_to(user_data_root()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _paths_of(dumped: dict[str, int], stamp: str) -> list[Path]:
+    """这一趟**真落了盘**的那些备份文件（行数为 0 的表不碰文件系统，所以不在里面）。"""
+    return [_backup_dir() / f"{table}-{stamp}.jsonl" for table, n in dumped.items() if n]
+
+
+def _shown(paths: list[Path]) -> tuple[str, ...]:
+    """报给人看的路径（相对数据根）—— 服务层的路径是绝对路径，路由不该自己算一次。"""
+    return tuple(_display_path(p) for p in paths)
+
+
+def dump_before_clear(
+    conn: SqlConnection, *, user_id: str, kinds: list[str], stamp: str | None = None
+) -> dict[str, int]:
     """整份替换清空**之前**，把将要被删的行先落成 JSONL，返回每张表的行数。
 
     会话的正文在 langgraph 的检查点表里（blob），载体行 `session_thread` 只是元数据 ——
     两样都要备份，缺一样就还原不出那条对话。检查点的 blob 是 msgpack，由
     `storage.db._json_cell` 走 base64 无损落盘，配着同目录的 `session_thread` 行足以人工重放。
+
+    `stamp` 由调用方**一次算好**传进来（与 `delete_thread_everywhere` 同一口径）：失败
+    补偿要按这个时刻把这一趟的备份文件找回来（`_paths_of`），而一次替换会写好几张表 ——
+    各表自己取 now 会写出几个不同前缀的文件，补偿时只能靠猜哪些是同一次清空的。
+
+    返回的形状是"表名 → 行数"，**不含**路径：失败的补偿要的是路径，路由要的是路径，
+    而这里多塞一个键就会让按表名读数的调用方当场 KeyError（同
+    `delete_thread_everywhere` 的理由）。路径由 `stamp` 现推（`_paths_of`）。
     """
     backup_dir = _backup_dir()
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = stamp or datetime.now().strftime("%Y%m%d-%H%M%S")
     dumped: dict[str, int] = {}
     for kind in kinds:
         table = KIND_TABLE.get(kind)
@@ -196,10 +243,29 @@ def run_import(
     协议层的校验（kind 在不在枚举里、有没有 `confirm_replace`、空载荷配清空）在**路由**做，
     这里不重复判 —— 那些是"这个请求成形吗"，不是"这批数据怎么写下去"。
 
-    清空与导入共事务：导入有任何一条失败就 `rollback` 并抛 `ReplaceAborted`，
-    本机清掉的行全部还原、对面什么都没少（"清了不导"从此没有半途形态）。
+    清空与导入共事务：导入有任何一条失败就 `rollback` 并抛 `ReplaceAborted`。
+    2026-12-21（`docs/架构优化评审报告.md` P0-1）起这条链分三种收口，别把它们合成一种：
+
+      * **只有行类清空**（card / memory / reachout）：清空不提交、导入也不提交（会话行
+        写入透传 `commit=False`），失败即整批 rollback，本机什么都没动 —— 这一格是真原子。
+      * **清了会话**（thread 在 `clear_kinds` 里）：级联删在图侧、`clear_threads_for_replace`
+        自己提交，事务罩不住。失败时先 rollback（把行类清空与已导入的条目还原），再把这一趟
+        的删前备份**重放回去**（`restore_thread_backup`，同一个事务提交）—— 补偿写回之前
+        不许报"什么都没动"。
+      * **card 写过**：card 的写入器自提交，任何回滚都收不回它，这一格只能如实点名
+        （`ReplaceAborted.card_partial`）。
+
+    400 的判据是"**本趟确实动过东西**且有条目失败"：从前只看"清过行类"，于是
+    `clear_kinds=["thread"]` 的失败导入既不回滚、又照常 `commit()`，被报成成功。
+    普通 merge / append 导入（`clear_kinds` 为空）**不走这里**：per-item 语义下
+    "写进去一半、其余记进 errors"是它的正常形态，必须维持 200 + errors。
     """
-    backed_up = dump_before_clear(conn, user_id=user_id, kinds=clear_kinds) if clear_kinds else {}
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backed_up = (
+        dump_before_clear(conn, user_id=user_id, kinds=clear_kinds, stamp=stamp)
+        if clear_kinds
+        else {}
+    )
     cleared_threads: dict[str, int] = {}
     cleared_rows: dict[str, int] = {}
     if clear_kinds:
@@ -216,13 +282,24 @@ def run_import(
         items=items,
         commit=False,
     )
-    if cleared_rows and result["errors"]:
+    moved = bool(cleared_rows or cleared_threads or result["written"])
+    if clear_kinds and moved and result["errors"]:
         conn.rollback()
+        restored = 0
+        if cleared_threads:
+            # 会话已在图侧真删 —— 唯一能做的补偿是把删前备份写回去，写不进也要如实报。
+            restored = restore_thread_backup(
+                conn, paths=_paths_of(backed_up, stamp), user_id=user_id
+            )
+            conn.commit()
         raise ReplaceAborted(
             failed=len(result["errors"]),
             cleared_rows=sum(cleared_rows.values()),
             first_error=str(result["errors"][0].get("error", ""))[:120],
             card_partial=sync_lib.KIND_CARD in cleared_rows,
+            cleared_threads=sum(cleared_threads.values()),
+            backup_paths=_shown(_paths_of(backed_up, stamp)),
+            restored_threads=restored,
         )
     conn.commit()
     return ImportOutcome(

@@ -551,12 +551,18 @@ def _write_thread(
     graph: Any,
     settings: Any,
     payload: dict[str, Any],
+    commit: bool = True,
 ) -> str:
     """会话 = 行 + 检查点里的消息。整段替换成推过来的那一份。
 
     消息用 `HumanMessage` / `AIMessage` 重建，**工具调用与中间轮不重建**：对面的图会按
     它自己的插件与工具集重新走一遍，把那边的执行结果硬塞进历史才是错的（那些工具在
     对面可能压根不存在）。
+
+    `commit=False`（整份替换那条链）透传给会话行的写入：会话行与行类清空必须共一个事务，
+    从前这两条路各自提交，导入进行到一半失败时 `run_import` 的 rollback 收不回来
+    （2026-12-21，`docs/架构优化评审报告.md` P0-1）。检查点那半边不受影响 ——
+    langgraph 的 saver 在同一个连接上自己提交，这一格由删前备份 + 失败补偿兜底。
     """
     from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
     from langgraph.graph.message import REMOVE_ALL_MESSAGES
@@ -568,9 +574,12 @@ def _write_thread(
     if row is not None and str(row["user_id"]) != user_id:
         return "foreign"
     if row is None:
-        insert_imported_thread(conn, thread_id=tid, user_id=user_id, payload=payload)
-    else:
-        update_imported_thread(conn, thread_id=tid, user_id=user_id, payload=payload)
+        insert_imported_thread(conn, thread_id=tid, user_id=user_id, payload=payload, commit=commit)
+    elif not update_imported_thread(
+        conn, thread_id=tid, user_id=user_id, payload=payload, commit=commit
+    ):
+        # 行在"判归属"与"写这一行"之间不见了（或换了主人）：这一条什么都没写，别报 updated。
+        return "foreign"
     messages: list[Any] = []
     for item in payload.get("messages") or []:
         role = str(item.get("role") or "")
@@ -638,7 +647,12 @@ def apply_import(
                 outcome = restore_reachout(conn, user_id=user_id, payload=payload)
             elif kind == KIND_THREAD:
                 outcome = _write_thread(
-                    conn, user_id=user_id, graph=graph, settings=settings, payload=payload
+                    conn,
+                    user_id=user_id,
+                    graph=graph,
+                    settings=settings,
+                    payload=payload,
+                    commit=commit,
                 )
             else:
                 # 未知 kind 不是"跳过"——静默吞掉会让发送方以为写进去了（本仓判据纪律：

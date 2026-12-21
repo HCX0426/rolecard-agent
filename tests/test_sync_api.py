@@ -751,10 +751,13 @@ def test_replace_backs_up_rows_before_clearing(client: TestClient, tmp_path: Pat
 def test_replace_rolls_back_everything_when_any_item_fails(
     client: TestClient, tmp_path: Path
 ) -> None:
-    """replace 档导入有一条失败 = 整批回滚，"清了不导"从此没有半途形态。
+    """replace 档导入有一条失败 = 事务里的那半整批回滚，会话由删前备份补偿写回。
 
     thread 的清空在图侧、罩不进事务（先清 + 删前备份兜底）；memory 的清空与导入
-    同事务 —— 一条 foreign 身份的条目让整批 400，清掉的行全部还原。
+    同事务 —— 一条 foreign 身份的条目让整批 400，清掉的记忆行还原、导入的条目撤销。
+    会话在事务外被真删过，所以失败时 `run_import` 把这一趟的删前备份**重放回去**
+    （2026-12-21，`docs/架构优化评审报告.md` P0-1）：改之前这条用例断的是"tid 已删"，
+    那正是"报错了但其实清了"的形状 —— 现在断的是它回来了，而且 400 里说了备份在哪。
     """
     tid = client.post("/api/session", json={}).json()["thread_id"]
     conn = client.app.state.ctx.conn
@@ -789,7 +792,10 @@ def test_replace_rolls_back_everything_when_any_item_fails(
         },
     )
     assert res.status_code == 400, res.text
-    assert "已整批回滚" in res.json()["detail"]
+    detail = res.json()["detail"]
+    assert "全部还原" not in detail, f"这句仍然说满了：{detail}"
+    assert "已删会话 1 条" in detail, detail
+    assert "retention-backups/sync/" in detail, f"400 里没说备份在哪：{detail}"
     kept = conn.execute(
         "SELECT COUNT(*) FROM role_memory_item WHERE uid = 'uid-keep-me'"
     ).fetchone()[0]
@@ -798,10 +804,94 @@ def test_replace_rolls_back_everything_when_any_item_fails(
         "SELECT COUNT(*) FROM role_memory_item WHERE uid = 'uid-incoming'"
     ).fetchone()[0]
     assert incoming == 0, "回滚必须撤销已导入的条目"
-    # thread 清空不回滚（图侧已删，删前备份兜底）—— 但本地那条 tid 的载体行也该没了
+    # thread 清空不回滚（图侧已删）—— 补偿把这条会话的载体行从删前备份写回来了
+    restored = conn.execute(
+        "SELECT user_id FROM session_thread WHERE thread_id = ?", (tid,)
+    ).fetchone()
+    assert restored is not None and restored["user_id"] == "local-user", (
+        "会话已被级联真删，失败后必须从删前备份补偿写回，否则就是'报错了但其实清了'"
+    )
+
+
+def test_thread_only_replace_failure_is_not_reported_as_success(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """`clear_kinds=["thread"]` + 必失败条目：从前判据只看"清过行类"，于是既不回滚、
+    又照常 commit，被报成 200 成功（`docs/架构优化评审报告.md` P0-1 的立案事实）。
+
+    这条断三件事：非 2xx、本机会话数不变、响应体里有备份路径。
+    """
+    tid = client.post("/api/session", json={}).json()["thread_id"]
+    conn = client.app.state.ctx.conn
+    conn.execute(
+        "INSERT OR IGNORE INTO app_user (user_id, tenant_id, display_name) "
+        "VALUES ('u1', 'local', '第二个')"
+    )
+    conn.execute(
+        "INSERT INTO session_thread (thread_id, user_id, title, current_role_id) "
+        "VALUES ('foreign-t2', 'u1', '别人的', 'general_assistant')"
+    )
+    conn.commit()
+    before = int(conn.execute("SELECT COUNT(*) FROM session_thread").fetchone()[0])
+
+    res = client.post(
+        "/api/sync/import",
+        json={
+            "items": [_thread_item("foreign-t2")],
+            "clear_kinds": ["thread"],
+            "confirm_replace": True,
+        },
+    )
+    assert res.status_code == 400, f"thread-only 的失败导入被报成成功：{res.status_code} {res.text}"
+    detail = res.json()["detail"]
+    assert "retention-backups/sync/" in detail, f"响应体里没有备份路径：{detail}"
+    after = int(conn.execute("SELECT COUNT(*) FROM session_thread").fetchone()[0])
+    assert after == before, "失败之后本机会话数必须不变（备份已补偿写回）"
     assert (
         conn.execute("SELECT COUNT(*) FROM session_thread WHERE thread_id = ?", (tid,)).fetchone()[
             0
         ]
-        == 0
+        == 1
+    ), "被清掉的那条会话必须从备份写回来"
+
+
+def test_card_partial_replace_failure_says_card_cannot_be_rolled_back(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """card 写入成功、其余条目全失败：唯一收不回来的格子 —— 400 必须点名 card，
+    且不能说"全部还原"（`docs/架构优化评审报告.md` P0-1 的第二条新增用例）。"""
+    conn = client.app.state.ctx.conn
+    res = client.post(
+        "/api/sync/import",
+        json={
+            "items": [
+                {
+                    "kind": "card",
+                    "ident": "partial_card",
+                    # role_id 要匹配 `^[a-z][a-z0-9_]{0,63}$`（连字符会被 RoleCardCreate 拒掉）
+                    "payload": {
+                        "role_id": "partial_card",
+                        "role_name": "写进去就收不回来",
+                        "system_prompt": "这一句会被写进去、然后收不回来",
+                    },
+                },
+                {
+                    "kind": "memory",
+                    "ident": "uid-bad",
+                    # importance 走 `int(payload.get("importance"))` ⇒ 必炸（这条会失败）
+                    "payload": {"text": "这条会失败", "importance": "不是数字"},
+                },
+            ],
+            "clear_kinds": ["card"],
+            "confirm_replace": True,
+        },
     )
+    assert res.status_code == 400, res.text
+    detail = res.json()["detail"]
+    assert "全部还原" not in detail, f"card 那一格收不回来，却仍说'全部还原'：{detail}"
+    assert "card 类写入自提交" in detail, detail
+    # 卡确实落进去了（写入器自提交）—— 这正是"无法回滚"那句话的事实依据
+    assert (
+        conn.execute("SELECT COUNT(*) FROM role_card WHERE role_id = 'partial_card'").fetchone()[0]
+        == 1
+    ), detail

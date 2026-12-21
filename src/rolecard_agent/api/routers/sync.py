@@ -264,15 +264,34 @@ def post_import(
             clear_kinds=body.clear_kinds,
         )
     except sync_service.ReplaceAborted as exc:
-        # replace 档导入有失败 = "清了部分不导"，已整批回滚。card 的写入器自提交，
-        # 它那一部分收不回来 —— 所以那句"全部还原"必须点名 card，不能说满。
-        card_note = "；card 类写入自提交、无法随回滚还原" if exc.card_partial else ""
+        # replace 档导入有失败 = "清了部分不导"，事务里的那半已整批回滚。两种收不回来的格子
+        # 必须如实点名，不能说满（2026-12-21，`docs/架构优化评审报告.md` P0-1）：
+        #   * card 的写入器自提交，回滚收不回它；
+        #   * 会话的级联删在图侧、自带提交，回滚也收不回它 —— 能做的是把删前备份写回去，
+        #     写回去了几条、备份在哪个目录，一并说出去。
+        parts = []
+        if exc.cleared_rows:
+            parts.append(f"本机清掉的 {exc.cleared_rows} 行已随回滚还原")
+        if exc.cleared_threads:
+            if exc.restored_threads:
+                parts.append(
+                    f"已删会话 {exc.cleared_threads} 条，其中 {exc.restored_threads} 条已从删前备份"
+                    "写回（消息历史随备份留在磁盘上，可在界面上按会话重新导入）"
+                )
+            else:
+                parts.append(
+                    f"已删会话 {exc.cleared_threads} 条、备份里没能写回"
+                    "（消息历史随备份留在磁盘上，可在界面上按会话重新导入）"
+                )
+        if exc.backup_paths:
+            parts.append(f"删前备份在 {exc.backup_paths[0]}（同目录下这一趟的其余备份）")
+        if exc.card_partial:
+            parts.append("card 类写入自提交、无法随回滚还原")
         raise HTTPException(
             status_code=400,
             detail=(
-                f"整份替换的导入有 {exc.failed} 条失败，已整批回滚 —— "
-                f"本机清掉的 {exc.cleared_rows} 行全部还原、导入的条目全部撤销"
-                f"{card_note}。第一条错误：{exc.first_error}"
+                f"整份替换的导入有 {exc.failed} 条失败，导入的条目已全部撤销"
+                f"（{'；'.join(parts) or '本机没有可还原的行'}）。第一条错误：{exc.first_error}"
             ),
         ) from exc
     # 审计只记结构：几类各写了多少、清了多少、删前备份了几行。

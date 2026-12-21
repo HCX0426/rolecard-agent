@@ -4,8 +4,10 @@
 "顺手简化"就会把它们拆掉，而拆掉的后果只在真机上以"数据没了"的形式出现：
 
   1. 先落盘、再删（备份里必须找得回将被删的行，含 blob 的无损还原）；
-  2. 清空与导入共一个事务（导入有失败 ⇒ 清掉的行全部还原，并且那句"全部还原"
-     对 card 类必须如实降级）。
+  2. 清空与导入共一个事务（导入有失败 ⇒ 清掉的行随 rollback 还原；会话那半在图侧、
+     罩不进事务，由删前备份**补偿写回**，备份读得回、也写得回去）。从前这一条写的是
+     "清掉的行全部还原" —— 那句话在 thread-only 的失败导入上是假的（2026-12-21，
+     `docs/架构优化评审报告.md` P0-1），所以用例钉的是三种收口各自的真话。
 
 另外钉一件事：**这条链可以被非 HTTP 宿主复用** —— 建一个连接直接调服务，不起 app、
 不造 TestClient。这正是它从前住在 `api/routers/sync.py` 时做不到的事，也是收口的目的
@@ -255,6 +257,145 @@ def test_service_runs_without_http_for_non_http_hosts(
     _seed_memory(conn, "uid-quiet", "脚本里也能清")
     cleared = sync_service.clear_rows_for_replace(conn, user_id=DEFAULT_USER_ID, kinds=["memory"])
     assert cleared == {"memory": 1}
+
+
+def _imported_thread(tid: str) -> dict[str, Any]:
+    return {
+        "kind": "thread",
+        "ident": tid,
+        "payload": {
+            "thread_id": tid,
+            "title": "对岸推来的",
+            "messages": [{"role": "user", "text": "你好"}, {"role": "assistant", "text": "在的"}],
+        },
+    }
+
+
+class _NoGraph:
+    """级联删那条路只要求 `graph is not None`；本组用例验的是**行**的回滚与补偿，不跑图。"""
+
+
+class _RecordingGraph:
+    """检查点那一侧的**记录桩**：只记下被调用过，不碰库、不提交。
+
+    它不是 saver（真 saver 每次写都自己 commit，那一格由删前备份 + 失败补偿兜底，
+    见 `run_import` 的 docstring）。这条用例要验的是"会话**行**没有自提交"，桩若也提交
+    就会把行一起带进去 —— 那就测不出想测的东西。
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[Any] = []
+
+    def update_state(self, config: Any, values: Any) -> None:
+        self.calls.append(config)
+
+
+def test_thread_only_replace_failure_raises_and_restores_from_backup(
+    conn: sqlite3.Connection, data_root: Path
+) -> None:
+    """`clear_kinds=["thread"]` + 必失败条目：从前判据漏掉这一格，报成成功（P0-1）。
+
+    现在必须抛 `ReplaceAborted`，并且会话（含检查点 blob）从删前备份**逐字写回** ——
+    这是"报了错，本机也确实回到了原样"的那一半；只改判据不改补偿，就只是把
+    "清了不导"换成"报错了但其实清了"。
+    """
+    payload = bytes(range(256))
+    conn.execute(
+        "INSERT INTO session_thread (thread_id, user_id, current_role_id, tool_epoch) "
+        "VALUES ('s_keep', ?, 'girl', 1)",
+        (DEFAULT_USER_ID,),
+    )
+    conn.execute(
+        "INSERT INTO checkpoints (thread_id, checkpoint_ns, checkpoint_id, type, checkpoint,"
+        " metadata) VALUES ('s_keep', '', 'ck1', 'msgpack', ?, x'00')",
+        (payload,),
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO app_user (user_id, tenant_id, display_name) "
+        "VALUES ('other', 'local', '别人')"
+    )
+    conn.execute(
+        "INSERT INTO session_thread (thread_id, user_id, current_role_id) "
+        "VALUES ('s_foreign', 'other', 'girl')"
+    )
+    conn.commit()
+
+    with pytest.raises(sync_service.ReplaceAborted) as excinfo:
+        sync_service.run_import(
+            conn,
+            user_id=DEFAULT_USER_ID,
+            graph=_NoGraph(),
+            settings=None,
+            items=[_imported_thread("s_foreign")],
+            clear_kinds=["thread"],
+        )
+    exc = excinfo.value
+    assert exc.cleared_threads == 1, "清掉的那条会话数必须报出去"
+    assert exc.restored_threads == 1, "删前备份必须被重放回去"
+    assert exc.backup_paths, "400 要说出口的备份路径不能是空的"
+    assert all(p.endswith(".jsonl") for p in exc.backup_paths), exc.backup_paths
+    assert all("retention-backups" in p for p in exc.backup_paths), exc.backup_paths
+
+    back = conn.execute(
+        "SELECT user_id, current_role_id FROM session_thread WHERE thread_id = 's_keep'"
+    ).fetchone()
+    assert (
+        back is not None
+        and back["user_id"] == DEFAULT_USER_ID
+        and back["current_role_id"] == ("girl")
+    ), "会话载体行没有从备份写回来"
+    blob = conn.execute("SELECT checkpoint FROM checkpoints WHERE thread_id = 's_keep'").fetchone()
+    assert blob is not None and bytes(blob[0]) == payload, (
+        "检查点 blob 没有逐字写回（base64 解码那半断了，备份读得回、写不回去）"
+    )
+
+
+def test_imported_thread_rows_do_not_commit_when_the_caller_owns_the_txn(
+    conn: sqlite3.Connection, data_root: Path
+) -> None:
+    """`apply_import(commit=False)` 的契约：会话行写入不许自己提交（P0-1）。
+
+    从前 `insert_imported_thread` / `update_imported_thread` 各自在末尾 commit，于是
+    会话行在导入进行到一半时就落了盘 —— 后面 `run_import` 就算 rollback 也收不回来。
+    这里钉两件事：插入不提交；更新命中 0 行时返回 False（而不是静默报 updated）。
+    """
+    from rolecard_agent.features import sync as sync_lib
+
+    out = sync_lib.apply_import(
+        conn,
+        user_id=DEFAULT_USER_ID,
+        graph=_RecordingGraph(),
+        settings=None,
+        items=[_imported_thread("s_new")],
+        commit=False,
+    )
+    assert out["written"].get("thread") == 1, out
+    assert conn.in_transaction, "会话行写入自己提交了 —— 清空与导入就不再是同一个事务"
+    conn.rollback()
+    assert _count(conn, "session_thread", thread_id="s_new") == 0, "回滚应当把它撤掉"
+
+    conn.execute(
+        "INSERT INTO session_thread (thread_id, user_id, current_role_id, tool_epoch) "
+        "VALUES ('s_mine', ?, 'girl', 1)",
+        (DEFAULT_USER_ID,),
+    )
+    conn.commit()
+    from rolecard_agent.storage.threads import update_imported_thread
+
+    assert (
+        update_imported_thread(
+            conn, thread_id="s_mine", user_id="someone-else", payload={}, commit=False
+        )
+        is False
+    ), "归属不匹配的 UPDATE 命中 0 行，必须如实交回 False"
+    conn.rollback()
+    assert (
+        update_imported_thread(
+            conn, thread_id="s_mine", user_id=DEFAULT_USER_ID, payload={"title": "新标题"}
+        )
+        is True
+    )
+    assert _count(conn, "session_thread", thread_id="s_mine") == 1
 
 
 def _imported_packages(module: Any) -> set[str]:

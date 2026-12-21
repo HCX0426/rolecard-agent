@@ -20,10 +20,17 @@
 这里刻意**不 commit 也不 rollback** 的只有 `set_current_role`（调用方要用 rowcount 判
 "这条会话不归他"，未命中必须先结束事务再抛，`R102-42`）；其余写完即提交，与各调用点
 从前自己的写法逐字等价。
+
+2026-12-21（`docs/架构优化评审报告.md` P0-1）起多两格：两个导入写入函数加了
+`commit: bool = True` —— 整份替换那条链要求"清空与导入共一个事务"，而它们从前各自
+收口，会话行在导入进行到一半时就落了盘，`run_import` 后面那次 rollback 收不回来；
+`restore_thread_backup` 是删前备份的**重放**入口（整份替换失败时把删掉的会话写回去）。
 """
 
 from __future__ import annotations
 
+import base64
+import json
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -430,49 +437,153 @@ def session_list_rows(conn: SqlConnection, user_id: str) -> list[Any]:
     )
 
 
+def _imported_values(payload: Mapping[str, Any]) -> tuple[Any, ...]:
+    """`_IMPORTED_COLUMNS` 的取值：导入的两条路（新建与对齐）共用同一份，别各算一遍。
+
+    措辞里刻意不出现写语句的字样：`write txn ownership inventory` 那把尺子按
+    "函数体里的 SQL 字样常量"判写点，这里的字符串常量不是语句 —— 写成"INSERT 与 UPDATE"
+    会让一个纯取值函数被数成"写了却没收口"的写点。
+    """
+    return (
+        payload.get("title"),
+        str(payload.get("current_role_id") or "general_assistant"),
+        payload.get("model_name"),
+        payload.get("agent_mode"),
+    )
+
+
 def insert_imported_thread(
-    conn: SqlConnection, *, thread_id: str, user_id: str, payload: Mapping[str, Any]
+    conn: SqlConnection,
+    *,
+    thread_id: str,
+    user_id: str,
+    payload: Mapping[str, Any],
+    commit: bool = True,
 ) -> None:
     """导入一条对面来的会话（新线程）。
 
     `current_role_id` 缺失时落到 `general_assistant` —— 对面可能有我们没配的卡，那不该
     让这条会话变成无主行。
+
+    `commit=False` 给整份替换那条链用（2026-12-21，`docs/架构优化评审报告.md` P0-1）：
+    它的清空与导入共一个事务，会话行在这里自提交就等于让 `run_import` 的回滚**收不回来**。
     """
+    title, role_id, model_name, agent_mode = _imported_values(payload)
     conn.execute(
         "INSERT INTO session_thread (thread_id, user_id, current_role_id, model_name,"
         " agent_mode, title) VALUES (?, ?, ?, ?, ?, ?)",
-        (
-            thread_id,
-            user_id,
-            str(payload.get("current_role_id") or "general_assistant"),
-            payload.get("model_name"),
-            payload.get("agent_mode"),
-            payload.get("title"),
-        ),
+        (thread_id, user_id, role_id, model_name, agent_mode, title),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def update_imported_thread(
-    conn: SqlConnection, *, thread_id: str, user_id: str, payload: Mapping[str, Any]
-) -> None:
+    conn: SqlConnection,
+    *,
+    thread_id: str,
+    user_id: str,
+    payload: Mapping[str, Any],
+    commit: bool = True,
+) -> bool:
     """对面同名会话已在本机：只把 `_IMPORTED_COLUMNS` 那几列对上，然后顶到"刚刚"。
 
     必须**逐列列全**：这里的 UPDATE 手写了列名，漏掉一列就等于那次同步静默丢弃该字段
     —— `model_name` / `agent_mode` 从前就漏了，对面换了模型、改了模式，本机这条会话
     仍停在旧值，而整段替换的消息已经换成对面的历史（"历史是新的、设置是旧的"）。
+
+    返回 `rowcount > 0`：`WHERE thread_id = ? AND user_id = ?` 命中 0 行 = 这条会话
+    已经不归这个身份（或刚被删），调用方必须把这一条当失败报出去，而不是记成 `updated`
+    （2026-12-21 审查 P0-2 的 `rowcount` 判据；样板是 `set_current_role`）。0 行也开了写事务，
+    所以 `commit=True` 时照样要收口，不能把写锁挂在连接上。
+
+    `commit=False` 的理由同 `insert_imported_thread`。
     """
-    conn.execute(
+    title, role_id, model_name, agent_mode = _imported_values(payload)
+    cur = conn.execute(
         "UPDATE session_thread SET title = ?, current_role_id = ?, model_name = ?,"
         " agent_mode = ? WHERE thread_id = ? AND user_id = ?",
-        (
-            payload.get("title"),
-            str(payload.get("current_role_id") or "general_assistant"),
-            payload.get("model_name"),
-            payload.get("agent_mode"),
-            thread_id,
-            user_id,
-        ),
+        (title, role_id, model_name, agent_mode, thread_id, user_id),
     )
-    touch_thread(conn, thread_id)
-    conn.commit()
+    hit = max(cur.rowcount, 0) > 0
+    if hit:
+        touch_thread(conn, thread_id)
+    if commit:
+        conn.commit()
+    return hit
+
+
+def _decode_backup_cell(value: Any) -> Any:
+    """备份里的一格还原成能写回库的形式：base64 包回 bytes，其余原样。
+
+    其余那半在 `storage.db._json_cell`：非 bytes 一律 `str()` 落盘，所以读回来是文本 ——
+    INTEGER 列由 SQLite 的列亲和性把 `"7"` 转回 7，TEXT / NULL 列本来就该是文本 / 空。
+    两边必须成对改（那一处加编码，这里就得加解码），否则备份读得回、写不回去。
+    """
+    if isinstance(value, dict) and set(value) == {"__base64__"}:
+        return base64.b64decode(value["__base64__"])
+    return value
+
+
+def _replay_insert(conn: SqlConnection, table: str, records: list[dict[str, Any]]) -> int:
+    """把一组记录 `INSERT OR IGNORE` 进一张表，返回写进去的行数。
+
+    列集**现算**（`table_columns`）：备份里可能带着库里已经没有的列（形状迁移删过列），
+    而手抄列清单正是这条链一直在抓的第二份事实面。复合主键（检查点那两张）与自增主键
+    两种形状都靠 `INSERT OR IGNORE` 收住：已经在了的那一行不重写，自增 id 不复用。
+    """
+    if not records:
+        return 0
+    pk_cols = conn.execute(f"PRAGMA table_info({quote_ident(table)})").fetchall()
+    # 自增主键（`command_approval.id`）不复用旧值：那条 id 可能已经被别的行占了，
+    # 写回时让库另发一个，靠唯一索引 + OR IGNORE 兜住"同一条待批"的重复。
+    autoincrement = {
+        str(r["name"])
+        for r in pk_cols
+        if int(r["pk"] or 0) > 0 and str(r["type"] or "").upper() == "INTEGER"
+    }
+    cols = [c for c in table_columns(conn, table) if c in records[0] and c not in autoincrement]
+    if not cols:
+        return 0
+    col_sql = ", ".join(quote_ident(c) for c in cols)
+    marks = ", ".join("?" for _ in cols)
+    written = 0
+    for record in records:
+        cur = conn.execute(
+            f"INSERT OR IGNORE INTO {quote_ident(table)} ({col_sql}) VALUES ({marks})",
+            tuple(_decode_backup_cell(record.get(c)) for c in cols),
+        )
+        written += max(cur.rowcount, 0)
+    return written
+
+
+def restore_thread_backup(conn: SqlConnection, *, paths: list[Path], user_id: str) -> int:
+    """把**删前备份**里的会话族写回本机，返回重放回去的会话行数。**不 commit**。
+
+    这是整份替换失败时的补偿（`docs/架构优化评审报告.md` P0-1）：会话的级联删在图侧、
+    罩不进事务，于是 `run_import` 一旦在 thread 已清之后失败，"清了不导"就只剩这一条
+    退路 —— 把 `dump_before_clear` 落下的 JSONL 原样写回去。收口归调用方
+    （`run_import` 在自己的 rollback 之后提交这一笔），与 `sync_rows` 同一纪律。
+
+    顺序是判据：**先 `session_thread` 再载体表**。库开着 `foreign_keys=ON`，载体行本身
+    不引用会话，但会话行引用 `app_user`，而检查点的 `thread_id` 在应用层上是这一行的
+    外键 —— 先有归属、再谈正文，重放出来的是"一条能打开的会话"，不是一堆孤儿 blob。
+
+    只重放**这个身份名下**的会话行（备份文件本来就是这个身份那一份，这里再判一次：
+    拿错一个文件不该把别人的会话写进来）。列集按表现算、逐格解码（见 `_decode_backup_cell`）。
+    """
+    by_table: dict[str, list[dict[str, Any]]] = {}
+    for path in paths:
+        table = path.name.split("-", 1)[0]
+        with path.open(encoding="utf-8") as fh:
+            rows = [json.loads(line) for line in fh if line.strip()]
+        if rows:
+            by_table.setdefault(table, []).extend(rows)
+    threads = [
+        r for r in by_table.pop("session_thread", []) if str(r.get("user_id") or "") == user_id
+    ]
+    restored = _replay_insert(conn, "session_thread", threads) if threads else 0
+    for table in thread_id_carriers(conn):
+        if by_table.get(table):
+            _replay_insert(conn, table, by_table[table])
+    return restored
