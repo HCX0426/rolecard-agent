@@ -321,12 +321,30 @@ def _finish_terminal_error(approvals: ApprovalService, approval_id: int, exc: Ex
         )
 
 
-def _pending_or_result(command: str, svc: ApprovalService) -> str | None:
-    """审批门：返回需要"非执行"答复的文本；None = 放行交给执行器直接执行。"""
-    status = svc.status_of(command)
+def _role_name_of(conn: SqlConnection | None, role_id: str | None) -> str | None:
+    """审批行上要显示的"是哪个角色提交的"；查不到（无连接 / 卡已删）就留空。
+
+    与 `workspace.load_role_dir` 同一条口径：`role_id` 是全局唯一主键，按 id 直接取即可，
+    这里只读展示用的名字，不参与任何授权判定 —— 授权边界是会话绑定的角色 + 工具白名单。
+    """
+    if conn is None or not role_id:
+        return None
+    row = conn.execute("SELECT role_name FROM role_card WHERE role_id = ?", (role_id,)).fetchone()
+    return str(row["role_name"]) if row else None
+
+
+def _pending_or_result(
+    command: str, svc: ApprovalService, role_id: str | None = None
+) -> str | None:
+    """审批门：返回需要"非执行"答复的文本；None = 放行交给执行器直接执行。
+
+    `role_id` 是**审批的作用域**：同一个命令串，角色 A 提交的审批对角色 B 不算数 ——
+    否则 A 批过的结果会被 B 直接读到，白名单等于被共享缓存绕过（2026-12-21）。
+    """
+    status = svc.status_of(command, role_id=role_id)
     if status is None:
         return None
-    row = svc.latest(command)
+    row = svc.latest(command, role_id=role_id)
     if row is None:
         return None
     if status == "pending":
@@ -394,12 +412,19 @@ def make_run_tool(
                 "（RUN_APPROVAL != auto 时必须提供审批服务）。"
             )
         if settings.run_approval != "auto" and svc is not None:
-            gate = _pending_or_result(cmd, svc)
+            # 审批按角色作用域（`_pending_or_result` 的 docstring）：延迟导入 —— `base.scopes`
+            # 是本模块导入期不必碰的东西，且测试里换 ContextVar 之后也要读到最新值。
+            from rolecard_agent.base.scopes import current_role_id
+
+            role_id = current_role_id() or None
+            gate = _pending_or_result(cmd, svc, role_id)
             if gate is not None:
                 return gate
             row = svc.submit(
                 cmd,
                 cwd=str(target),
+                role_id=role_id,
+                role_name=_role_name_of(conn, role_id),
                 thread_id=None,
             )
             return (

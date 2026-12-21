@@ -22,6 +22,11 @@ name: Nightly
 #   Chrome/Edge，ui_smoke.js 按 Windows 路径自动探测；playwright-core 装进它认识的
 #   %USERPROFILE%\uicheck 加载位（不下载浏览器，几 MB）。装不上就照设计打印跳过，不拦。
 #
+# **2026-12-21 事实更正**：key 已在仓库 secrets 里（status-46735353738.json 的
+#   siliconflow_key=true，该 run 的 live job 实际 failure，非安静空跑）；上面"secrets 数 = 0"
+#   那段是当年的立案背景，别再拿它当现状。节奏也早已是月度，所以 every-night 措辞全部
+#   以本次注释为准 —— 下方状态证据 note 写"每次月臂必落"。
+#
 # **2026-10-27 再改：每月一次（用户拍板"单人项目一个月一次就够了"）**：
 #   cron 取每月 1 号 UTC 03:00（北京 11:00，活跃时段 —— 红了当天就能看，与 lock-refresh
 #   同一句话的理由）。跑在托管 runner 上，用户机器开不开与它无关。
@@ -144,7 +149,7 @@ jobs:
             utc             = (Get-Date).ToUniversalTime().ToString("s") + "Z"
             siliconflow_key = [bool]"$env:SILICONFLOW_API_KEY"
             note            = "缺 key 的晚上：真模型段按设计红/空（continue-on-error 兜住）。" +
-                              "本文件每晚必落 = 夜间臂答话的证据，哨兵盯它销案。"
+                              "本文件每次月臂必落 = 夜间臂答话的证据，哨兵盯它销案。"
           }
           $status | ConvertTo-Json | Set-Content -Encoding utf8 "docs\eval\status-${{ github.run_id }}.json"
       - name: 证据落盘
@@ -157,7 +162,8 @@ jobs:
             git add docs/eval
             if (git diff --cached --quiet) { Write-Host "今晚无新证据" } else {
               git commit -m "chore(eval): 夜间臂证据落盘（run_id=${{ github.run_id }}）"
-              git pull --rebase origin main || true
+              git pull --rebase origin main
+              if ($LASTEXITCODE -ne 0) { Write-Host "rebase 失败，不 push（留本地待人工处理）"; exit 1 }
               git push
             }
           }

@@ -456,13 +456,20 @@ def insert_imported_thread(
 def update_imported_thread(
     conn: SqlConnection, *, thread_id: str, user_id: str, payload: Mapping[str, Any]
 ) -> None:
-    """对面同名会话已在本机：只把 `_IMPORTED_COLUMNS` 那几列对上，然后顶到"刚刚"。"""
+    """对面同名会话已在本机：只把 `_IMPORTED_COLUMNS` 那几列对上，然后顶到"刚刚"。
+
+    必须**逐列列全**：这里的 UPDATE 手写了列名，漏掉一列就等于那次同步静默丢弃该字段
+    —— `model_name` / `agent_mode` 从前就漏了，对面换了模型、改了模式，本机这条会话
+    仍停在旧值，而整段替换的消息已经换成对面的历史（"历史是新的、设置是旧的"）。
+    """
     conn.execute(
-        "UPDATE session_thread SET title = ?, current_role_id = ?"
-        " WHERE thread_id = ? AND user_id = ?",
+        "UPDATE session_thread SET title = ?, current_role_id = ?, model_name = ?,"
+        " agent_mode = ? WHERE thread_id = ? AND user_id = ?",
         (
             payload.get("title"),
             str(payload.get("current_role_id") or "general_assistant"),
+            payload.get("model_name"),
+            payload.get("agent_mode"),
             thread_id,
             user_id,
         ),

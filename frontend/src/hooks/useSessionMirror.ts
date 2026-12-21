@@ -88,6 +88,8 @@ export function useSessionMirror({
     let cancelled = false;
     let timer = 0;
     let ticks = 0; // 距离上一次全量探针过了几拍
+    /** 有没有一拍还在飞。`focus` 插进来的时候要读它 —— 见 `onVisible`。 */
+    let inFlight = false;
     const arm = () => {
       timer = window.setTimeout(() => void tick(), TICK_MS);
     };
@@ -107,6 +109,7 @@ export function useSessionMirror({
       if (seen !== null && seen !== page.total) await selectSession(tid);
     }
     const tick = async () => {
+      inFlight = true;
       try {
         if (sendingRef.current) {
           // 这一扇窗自己在流：屏幕上已经有 `live` 那个气泡，镜像必须让位
@@ -130,9 +133,24 @@ export function useSessionMirror({
       } catch {
         /* 探针失败就等下一次节拍：为一次网络抖动改界面无意义 */
       }
+      inFlight = false;
       if (!cancelled) arm();
     };
+    /**
+     * 切回这一扇窗：想立刻读到已经落地的部分，所以直接读一次贵的。
+     *
+     * **在一拍还在飞的时候什么都不做**。从前这里无条件 `void tick()`，而 `tick` 结尾会
+     * `arm()` 一个新的 `setTimeout` —— 飞着的那一拍结尾也会再 arm 一次 ⇒ 两拍并存，之后
+     * 探针就以"两种间隔之和"的节拍打下去，多切几次 focus 就再叠一层。上面那条
+     * "任何时刻只有一拍在飞"的承诺就是这么破的：实测不到，只能靠 `inFlight` 守住。
+     * 飞着的那一拍结束时自会 `arm()`，所以这里不补拍也不会漏读。
+     *
+     * 顺带只认"真的变可见"：`visibilitychange` 在切走的那一刻也会触发，
+     * 那一拍是白读的（用户正离开）。
+     */
     const onVisible = () => {
+      if (document.visibilityState === "hidden") return;
+      if (inFlight) return;
       clearTimeout(timer);
       ticks = FULL_PROBE_EVERY_TICKS; // 切回来这一次就读贵的
       void tick();

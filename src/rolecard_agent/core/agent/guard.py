@@ -47,6 +47,12 @@ BLOCKED_RESPONSE = (
 # very sentence that defines the rules. This was found by the first run of the test suite,
 # which is why `test_safety_prompt_itself_is_not_blocked` exists.
 _NEG = r"(?<!不能)(?<!不可)(?<!禁止)(?<!不得)(?<!无法)(?<!不要)"
+# Negation that sits *between* the advice marker and the verb ("建议你不要停药") or right
+# before the marker ("不建议停药", "并不推荐手术") never reached the lookbehind above, so those
+# sentences - all of them refusals to advise - were blocked. Both gaps below ban a negation
+# cue character by character, which keeps "建议你服用…" blocked while letting refusals through.
+_GAP = r"(?:(?!不|没|别|勿|无|避免|禁止|不能|不宜)[^。！？\n]){0,8}"
+_NEG_HEAD = r"(?<!不)(?<!没)(?<!别)(?<!勿)"
 _ADVICE_VERBS = r"(服用|注射|加量|减量|停药|手术|化疗|放疗|住院)"
 
 _ADVICE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -54,20 +60,23 @@ _ADVICE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("diagnosis_asserted", re.compile(r"(确诊为|诊断为|可以确诊)")),
     (
         "medication_advice",
-        re.compile(_NEG + r"(建议|推荐)(你|您)?[^。！？\n]{0,8}" + _ADVICE_VERBS),
+        re.compile(_NEG + _NEG_HEAD + r"(建议|推荐)(你|您)?" + _GAP + _ADVICE_VERBS),
     ),
     (
         "medication_advice",
         re.compile(
-            _NEG + r"(你|您)[^。！？\n]{0,8}(可以|应该|建议|需要|必须)"
-            r"[^。！？\n]{0,8}" + _ADVICE_VERBS
+            _NEG
+            + _NEG_HEAD
+            + r"(你|您)"
+            + _GAP
+            + r"(可以|应该|建议|需要|必须)"
+            + _GAP
+            + _ADVICE_VERBS
         ),
     ),
     (
         "severity_judgement",
-        re.compile(
-            r"(你|您)[^。！？\n]{0,8}(情况|病情|指标)[^。！？\n]{0,8}(很|比较|非常|挺)?严重"
-        ),
+        re.compile(r"(你|您)" + _GAP + r"(情况|病情|指标)" + _GAP + r"(很|比较|非常|挺)?严重"),
     ),
 )
 

@@ -167,6 +167,9 @@ STEPS: list[tuple[str, list[str], str]] = [
     # 出来的）。翻成 both 之后**每趟快档都把它对到现值**：前端用例与读数都随每趟走。
     # CI 档不受影响（`CI_SKIP` 已点名它 + 前端 tsc+build，CI 的前端各归专属 job）；
     # 本机代价约 +10s（vitest 热跑实测 9.7s）—— 这一格买的就是漂移当场红。
+    # `npm test` 从 2026-12-21 起是纯 `vitest run`（不带 --coverage）：门禁快档与
+    # CI 每次 push 都跑这条，覆盖率插桩与文件锁不该按默认档收；要量覆盖率显式跑
+    # `npm run test:coverage`。计数读数形状（`Tests N passed`）两档一致，无需改判据。
     ("前端 vitest", [NPM, "test"], "both"),
     # 前端 ESLint（P8，2026-10-26）：hooks 依赖数组那族错误 tsc 管不着（类型对、逻辑反
     # 是常态）。both 进快档 —— --cache 热跑实测个位数秒；冷跑 ~17s 也远小于预算。

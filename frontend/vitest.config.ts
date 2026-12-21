@@ -13,10 +13,12 @@ import { shellAlias } from "./shell-alias";
  * 需要 DOM 的组件测试在文件首行用 `// @vitest-environment jsdom` 单独声明，
  * 这样就得到"每个文件用它对的环境"，而不是让所有人迁就最重的那个。
  *
- * 覆盖率（2026-10-04 审查快照「前端 359 用例零覆盖率度量」那条）：`npm test` 自带
- * `--coverage`，只给 `src/lib` 与 `src/hooks` 立线（逻辑层，行覆盖 ≥90）—— 页面与
- * 组件**只报告不设限**：它们的行数大头是 JSX 结构，把线设在那里只会逼人写凑数断言。
- * thresholds 只写 glob 键、不写顶层键：没有全局线，新增目录不会莫名变红。
+ * 覆盖率（2026-10-04 审查快照「前端 359 用例零覆盖率度量」那条）：**只在显式
+ * `npm run test:coverage` 时启用** —— 默认 `npm test` 是纯 `vitest run`，门禁快档与
+ * CI 每次 push 都要跑它，覆盖率文件锁 / 插桩的开销不该按默认档收。覆盖率只给
+ * `src/lib` 与 `src/hooks` 立线（逻辑层，行覆盖 ≥90）—— 页面与组件只报告不设限：
+ * 它们的行数大头是 JSX 结构，把线设在那里只会逼人写凑数断言。thresholds 只写
+ * glob 键、不写顶层键：没有全局线，新增目录不会莫名变红。
  */
 export default defineConfig({
   plugins: [react()],

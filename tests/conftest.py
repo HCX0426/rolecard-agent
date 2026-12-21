@@ -247,9 +247,17 @@ def conn(tmp_path: Any) -> Iterator[sqlite3.Connection]:
         """
     )
     connection.commit()
+    # 当前角色 ContextVar 是进程级的，`execute_tools` 会 `set` 而不复原（生产里每个请求
+    # 自带一份上下文副本，测试里所有用例共用同一条）。不清零，`test_nodes` 里注入的角色
+    # 会漏到后面的 `test_run_command`：那边同一个 DB 连接上，审批按角色作用域存，
+    # 读侧却拿着上一条用例的角色 id —— 全量跑才红、单跑必绿。
+    from rolecard_agent.base.scopes import current_role_id_ctx
+
+    token = current_role_id_ctx.set("")
     try:
         yield connection
     finally:
+        current_role_id_ctx.reset(token)
         connection.close()
 
 

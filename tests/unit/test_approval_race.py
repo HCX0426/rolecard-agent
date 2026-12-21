@@ -15,6 +15,7 @@ N 个线程全部走到那一步、再同时放行 —— 不靠睡眠时长撞�
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 from pathlib import Path
 from typing import Any
@@ -306,5 +307,52 @@ def test_dedupe_rescues_legacy_duplicate_pending(tmp_path: Path) -> None:
             "AND name = 'idx_command_approval_one_pending'"
         ).fetchone()[0]
         assert has_index == 1
+    finally:
+        conn.close()
+
+
+def _index_sql(conn: Any) -> str:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+        ("idx_command_approval_one_pending",),
+    ).fetchone()
+    assert row is not None, "待批唯一索引不见了"
+    return str(row[0] or "")
+
+
+@pytest.mark.parametrize(
+    "legacy_sql",
+    [
+        # 老形态：只按 command（跨角色串用的那版）
+        "CREATE UNIQUE INDEX idx_command_approval_one_pending "
+        "ON command_approval(command) WHERE status = 'pending'",
+        # 中间形态：裸 role_id —— SQLite 把 NULL 当互不相等，无角色行不互斥
+        "CREATE UNIQUE INDEX idx_command_approval_one_pending "
+        "ON command_approval(command, role_id) WHERE status = 'pending'",
+    ],
+    ids=["command-only", "bare-role-id"],
+)
+def test_bootstrap_rebuilds_a_legacy_pending_index(tmp_path: Path, legacy_sql: str) -> None:
+    """开机必须把两种老索引都换成 `COALESCE(role_id, '')` 那版。
+
+    `CREATE UNIQUE INDEX IF NOT EXISTS` 看见同名索引就跳过 —— 不先拆，老库永远停在
+    "全局一条"（串角色）或"无角色行不互斥"（并发插两条）上，schema.sql 改了也白改。
+    """
+    path = tmp_path / "app.db"
+    conn = connect(path)
+    try:
+        bootstrap(conn, enabled_domains=(), plan=MIGRATION_PLAN)
+        conn.execute("DROP INDEX IF EXISTS idx_command_approval_one_pending")
+        conn.execute(legacy_sql)
+        conn.commit()
+        bootstrap(conn, enabled_domains=(), plan=MIGRATION_PLAN)
+        rebuilt = _index_sql(conn).replace(" ", "").lower()
+        assert "coalesce(role_id" in rebuilt, rebuilt
+        # 拆完之后新索引真的生效：无角色的同命令只许一条 pending
+        conn.execute("INSERT INTO command_approval (command, status) VALUES ('x', 'pending')")
+        conn.commit()
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO command_approval (command, status) VALUES ('x', 'pending')")
+        conn.rollback()
     finally:
         conn.close()

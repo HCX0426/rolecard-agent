@@ -411,6 +411,8 @@ jobs:
         run: npm run build
 
       - name: 用例
+        # 2026-12-21：`npm test` 去掉默认 --coverage（门禁/CI 每次 push 都跑，插桩与
+        # 覆盖率文件锁不该按默认档收）；要量覆盖率显式跑 `npm run test:coverage`。
         working-directory: frontend
         run: npm test
 

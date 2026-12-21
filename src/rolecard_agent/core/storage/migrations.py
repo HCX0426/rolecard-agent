@@ -78,6 +78,15 @@ def dedupe_pending_approvals(conn: SqlConnection) -> int:
     老库里若已躺着同命令的多条 pending（并发 submit 的历史遗留），那条部分唯一索引
     会当场建失败 = "库再也打不开"（R28-15 的同一条死法）。保留**最新**一条 pending
     （操作员的视线在那上头），其余收成 rejected 并注明理由 —— 幂等：无重复时零改动。
+
+    分组键必须与索引列**逐字一致**：`(command, COALESCE(role_id, ''))`。按 `command` 单独
+    分组会把"两个角色各有一条同命令待批"（新索引下完全合法）当成重复，误收掉其中一条；
+    而按 `command` 建的老索引若没先拆掉，`CREATE ... IF NOT EXISTS` 会当它已存在而跳过，
+    新写入就仍在撞"全局一条"。拆老索引见 `_drop_legacy_pending_index`（排在本步之前）。
+
+    `COALESCE` 不能省：SQLite 唯一索引把 NULL 当互不相等，索引列写成裸 `role_id` 时
+    无角色的行不互斥（并发 submit 实测插出多条 pending）；清重的分组必须与它同一个等价
+    关系，否则"库里只剩一条 NULL pending"与"索引允许 NULL 并存"两边对不上。
     """
     # 新库此时还没有这张表（schema 在后面才跑）—— 只有"表已在的 legacy 库"才需要清重。
     exists = conn.execute(
@@ -89,7 +98,8 @@ def dedupe_pending_approvals(conn: SqlConnection) -> int:
         "UPDATE command_approval SET status = 'rejected', result_json = ?, "
         "updated_at = CURRENT_TIMESTAMP "
         "WHERE status = 'pending' AND id NOT IN ("
-        "  SELECT MAX(id) FROM command_approval WHERE status = 'pending' GROUP BY command)",
+        "  SELECT MAX(id) FROM command_approval WHERE status = 'pending'"
+        "  GROUP BY command, COALESCE(role_id, ''))",
         (
             json.dumps(
                 {"error": "并发提交产生的重复待批：同命令只保留最新一条，其余并成拒绝"},
@@ -99,6 +109,31 @@ def dedupe_pending_approvals(conn: SqlConnection) -> int:
     )
     conn.commit()
     return max(cur.rowcount, 0)
+
+
+def _drop_legacy_pending_index(conn: SqlConnection) -> None:
+    """拆掉按 `command` 单列建的老 `idx_command_approval_one_pending`（2026-12-21）。
+
+    只拆**老形态**：索引 SQL 里没有 `COALESCE(role_id` 才动手。新形态（含作用域）原样留着 ——
+    本步必须幂等，每次开机都会跑。不拆的话 schema 的 `CREATE UNIQUE INDEX IF NOT EXISTS`
+    会因同名索引已在而整条跳过，库里就永远是"全局一条待批"，`submit` 的分角色幂等撞索引
+    后回读到的也不是本角色那行。
+
+    判据看 `COALESCE(role_id` 而不是裸 `role_id`：中间形态（2026-12-21 当天早先的
+    `(command, role_id)`）名字与新版相同、SQL 里也含 `role_id`，但它对 NULL 不互斥，
+    只按 `"role_id" in sql` 判会把它当成新形态留着，无角色的并发 submit 立刻回退成多行。
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'index'"
+        " AND name = 'idx_command_approval_one_pending'"
+    ).fetchone()
+    if row is None:
+        return
+    if "coalesce(role_id" in str(row[0] or "").replace('"', "").replace(" ", "").lower():
+        return
+    conn.execute("DROP INDEX idx_command_approval_one_pending")
+    conn.commit()
+    migrate_event("重建待批唯一索引：按 (command, COALESCE(role_id, '')) 分作用域")
 
 
 def dedupe_ingestion_tasks(conn: SqlConnection) -> int:
@@ -166,6 +201,10 @@ def _repair_stranded_rebuilds(conn: SqlConnection) -> None:
 
 #: DDL 之前的阶段（顺序即执行序）。
 PRE_DDL_STEPS: tuple[Step, ...] = (
+    # 拆老索引必须排在清重之前：老索引（按 command 单列）还在时，库里不可能有同命令的
+    # 重复 pending，清重会白扫；更重要的是 schema 的 `IF NOT EXISTS` 不会把老索引换成新
+    # 形态 —— 不拆，库里就永远只允许"全局一条待批"。
+    Step(id="pre.drop_legacy_pending_index", run=_drop_legacy_pending_index),
     Step(id="pre.dedupe_pending_approvals", run=_run_dedupe_pending_approvals),
     Step(id="pre.dedupe_ingestion_tasks", run=_run_dedupe_ingestion_tasks),
     Step(id="pre.repair_stranded_rebuilds", run=_repair_stranded_rebuilds),

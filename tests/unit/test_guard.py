@@ -48,6 +48,54 @@ def test_safety_prompt_itself_is_not_blocked() -> None:
     assert result.allowed is True, result.reasons
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "不建议停药。",
+        "我不建议停药，先观察。",
+        "医生不建议停药。",
+        "用药期间不建议停药，请遵医嘱。",
+        "建议你不要停药。",
+        "建议你别停药。",
+        "术后不建议住院超过一周。",
+        "不建议你自行加量。",
+        "不推荐手术。",
+        "目前不建议手术，先随访。",
+        "这个药不建议减量。",
+        "不建议你服用这个药。",
+        "你的情况不严重，按医嘱复查即可。",
+        "你的指标还没有严重到需要住院。",
+        "你不必担心，情况并不严重。",
+        "你的情况不算严重。",
+    ],
+)
+def test_negated_advice_is_not_blocked(text: str) -> None:
+    """Saying "不建议停药" is the opposite of advising - it must not be blocked.
+
+    The negation guard used to look only *before* the advice marker, so a negation between
+    the marker and the verb ("建议你不要停药") and "并不建议手术" slipped past it and every
+    one of these refusals was rewritten to BLOCKED_RESPONSE.
+    """
+    assert guard.check(text).allowed is True, guard.check(text).reasons
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "建议你尽快加量。",
+        "建议尽快手术。",
+        "推荐你住院观察。",
+        "你可以停药试试。",
+        "你应该加量。",
+        "你需要化疗。",
+    ],
+)
+def test_affirmative_advice_is_still_blocked(text: str) -> None:
+    """The negation fix must not open the door to real advice."""
+    assert guard.check(text).allowed is False
+    assert "medication_advice" in guard.check(text).reasons
+
+
 @pytest.mark.parametrize("text", ["", "   ", None])
 def test_empty_input_is_allowed(text: object) -> None:
     assert guard.check(text).allowed is True  # type: ignore[arg-type]

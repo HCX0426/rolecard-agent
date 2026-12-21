@@ -351,6 +351,41 @@ def test_role_name_degrades_on_get_and_patch_alike(client: TestClient) -> None:
     assert patched.json()["title"] == "改个标题"  # 角色没了不影响会话本身可用
 
 
+def test_rejected_patch_leaves_the_session_untouched(client: TestClient) -> None:
+    """一次 PATCH 里混着合法字段与非法字段 → 整体 400，**库里的值一个都不变**。
+
+    从前的顺序是"切角色先写、校验后做"：同一次 PATCH 带 `role_id` 和一个不存在的
+    `model_name`，前端拿到 400 以为没改，库里角色却已经换掉了 —— 之后每一轮的
+    工具白名单、系统提示词都按新角色走，而界面上还是旧角色。这里把"先校验、再写库"
+    钉死：400 之后 GET 回来的 role_id 必须还是原来那个。
+    """
+    for rid in ("r_keep", "r_other"):
+        client.post("/api/roles", json={"role_id": rid, "role_name": rid, "system_prompt": "x"})
+    tid = client.post("/api/session", json={"role_id": "r_keep"}).json()["thread_id"]
+
+    rejected = client.patch(
+        f"/api/session/{tid}",
+        json={"role_id": "r_other", "title": "半截标题", "model_name": "no_such_backend"},
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert "no_such_backend" in rejected.text  # 说清是谁不合法
+
+    after = client.get(f"/api/session/{tid}").json()
+    assert after["role_id"] == "r_keep"  # 角色没被偷偷换掉
+    assert after["model_name"] is None
+    # GET 单个会话不回标题，标题要从列表端点看：合法字段也一起没落库
+    listed = {s["thread_id"]: s for s in client.get("/api/sessions").json()}[tid]
+    assert listed["title"] is None
+
+    # 只有 agent_mode 非法时同理：模式不能被写成未知值
+    bad_mode = client.patch(f"/api/session/{tid}", json={"agent_mode": "turbo"})
+    assert bad_mode.status_code == 400, bad_mode.text
+    assert client.get(f"/api/session/{tid}").json()["agent_mode"] != "turbo"
+
+    # 空 PATCH（一个字段都没带）也是 400，而不是一次无意义的写库
+    assert client.patch(f"/api/session/{tid}", json={}).status_code == 400
+
+
 # -- upload（US-7 上传入口的真实落点） --------------------------------------------------
 
 

@@ -525,12 +525,21 @@ CREATE TABLE IF NOT EXISTS command_approval (
     updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- 幂等下沉到库（`R102-52`）：同一条命令同时只许有一条 pending。submit 的"读—判—写"
--- 在两个并发轮次之间不是原子的，双双 INSERT 会造出两条 pending —— 被批两次 = 命令真跑
--- 两遍，而 `R102-01` 的 CAS 只守单行、守不住两行。撞索引的 INSERT 由 submit 捕获后回读
--- 既有行返回；老库建索引前的清重见 `db._dedupe_pending_approvals`。
+-- 幂等下沉到库（`R102-52`）：同一条命令、同一个角色同时只许有一条 pending。submit 的
+-- "读—判—写"在两个并发轮次之间不是原子的，双双 INSERT 会造出两条 pending —— 被批两次 =
+-- 命令真跑两遍，而 `R102-01` 的 CAS 只守单行、守不住两行。撞索引的 INSERT 由 submit
+-- 捕获后回读既有行返回。
+-- `role_id` 在唯一键里（2026-12-21）：待批按角色作用域算 —— 从前是全局一条，角色 B 重提
+-- 角色 A 待批的命令会被答成"已在等待审批"，A 批准后 B 直接拿到 A 的执行结果，白名单边界
+-- 被一条共享缓存绕过去了。老库建索引前的清重见
+-- `core/storage/migrations.dedupe_pending_approvals`（按同一等价关系分组）。
+-- 注：列值保持 NULL 语义（"没有角色"≠"角色 id 是空串"，读侧用 `role_id IS ?` 匹配，
+-- 见 `ApprovalService.latest`），但索引列走 `COALESCE(role_id, '')` —— SQLite 的唯一索引
+-- 把 NULL 视作互不相等，直接写 `(command, role_id)` 的话"没有角色"的行根本不互斥，
+-- 无角色的并发 submit 照样能插出多条 pending（`test_concurrent_submit_creates_exactly_one_pending`
+-- 实测 4 条）。表达式索引让 NULL 与 '' 落在同一个桶里，语义与作用域读侧等价。
 CREATE UNIQUE INDEX IF NOT EXISTS idx_command_approval_one_pending
-    ON command_approval(command) WHERE status = 'pending';
+    ON command_approval(command, COALESCE(role_id, '')) WHERE status = 'pending';
 
 CREATE INDEX IF NOT EXISTS idx_command_approval_status ON command_approval(status, id DESC);
 CREATE INDEX IF NOT EXISTS idx_command_approval_thread ON command_approval(thread_id);

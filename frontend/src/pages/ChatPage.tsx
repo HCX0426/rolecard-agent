@@ -239,8 +239,12 @@ export default function ChatPage({
   // 旧会话的历史/模型/折叠计数盖到新会话头上（同仓库 TimelineDrawer 的 reqRef 同款）。
   const selectSeqRef = useRef(0);
 
-  async function selectSession(threadId: string) {
-    if (sendingRef.current) return;
+  /** `force`：绕过"生成中不切会话"那道闸门。
+   *  只给 `createSession` 用 —— `send()` 在建会话之前就把 `sendingRef` 竖起来了（防连点），
+   *  而那时**还没有任何内容在流**，这道闸门挡的是一轮半截的回答，不该把"换到刚拿到的那条
+   *  会话上"也挡掉：挡掉的话消息写进 A、屏幕停在 B，用户看到的是自己那句话凭空消失。 */
+  async function selectSession(threadId: string, opts?: { force?: boolean }) {
+    if (sendingRef.current && !opts?.force) return;
     const seq = ++selectSeqRef.current;
     setSessionId(threadId);
     // 点进某个角色的「主动会话」= 那一摞看过了（`api/index.ts` 的 `markRoleReachoutsRead`
@@ -333,11 +337,18 @@ export default function ChatPage({
 
     if (empty) {
       setStatus("上一次的对话还是空白，已直接为你打开");
-      if (sessionId !== empty.thread_id) await selectSession(empty.thread_id);
+      if (sessionId !== empty.thread_id) await selectSession(empty.thread_id, { force: true });
       return empty.thread_id;
     }
     try {
       const s = await api.post<ThreadRow>("/api/session", {});
+      // **先让在途的 `selectSession` 作废，再换 id**。从前这里没有这一步：慢到的那份旧响应
+      // 回来时 `seq` 与 `selectSeqRef.current` 还相等（新建这条路从没递增过它），于是
+      // 上一条会话的历史 / 模型 / 折叠计数被整包盖到这条刚建好的空会话上 —— 用户看到的是
+      // "新会话里冒出别人那段对话"。
+      // 不走 `selectSession` 而是就地清，是因为建会话常发生在 `send()` 里：那一下**不该收菜单**
+      // （`ChatToolbar` 的 `selectionNonce` 注释写着这条口径），而 `selectSession` 会自增它。
+      ++selectSeqRef.current;
       setSessionId(s.thread_id);
       clearSelection();
       setMessages([]);
@@ -345,6 +356,11 @@ export default function ChatPage({
       setLive(null);
       liveRef.current = null;
       setTrim(null); // 新会话没有历史，也就谈不上"折叠"
+      // 这三格跟着会话走，而这条路径没经过 `selectSession`：不在这里归零的话，上一条会话的
+      // 模型覆盖、上下文预算、探针记账会原样留在新会话上（探针会把"别处写了字"判反）。
+      setSessionModel(null);
+      setCtxBudget(0);
+      seenTotalRef.current = 0;
       setStatus("");
       await refreshSessions();
       return s.thread_id;

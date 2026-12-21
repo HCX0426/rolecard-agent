@@ -920,6 +920,39 @@ def test_call_model_degrades_missing_role_without_crashing(roles: RoleCardServic
     assert "role_missing" in tracer.kinds()
 
 
+def test_execute_tools_degrades_missing_role_per_call(roles: RoleCardService) -> None:
+    """角色在本轮中途被删：每个工具调用各答一句"角色已不存在"，而不是整轮 500。
+
+    从前只有 `call_model` 那一格守着 RoleNotFound；模型一旦在删除前已经发出了工具调用，
+    `execute_tools` 里的 `turn_context` 就会把异常冒到图外。ToolMessage 还必须带上
+    原调用的 id/name，否则 LangGraph 认为有一发工具调用没人应答，整轮仍然崩。
+    """
+    reg = ToolRegistry()
+    reg.register(kernel_tool)
+    tracer = RecordingTracer()
+    ctx = _ctx(reg, roles, tracer=tracer)
+    state = {
+        "messages": [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "kernel_tool", "args": {}, "id": "c1"},
+                    {"name": "kernel_tool", "args": {}, "id": "c2"},
+                ],
+            )
+        ],
+        "current_role_id": "ghost",
+        "enabled_domains": [],
+        "thread_id": "t1",
+    }
+    out = execute_tools(state, ctx)
+
+    messages = out["messages"]
+    assert [m.tool_call_id for m in messages] == ["c1", "c2"]
+    assert all("角色已不存在" in str(m.content) for m in messages)
+    assert "role_missing" in tracer.kinds()
+
+
 # --------------------------------------------------------------------------- 上下文预算（H3）
 
 

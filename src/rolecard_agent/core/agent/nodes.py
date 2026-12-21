@@ -936,7 +936,27 @@ def execute_tools(state: dict[str, Any], ctx: KernelContext) -> dict[str, Any]:
     # `state["enabled_domains"]`（本轮 bind 时写下的**录制值**），而 permitted 走实时 callable ——
     # 于是"插件刚刚被关掉"这种情况会被答成 denied（"这个角色没这个权限"），而真实答案是
     # offline（"这个插件已经关了"）。给用户错的那一句，比不给解释更糟。
-    tools, domains = turn_context(state, ctx)
+    try:
+        tools, domains = turn_context(state, ctx)
+    except RoleNotFound:
+        # 角色在本轮中途被删（会话还指向它）：与 `call_model` 同一条降级 —— 每个调用各答一句
+        # "角色已不存在"，而不是让 `turn_context` 的 RoleNotFound 冒到图外变成 500。
+        # 从前只有 `call_model` 那一格有保护，工具轮撞上就整轮炸（2026-12-21 审查）。
+        role_id = state.get("current_role_id", "") or ""
+        ctx.tracer.emit(
+            TraceEvent(event="role_missing", role_id=role_id, thread_id=state.get("thread_id"))
+        )
+        return {
+            "messages": [
+                ToolMessage(
+                    content="当前对话绑定的角色已不存在，请重新选择一个角色。",
+                    tool_call_id=call.get("id", ""),
+                    name=call.get("name", ""),
+                    additional_kwargs={"created_at": now_ts()},
+                )
+                for call in calls
+            ]
+        }
     known = set(ctx.registry.names())
     stage_one = {t.name for t in ctx.registry.select(enabled_domains=domains, role_whitelist=None)}
     permitted = {t.name for t in tools}

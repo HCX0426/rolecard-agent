@@ -160,3 +160,45 @@ def test_legacy_pending_row_without_token_must_be_resubmitted(
     pending = approvals.list_rows(status="pending")[0]
     with pytest.raises(ApprovalUnauthorised):
         approvals.decide(pending["id"], "approve", token="whatever")
+
+
+# ------------------------------------------------------ 角色作用域（2026-12-21 审查：跨角色串用）
+
+
+def test_pending_is_scoped_per_role(approvals: ApprovalService) -> None:
+    """A 角色挂着的同一条命令，B 角色提交要**各成一条** —— 不是复用 A 的那一条。
+
+    从前幂等判据只看命令：B 读到 A 的 pending 就拿到 A 的记录（带着 A 的角色名、
+    批准后按 A 的身份跑），用户批掉一条命令，跑的是另一个角色提交的那份。
+    """
+    a = approvals.submit("python purge.py", cwd="/task", role_id="r1", role_name="医生")
+    b = approvals.submit("python purge.py", cwd="/task", role_id="r2", role_name="客服")
+
+    assert b["id"] != a["id"], "两个角色拿到同一条待批 —— 批准一条 = 两个角色各跑一次/跑错身份"
+    assert b["role_id"] == "r2" and a["role_id"] == "r1"
+    assert len(approvals.list_rows(status="pending")) == 2
+
+    # 读侧同样分作用域：A 的状态不能冒充 B 的
+    approvals.decide(a["id"], "reject", token=a["decide_token"])
+    assert approvals.status_of("python purge.py", role_id="r1") == "rejected"
+    assert approvals.status_of("python purge.py", role_id="r2") == "pending"
+    assert approvals.latest("python purge.py", role_id="r2")["id"] == b["id"]
+
+
+def test_scopeless_caller_never_sees_a_roles_pending(approvals: ApprovalService) -> None:
+    """无角色调用方（NULL 作用域）不许复用某个角色挂着的待批：NULL 是一个**独立**作用域。"""
+    owned = approvals.submit("python purge.py", role_id="r1", role_name="医生")
+    loose = approvals.submit("python purge.py")
+
+    assert loose["id"] != owned["id"]
+    assert loose["role_id"] is None
+    assert approvals.status_of("python purge.py") == "pending"  # 指的是它自己那条
+    assert approvals.status_of("python purge.py", role_id="r1") == "pending"
+
+
+def test_same_role_still_dedupes(approvals: ApprovalService) -> None:
+    """分作用域不等于取消幂等：同一角色重复提交仍是同一条。"""
+    first = approvals.submit("echo a", role_id="r1")
+    again = approvals.submit("  echo   a ", role_id="r1")
+    assert again["id"] == first["id"]
+    assert len(approvals.list_rows(status="pending")) == 1

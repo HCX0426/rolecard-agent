@@ -14,6 +14,12 @@
 
 * 同 command（规范化后）**最近一条** ∈ {approved, done} → 工具视为已获准，直接执行；
   pending → 还在等审批（不重复提交）；rejected → 向用户说明"已被拒绝"。
+* "同一条命令"按**角色作用域**算（`_same_scope`）：`role_id` 相同的行互相可见，`role_id` 为空
+  的行属于"没有角色的提交"（自动档直跑、工具接线没拿到角色）。以前没有这层作用域：
+  角色 A 待批的命令，角色 B 重提同一条会被答成"A 那条还在等审批"，A 批了之后 B 直接拿到
+  A 的执行结果 —— 白名单边界被一条共享缓存绕过去了。待批唯一性也按
+  `(command, role_id)`（见 schema 的 `idx_command_approval_one_pending`），所以两个角色
+  同时待批同一条命令各有各的行、各自批准。
 * 只有 `pending` 能 decide；对已决定的行再次 decide 是调用方 bug（ValueError）。
 * 规范化（_normalise_cmd）：strip + 空白折叠成单空格 —— "python a.py " 和
   "python   a.py" 是同一条命令，不能靠多余空格骗过审批缓存。
@@ -74,6 +80,18 @@ def _new_decide_token() -> str:
     return secrets.token_urlsafe(24)
 
 
+def _same_scope() -> str:
+    """角色作用域的 SQL 片段：`role_id IS ?` 在 SQLite 里 NULL-safe（NULL 配 NULL 为真）。
+
+    单独成函数是为了让两处读（`latest` 与查询）与部分唯一索引
+    `idx_command_approval_one_pending` 用**同一个**等价关系。索引列是
+    `COALESCE(role_id, '')`：SQLite 的唯一索引把 NULL 视作互不相等，列写成裸 `role_id`
+    时"没有角色"的行根本不互斥，无角色的并发 submit 能插出多条 pending（实测 4 条）。
+    列值本身仍是 NULL（"没有角色"与"角色 id 是空串"在事实面是两回事），索引侧才归一。
+    """
+    return "role_id IS ?"
+
+
 class ApprovalService:
     """命令审批的事实面：提交 / 查询 / 决定 / 回填结果。不执行任何命令。"""
 
@@ -91,14 +109,15 @@ class ApprovalService:
         role_name: str | None = None,
         thread_id: str | None = None,
     ) -> dict[str, Any]:
-        """提交一条待审批命令。返回**最近一条该命令的记录**。
+        """提交一条待审批命令。返回**本角色作用域内最近一条该命令的记录**。
 
         幂等语义：同命令已有 pending / approved / done 记录时**不重复插入**，直接返回
         那条记录（模型执着地重提同一命令不会刷审批队列）。rejected 是终态 —— 不自动
-        重提（调用方应向用户转述拒绝原因，请模型换一种做法）。
+        重提（调用方应向用户转述拒绝原因，请模型换一种做法）。幂等只在 `role_id` 相同的
+        行之间生效：另一个角色提交同一条命令是**另一条审批**（见模块文档）。
         """
         cmd = normalise_cmd(command)
-        latest = self.latest(cmd)
+        latest = self.latest(cmd, role_id=role_id)
         if latest is not None and latest["status"] in (_PENDING, _APPROVED, _DONE, _REJECTED):
             return latest
         conn = self._conn
@@ -110,14 +129,14 @@ class ApprovalService:
             )
             conn.commit()
         except sqlite3.IntegrityError:
-            # 并发 submit 撞了部分唯一索引（`R102-52`）：另一个轮次已经立了一条 pending。
+            # 并发 submit 撞了部分唯一索引（`R102-52`）：同一个角色已经立了一条 pending。
             # 幂等语义就是回读**那一条**返回 —— 两条 pending 会让操作员批两次 = 命令真跑
             # 两遍，`R102-01` 的 CAS 只守单行，守不住两行。
             conn.rollback()
-            existing = self.latest(cmd)
+            existing = self.latest(cmd, role_id=role_id)
             assert existing is not None  # 撞索引 = 那条已存在，必然可查
             return existing
-        created = self.latest(cmd)
+        created = self.latest(cmd, role_id=role_id)
         assert created is not None  # 刚插入，必然可查
         return created
 
@@ -223,19 +242,22 @@ class ApprovalService:
 
     # ---------------------------------------------------------------- 读
 
-    def status_of(self, command: str) -> str | None:
-        """该命令最近一条记录的状态；从没提交过 = None。"""
-        latest = self.latest(command)
+    def status_of(self, command: str, *, role_id: str | None = None) -> str | None:
+        """该命令最近一条记录的状态（限 `role_id` 作用域）；从没提交过 = None。"""
+        latest = self.latest(command, role_id=role_id)
         return None if latest is None else latest["status"]
 
-    def latest(self, command: str) -> dict[str, Any] | None:
-        """某命令最近一条审批记录（按 id 倒序）。"""
+    def latest(self, command: str, *, role_id: str | None = None) -> dict[str, Any] | None:
+        """某命令在本角色作用域内最近一条审批记录（按 id 倒序）。
+
+        作用域 = `role_id` 完全相等（NULL 与 NULL 也算相等，见 `_same_scope`）。
+        """
         conn = self._conn
         row = conn.execute(
             "SELECT id, command, cwd, role_id, role_name, thread_id, status, "
             "result_json, decide_token, created_at, updated_at FROM command_approval "
-            "WHERE command = ? ORDER BY id DESC LIMIT 1",
-            (normalise_cmd(command),),
+            f"WHERE command = ? AND {_same_scope()} ORDER BY id DESC LIMIT 1",
+            (normalise_cmd(command), role_id),
         ).fetchone()
         return None if row is None else self._row(row)
 

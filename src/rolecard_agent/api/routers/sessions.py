@@ -241,6 +241,10 @@ def patch_session(
     agent_mode 同款语义：未提供 = 不改；'chat'/'agent' = 显式覆盖；null/空串 = 清除
     （回落全局默认 AGENT_DEFAULT_MODE）。非法值 400 —— 未知字符串既不等于"清除"也
     不等于任一档，静默吞掉会让前端显示与实际生效值不一致。
+
+    顺序：**先校验完全部字段，再逐项写库**。从前切角色先写、模型/模式的校验后做 ——
+    一次 PATCH 同时带 `role_id` 和一个非法 `model_name` 会返回 400，角色却已经换掉了，
+    前端拿到的错误答复与库里的真实状态对不上（2026-12-21 审查）。
     """
     conn = ctx.conn
     thread = get_thread(conn, thread_id, user_id=ctx.current_user())
@@ -248,6 +252,35 @@ def patch_session(
     if not touched:
         raise HTTPException(status_code=400, detail="没有任何要更新的字段。")
 
+    if body.model_name is not None and body.model_name.strip() == "":
+        body.model_name = None  # 空串 = 清除覆盖
+
+    # ---- 校验（不写库）-----------------------------------------------------
+    if "model_name" in body.model_fields_set and body.model_name is not None:
+        # 可选项来自**这次调用真会花的那一族**（M2d 尾巴收口之后）：图按本轮主人取凭据
+        # （`Runtime.effective_for`），所以校验必须按同一个人 —— 按实例主人过滤会放行一个
+        # "存得下、却跑不动"的名字（他那份快照里压根没有这个后端）。
+        effective = ctx.model_settings.effective_settings(ctx.settings, user_id=ctx.current_user())
+        if body.model_name not in effective.model_backends:
+            known = ", ".join(sorted(effective.model_backends))
+            raise HTTPException(
+                status_code=400, detail=f"未知模型 {body.model_name!r}；可用：{known}"
+            )
+
+    mode = body.agent_mode
+    if "agent_mode" in body.model_fields_set:
+        if mode is not None and mode.strip() == "":
+            mode = None  # 空串 = 清除覆盖，回落全局默认
+        if mode is not None and mode not in session_service.MODE_CHOICES:
+            raise HTTPException(
+                status_code=400,
+                detail=(f"未知对话模式 {mode!r}；可用：{' / '.join(session_service.MODE_CHOICES)}"),
+            )
+
+    if body.title is not None and not body.title.strip():
+        raise HTTPException(status_code=400, detail="标题不能为空。")
+
+    # ---- 写库 --------------------------------------------------------------
     if body.role_id:
         # 角色/线程不存在都抛 RoleNotFound → 注册表给 404（`api/errors.py` 的
         # `_FAMILIES`）；这里不再自己 catch —— 漏 catch 的下场是 500 空壳。
@@ -255,21 +288,7 @@ def patch_session(
             thread_id, body.role_id, user_id=ctx.current_user(), actor=actor.id
         )
 
-    if body.model_name is not None and body.model_name.strip() == "":
-        body.model_name = None  # 空串 = 清除覆盖
-
     if "model_name" in body.model_fields_set:
-        name = body.model_name
-        if name is not None:
-            # 可选项来自**这次调用真会花的那一族**（M2d 尾巴收口之后）：图按本轮主人取凭据
-            # （`Runtime.effective_for`），所以校验必须按同一个人 —— 按实例主人过滤会放行一个
-            # "存得下、却跑不动"的名字（他那份快照里压根没有这个后端）。
-            effective = ctx.model_settings.effective_settings(
-                ctx.settings, user_id=ctx.current_user()
-            )
-            if name not in effective.model_backends:
-                known = ", ".join(sorted(effective.model_backends))
-                raise HTTPException(status_code=400, detail=f"未知模型 {name!r}；可用：{known}")
         session_service.set_model(conn, thread_id, body.model_name)
         ctx.audit.log(
             actor=actor.id,
@@ -279,14 +298,6 @@ def patch_session(
         )
 
     if "agent_mode" in body.model_fields_set:
-        mode = body.agent_mode
-        if mode is not None and mode.strip() == "":
-            mode = None  # 空串 = 清除覆盖，回落全局默认
-        if mode is not None and mode not in session_service.MODE_CHOICES:
-            raise HTTPException(
-                status_code=400,
-                detail=(f"未知对话模式 {mode!r}；可用：{' / '.join(session_service.MODE_CHOICES)}"),
-            )
         session_service.set_mode(conn, thread_id, mode)
         ctx.audit.log(
             actor=actor.id,
@@ -296,10 +307,7 @@ def patch_session(
         )
 
     if body.title is not None:
-        title = body.title.strip()
-        if not title:
-            raise HTTPException(status_code=400, detail="标题不能为空。")
-        session_service.set_title(conn, thread_id, title)
+        session_service.set_title(conn, thread_id, body.title.strip())
 
     final_role_id = body.role_id or str(thread["current_role_id"])
     # 角色已被删除（角色 CRUD 的常规后果）：必须降级而不是抛 —— 从前 get_session 与这里

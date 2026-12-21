@@ -1,6 +1,6 @@
 """`session_thread` 写链收进 repository 之后要咬住的东西（`R102-05` 第二步）。
 
-四条判据：
+五条判据：
 
   1. **越层写这张表 = 红**，而且 `pytest` 这一条命令就能否证（门禁的
      `session_thread write seam` 同一条规则，判据不能只住在一个地方）；
@@ -12,6 +12,10 @@
   4. **整份替换报的"清了几条会话"是真的条数**：逐条级联删跑过之后，收尾那句
      `DELETE ... WHERE user_id` 恒为 0 行，从前 `cleared["thread"]` 直接取那一个数，
      于是清了 12 条也报 0 条。
+  5. **导入的两条路都逐列列全 `_IMPORTED_COLUMNS`**：`update_imported_thread` 的
+     UPDATE 是手写列名的，`model_name` / `agent_mode` 从前就漏在那里 —— 对面换了模型、
+     改了模式，本机这条会话的设置仍停在旧值，而消息已经被对面历史整段替换
+     （"历史是新的、设置是旧的"，2026-12-21 审查）。
 """
 
 from __future__ import annotations
@@ -25,9 +29,11 @@ import pytest
 from rolecard_agent.base.identity import DEFAULT_TENANT_ID, DEFAULT_USER_ID
 from rolecard_agent.storage.db import bootstrap, connect
 from rolecard_agent.storage.threads import (
+    _IMPORTED_COLUMNS,
     create_thread,
     delete_thread_everywhere,
     delete_threads_for_user,
+    insert_imported_thread,
     seed_title,
     set_current_role,
     set_distilled_seq,
@@ -35,6 +41,7 @@ from rolecard_agent.storage.threads import (
     set_title,
     thread_id_carriers,
     touch_thread,
+    update_imported_thread,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -182,3 +189,76 @@ def test_replace_reports_the_threads_it_actually_cleared(conn) -> None:
     assert conn.execute("SELECT COUNT(*) FROM session_thread").fetchone()[0] == 0
     # 级联删用的是权威名单，且那张名单里不含 session_thread 自己（它由本模块单独删）
     assert "session_thread" not in thread_id_carriers(conn)
+
+
+def _row(conn, thread_id: str) -> dict[str, object]:
+    cur = conn.execute(
+        "SELECT current_role_id, model_name, agent_mode, title FROM session_thread"
+        " WHERE thread_id = ?",
+        (thread_id,),
+    )
+    got = cur.fetchone()
+    assert got is not None, thread_id
+    return dict(zip(("current_role_id", "model_name", "agent_mode", "title"), got, strict=True))
+
+
+def test_insert_imported_thread_writes_every_imported_column(conn) -> None:
+    """新线程那条路（INSERT）必须把 `_IMPORTED_COLUMNS` 四列全落下去。"""
+    insert_imported_thread(
+        conn,
+        thread_id="s_ins",
+        user_id=DEFAULT_USER_ID,
+        payload={
+            "current_role_id": "girl",
+            "model_name": "peer-model",
+            "agent_mode": "agent",
+            "title": "对面的标题",
+        },
+    )
+    assert _row(conn, "s_ins") == {
+        "current_role_id": "girl",
+        "model_name": "peer-model",
+        "agent_mode": "agent",
+        "title": "对面的标题",
+    }
+
+
+def test_update_imported_thread_aligns_every_imported_column(conn) -> None:
+    """同名会话已在本机：设置必须**全部**对上对面的那份，不能只对齐标题与角色。
+
+    变异：把 UPDATE 的列名改回只写 `title, current_role_id`（修之前的样子）⇒ 这条红，
+    报 `model_name` / `agent_mode` 仍是本机的旧值。
+    """
+    create_thread(conn, thread_id="s_upd", user_id=DEFAULT_USER_ID, role_id="girl", tool_epoch=1)
+    set_model(conn, "s_upd", "mine-model")
+    set_title(conn, "s_upd", "我这边的标题")
+    update_imported_thread(
+        conn,
+        thread_id="s_upd",
+        user_id=DEFAULT_USER_ID,
+        payload={
+            "current_role_id": "boy",
+            "model_name": "peer-model",
+            "agent_mode": "agent",
+            "title": "对面的标题",
+        },
+    )
+    assert _row(conn, "s_upd") == {
+        "current_role_id": "boy",
+        "model_name": "peer-model",
+        "agent_mode": "agent",
+        "title": "对面的标题",
+    }, "历史已被对面整段替换，设置却还停在本机 —— 同步静默丢了 model_name / agent_mode"
+
+
+def test_imported_columns_tuple_is_what_the_update_writes(conn) -> None:
+    """`_IMPORTED_COLUMNS` 是这两条路的契约；UPDATE 手写列名，漏列不会报错，只会静默。
+
+    这条把契约钉在**数据**上：载荷里每一列给一个可辨认的值，导入后逐列比对。
+    """
+    create_thread(conn, thread_id="s_all", user_id=DEFAULT_USER_ID, role_id="girl", tool_epoch=1)
+    payload = {col: f"v-{col}" for col in _IMPORTED_COLUMNS}
+    update_imported_thread(conn, thread_id="s_all", user_id=DEFAULT_USER_ID, payload=payload)
+    got = _row(conn, "s_all")
+    for col in _IMPORTED_COLUMNS:
+        assert got[col] == payload[col], f"`{col}` 没被 UPDATE 写进去：{got}"
