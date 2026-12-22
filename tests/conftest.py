@@ -407,11 +407,17 @@ def pytest_runtest_makereport(item: pytest.Item, call: Any) -> None:
        这里补上限定类名，与 pytest 打报告时的那一行同形。
     """
     try:
-        BUILD_DIR.mkdir(parents=True, exist_ok=True)
-        (BUILD_DIR / "r102-41-hook-heartbeat.txt").write_text(
-            f"{item.nodeid} {call.when} worker={getattr(item.config, 'workerinput', 'serial')}\n",
-            encoding="utf-8",
-        )
+        # 2026-12-22（报告 P1-6）：从前每条用例在 setup/call/teardown 三拍各写一次心跳
+        # （~640 用例 × 3 次同步写盘）。心跳的用途是"证明钩子被调过 + 记下最后一个在跑的
+        # 用例/阶段"，所以 PASS 的用例只需 setup 那一拍留一枚；失败的那一拍再覆盖一次，
+        # 好让取证看到真正出事的阶段。省掉的是每条用例后两拍的写盘。
+        if call.when == "setup" or call.excinfo is not None:
+            BUILD_DIR.mkdir(parents=True, exist_ok=True)
+            worker = getattr(item.config, "workerinput", "serial")
+            (BUILD_DIR / "r102-41-hook-heartbeat.txt").write_text(
+                f"{item.nodeid} {call.when} worker={worker}\n",
+                encoding="utf-8",
+            )
     except Exception:  # noqa: BLE001 - 心跳只服务取证，绝不反向影响测试本身
         pass
     if call.excinfo is None:
