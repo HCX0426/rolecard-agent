@@ -105,7 +105,7 @@
     "type": "object"
    },
    "ApplyBody": {
-    "description": "发起方的\"开始上行\"。\n\n* `kinds` = 界面上勾了的同步项；**没勾的类一律不动对面**（用户 09-27：\n  「可勾选同步项，不勾选的就用云端」）。\n* `mode`：`merge`（默认，逐条合并）/ `append`（只追加）/ `replace`（整份替换，\n  会先清对面这一身份名下被选中的那几类）。\n* `resolutions`：冲突的裁决，键是 `kind:ident`，值 `mine` / `theirs` / `both`。\n  **没给裁决的冲突默认按对面的**（`theirs`）—— 上行是\"把本机这份推过去\"，\n  但没被明确挑过的东西不该顺手覆盖别人已经写好的。",
+    "description": "发起方的\"开始上行\"。\n\n* `kinds` = 界面上勾了的同步项；**没勾的类一律不动对面**（用户 09-27：\n  「可勾选同步项，不勾选的就用云端」）。\n* `mode`：`merge`（默认，逐条合并）/ `append`（只追加）/ `replace`（整份替换，\n  会先清对面这一身份名下被选中的那几类）。\n* `resolutions`：冲突的裁决，键是 `kind:ident`，值 `mine` / `theirs` / `both`。\n  **没给裁决的冲突默认按对面的**（`theirs`）—— 上行是\"把本机这份推过去\"，\n  但没被明确挑过的东西不该顺手覆盖别人已经写好的。\n* `request_id`（可选）：同 `ImportBody` —— 同 id 重放返回首次结果，不重推第二遍；\n  派生的 `:apply` 还会转给对面的 import，超时后同 id 重试不会把对面写两遍。",
     "properties": {
      "base_url": {
       "minLength": 4,
@@ -122,6 +122,12 @@
      "mode": {
       "default": "merge",
       "title": "Mode",
+      "type": "string"
+     },
+     "request_id": {
+      "default": "",
+      "maxLength": 64,
+      "title": "Request Id",
       "type": "string"
      },
      "resolutions": {
@@ -1521,7 +1527,7 @@
     "type": "object"
    },
    "ImportBody": {
-    "description": "对面写入的载荷。`items` 由发起方按用户的选择挑好，这里不再判冲突。\n\n`clear_kinds` 只服务\"整份替换\"那一档，且必须同时带 `confirm_replace=true`：\n删的是**这台机器上这个身份**的该类条目，删错了没有回头路，所以宁可让协议\n多一个显式的键，也不要\"看起来只是个普通参数\"。",
+    "description": "对面写入的载荷。`items` 由发起方按用户的选择挑好，这里不再判冲突。\n\n`clear_kinds` 只服务\"整份替换\"那一档，且必须同时带 `confirm_replace=true`：\n删的是**这台机器上这个身份**的该类条目，删错了没有回头路，所以宁可让协议\n多一个显式的键，也不要\"看起来只是个普通参数\"。\n\n`request_id`（可选，2026-12-22 报告 P0-3）：调用方生成一个 id，同一个 id 重放时\n直接返回首次那次的响应、不再写第二遍。上限比发起端点宽 16 个字符 —— `_push` 转发\n过来的派生 id 带着 `:apply` / `:reconcile-push` 后缀。",
     "properties": {
      "clear_kinds": {
       "items": {
@@ -1542,6 +1548,12 @@
       },
       "title": "Items",
       "type": "array"
+     },
+     "request_id": {
+      "default": "",
+      "maxLength": 80,
+      "title": "Request Id",
+      "type": "string"
      }
     },
     "title": "ImportBody",
@@ -3598,7 +3610,7 @@
     "type": "object"
    },
    "PullBody": {
-    "description": "下行：把**对面那份**里本机没有的并回来。\n\n三条与上行不对称的地方，都是方向本身决定的：\n* **没有\"整份替换\"这一档** —— 上行的 replace 清的是对面（你刚登录的那份），\n  下行的 replace 清的是**本机**：她这几年的记忆所在。要清本机，走界面上的删除，\n  一步一确认；同步器不背这个锅。\n* **没裁决的冲突默认\"不拉\"** —— 默认保护接收侧（这里是本机）。\n  上行默认按对面的、下行默认留本机的，同一原则方向反着来。\n* 拉回来的东西走的是**同一段写入代码**（`apply_import`）：归属盖本机解析出的章，\n  撞别人的 uid 照样什么都不写 —— 下行不因为方向反了就多一条特权。",
+    "description": "下行：把**对面那份**里本机没有的并回来。\n\n三条与上行不对称的地方，都是方向本身决定的：\n* **没有\"整份替换\"这一档** —— 上行的 replace 清的是对面（你刚登录的那份），\n  下行的 replace 清的是**本机**：她这几年的记忆所在。要清本机，走界面上的删除，\n  一步一确认；同步器不背这个锅。\n* **没裁决的冲突默认\"不拉\"** —— 默认保护接收侧（这里是本机）。\n  上行默认按对面的、下行默认留本机的，同一原则方向反着来。\n* 拉回来的东西走的是**同一段写入代码**（`apply_import`）：归属盖本机解析出的章，\n  撞别人的 uid 照样什么都不写 —— 下行不因为方向反了就多一条特权。\n* `request_id`（可选）：同 `ApplyBody` —— 同 id 重放返回首次结果，不再拉取、写入第二遍。",
     "properties": {
      "base_url": {
       "minLength": 4,
@@ -3615,6 +3627,12 @@
      "mode": {
       "default": "merge",
       "title": "Mode",
+      "type": "string"
+     },
+     "request_id": {
+      "default": "",
+      "maxLength": 64,
+      "title": "Request Id",
       "type": "string"
      },
      "resolutions": {
@@ -4120,6 +4138,12 @@
       },
       "title": "Kinds",
       "type": "array"
+     },
+     "request_id": {
+      "default": "",
+      "maxLength": 64,
+      "title": "Request Id",
+      "type": "string"
      },
      "secret": {
       "default": "",
@@ -10459,7 +10483,7 @@
   },
   "/api/sync/apply": {
    "post": {
-    "description": "本机挑好要推的东西，交给对面的导入端点写。凭据只在本次请求里活着。",
+    "description": "本机挑好要推的东西，交给对面的导入端点写。凭据只在本次请求里活着。\n\n带 `request_id` 时同 id 重放直接回首次的响应（不再收集、比对、推送第二遍）；\n推给对面时用派生的 `<request_id>:apply`，超时后同 id 重试对面也不会写两遍。",
     "operationId": "post_apply_api_sync_apply_post",
     "requestBody": {
      "content": {
@@ -10541,7 +10565,7 @@
   },
   "/api/sync/import": {
    "post": {
-    "description": "对面写入：把推过来的条目落到**这台机器上这个身份**名下。\n\n入域校验在**任何清空/写入之前**（`R102-48`）：从前未知 kind 会在 apply_import 的\n排序里炸成 ValueError → 500，而 `_clear_for_replace` 的清空已经落盘 —— 两机版本\n偏差多出一个第五类就是\"清了不导\"。协议枚举只有 `sync_lib.SYNC_KINDS` 一份。",
+    "description": "对面写入：把推过来的条目落到**这台机器上这个身份**名下。\n\n入域校验在**任何清空/写入之前**（`R102-48`）：从前未知 kind 会在 apply_import 的\n排序里炸成 ValueError → 500，而 `_clear_for_replace` 的清空已经落盘 —— 两机版本\n偏差多出一个第五类就是\"清了不导\"。协议枚举只有 `sync_lib.SYNC_KINDS` 一份。\n\n幂等（2026-12-22 报告 P0-3）：带 `request_id` 时先查这张表 —— 同一个 id 重放直接回\n首次的响应，清空/写入/审计一概不再做第二遍。只有成功的响应（含 partial）才被记下。",
     "operationId": "post_import_api_sync_import_post",
     "requestBody": {
      "content": {
@@ -10642,7 +10666,7 @@
   },
   "/api/sync/pull": {
    "post": {
-    "description": "把对面那份里本机没有的并回**本机**。写入走的还是 `apply_import` 那段代码。",
+    "description": "把对面那份里本机没有的并回**本机**。写入走的还是 `apply_import` 那段代码。\n\n带 `request_id` 时同 id 重放直接回首次的响应（不再取载荷、不再写第二遍）。",
     "operationId": "post_pull_api_sync_pull_post",
     "requestBody": {
      "content": {
@@ -10683,7 +10707,7 @@
   },
   "/api/sync/reconcile": {
    "post": {
-    "description": "登录时那一次自动对账。幂等是它的命：跑两遍，第二遍必须什么都没动。",
+    "description": "登录时那一次自动对账。幂等是它的命：跑两遍，第二遍必须什么都没动。\n\n带 `request_id` 时同 id 重放直接回首次的响应；推给对面的那一段带派生的\n`<request_id>:reconcile-push`，超时后重试对面也不会写两遍。",
     "operationId": "post_reconcile_api_sync_reconcile_post",
     "requestBody": {
      "content": {

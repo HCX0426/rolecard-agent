@@ -136,21 +136,27 @@ describe("lib/sync", () => {
     expect(down[1].label).toBe("云端独有 · 将下载");
   });
 
-  it("下载与对账打的都是本机同源，body 形状与端点一一对应", async () => {
+  it("下载与对账打的都是本机同源，body 形状与端点一一对应，各带一个现生成的 request_id", async () => {
     saveDataSource(CLOUD); // 本文件的其他用例各自 save；这一支要 target，先落登录态
     const target = uploadTarget();
     await pullDownload(target, ["memory"]);
     expect(lastCall().url).toBe("/api/sync/pull");
-    expect(JSON.parse(String(lastCall().init.body)).mode).toBe("merge");
+    const pullBody = JSON.parse(String(lastCall().init.body)) as Record<string, unknown>;
+    expect(pullBody.mode).toBe("merge");
+    expect(typeof pullBody.request_id).toBe("string");
     await reconcile(target);
     const rec = lastCall();
     expect(rec.url).toBe("/api/sync/reconcile");
-    // 对账不带 kinds/mode：自动策略在后端，前端不重算
-    expect(JSON.parse(String(rec.init.body))).toEqual({
+    const recBody = JSON.parse(String(rec.init.body)) as Record<string, unknown>;
+    // 对账不带 kinds/mode：自动策略在后端，前端不重算；request_id 每次现生成（报告 P0-3）
+    expect(recBody).toMatchObject({
       base_url: "https://cloud.test:8123",
       user: "u1",
       secret: "pw",
     });
+    expect(Object.keys(recBody).sort()).toEqual(["base_url", "request_id", "secret", "user"]);
+    expect(recBody.request_id).toBeTruthy();
+    expect(recBody.request_id).not.toBe(pullBody.request_id);
   });
 
   it("上次同步的状态文字：今天给『今天 HH:mm』，隔天给日期，没同步过是 null", () => {

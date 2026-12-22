@@ -202,6 +202,17 @@ export function uploadTarget(): { base_url: string; user: string; secret: string
   return { base_url: source.base, user: source.user, secret: source.secret };
 }
 
+/**
+ * 一次写请求的幂等键（报告 P0-3）：后端同一个 `request_id` 重放时回首次那次的响应，
+ * 不再写第二遍。`crypto.randomUUID` 只在安全上下文（https / localhost）才有，缺了就退回
+ * 时间戳 + 随机数 —— 它只需要"两次不同的发起不撞"，不承担任何安全属性。
+ */
+function newRequestId(): string {
+  const c = globalThis.crypto as Crypto | undefined;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 export function fetchPlan(target: unknown): Promise<Plan> {
   return toLocal<Plan>("POST", "/api/sync/plan", target);
 }
@@ -215,7 +226,7 @@ export function applyUpload(
   return toLocal<ApplyResult>(
     "POST",
     "/api/sync/apply",
-    { ...(target as object), kinds, mode, resolutions },
+    { ...(target as object), kinds, mode, resolutions, request_id: newRequestId() },
     APPLY_TIMEOUT_MS,
   );
 }
@@ -229,7 +240,7 @@ export function pullDownload(
   return toLocal<PullResult>(
     "POST",
     "/api/sync/pull",
-    { ...(target as object), kinds, mode: "merge", resolutions },
+    { ...(target as object), kinds, mode: "merge", resolutions, request_id: newRequestId() },
     APPLY_TIMEOUT_MS,
   );
 }
@@ -239,7 +250,7 @@ export function reconcile(target: unknown): Promise<ReconcileResult> {
   return toLocal<ReconcileResult>(
     "POST",
     "/api/sync/reconcile",
-    target,
+    { ...(target as object), request_id: newRequestId() },
     APPLY_TIMEOUT_MS,
   );
 }

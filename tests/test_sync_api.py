@@ -1066,3 +1066,236 @@ def test_card_partial_replace_failure_says_card_cannot_be_rolled_back(
         conn.execute("SELECT COUNT(*) FROM role_card WHERE role_id = 'partial_card'").fetchone()[0]
         == 1
     ), detail
+
+
+# -- 幂等键（request_id 重放，2026-12-22 报告 P0-3）-----------------------------------
+
+
+def _audit_count(client: TestClient, action: str) -> int:
+    rows = client.get("/api/audit?limit=500").json()
+    return sum(1 for r in rows if r.get("action") == action)
+
+
+def test_import_replays_first_result_for_the_same_request_id(client: TestClient) -> None:
+    """同一个 request_id 两次：第二次原样回首次的响应，不再写第二遍，也不再记第二笔审计。
+
+    表 `sync_request` 按身份分键 —— 另一个身份拿同一个 id 查不到这行。
+    """
+    from rolecard_agent.storage import sync_requests
+
+    conn = client.app.state.ctx.conn
+    body = {
+        "request_id": "req-import-1",
+        "items": [{"kind": "memory", "ident": "uid-idem-1", "payload": {"text": "只该写一遍"}}],
+    }
+    before = _audit_count(client, "sync_import")
+    first = client.post("/api/sync/import", json=body)
+    assert first.status_code == 200, first.text
+    assert _audit_count(client, "sync_import") == before + 1
+    second = client.post("/api/sync/import", json=body)
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json(), "重放回的必须是首次那次的响应"
+    assert _audit_count(client, "sync_import") == before + 1, "重放又执行了一遍导入"
+    assert (
+        conn.execute("SELECT COUNT(*) FROM role_memory_item WHERE uid = 'uid-idem-1'").fetchone()[0]
+        == 1
+    )
+    assert sync_requests.saved_result(conn, user_id="u1", request_id="req-import-1") is None
+    assert (
+        sync_requests.saved_result(conn, user_id="local-user", request_id="req-import-1")
+        == first.json()
+    )
+
+
+def test_import_400_is_not_cached_so_the_same_request_id_can_retry(client: TestClient) -> None:
+    """失败的请求不记幂等结果：400 之后拿同一个 id 带着确认重试，照样正常写入。"""
+    body = {
+        "request_id": "req-retry-1",
+        "items": [{"kind": "memory", "ident": "uid-retry-1", "payload": {"text": "重试后写进去"}}],
+        "clear_kinds": ["memory"],
+    }
+    bad = client.post("/api/sync/import", json=body)
+    assert bad.status_code == 400, bad.text
+    good = client.post("/api/sync/import", json={**body, "confirm_replace": True})
+    assert good.status_code == 200, good.text
+    assert good.json()["written"].get("memory") == 1
+
+
+def test_pull_replay_returns_first_result_without_asking_remote_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pull 带同一个 request_id 重放：不再敲对面（清单与导出都只发生一次）、不再写本机。"""
+    client = _app(tmp_path, monkeypatch)
+    calls = {"get": 0, "post": 0}
+    with client:
+        conn = client.app.state.ctx.conn
+        remote_item = {
+            "kind": "memory",
+            "ident": "uid-remote-idem",
+            "hash": "e" * 16,
+            "preview": "对面那条",
+        }
+
+        def fake_get(url: str, **kw: Any) -> Any:
+            calls["get"] += 1
+            return type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": staticmethod(lambda: {"items": [remote_item], "skipped": []}),
+                },
+            )()
+
+        def fake_post(url: str, **kw: Any) -> Any:
+            calls["post"] += 1
+            assert url.endswith("/api/sync/export"), url
+            return type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": staticmethod(
+                        lambda: {
+                            "items": [
+                                {
+                                    "kind": "memory",
+                                    "ident": "uid-remote-idem",
+                                    "payload": {"text": "拉回来的那条"},
+                                }
+                            ],
+                            "absent": 0,
+                        }
+                    ),
+                },
+            )()
+
+        monkeypatch.setattr("httpx.get", fake_get)
+        monkeypatch.setattr("httpx.post", fake_post)
+        body = {
+            "request_id": "req-pull-1",
+            "base_url": "http://cloud.test:8123",
+            "user": "local-user",
+            "secret": SECRET,
+            "kinds": ["memory"],
+        }
+        first = client.post("/api/sync/pull", json=body)
+        assert first.status_code == 200, first.text
+        assert first.json()["pulled"] == 1
+        seen = dict(calls)
+        assert seen == {"get": 1, "post": 1}, seen
+        second = client.post("/api/sync/pull", json=body)
+        assert second.status_code == 200, second.text
+        assert second.json() == first.json()
+        assert calls == seen, f"重放又去问了对面：{calls} vs {seen}"
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM role_memory_item WHERE uid = 'uid-remote-idem'"
+            ).fetchone()[0]
+            == 1
+        )
+
+
+def test_apply_replay_pushes_once_and_forwards_a_derived_request_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """apply 带 request_id：推给对面的 import 收到派生的 `<id>:apply`，重放不再推第二遍；
+    不带 request_id 时请求体里没有这个键（旧行为逐字不变）。"""
+    from rolecard_agent.core import memory as mem
+
+    client = _app(tmp_path, monkeypatch)
+    posts: list[dict[str, Any]] = []
+    with client:
+        conn = client.app.state.ctx.conn
+        mem.add_item(conn, bucket=mem.GLOBAL_BUCKET, text="只该推一遍的一条", user_id="local-user")
+        conn.commit()
+        monkeypatch.setattr(
+            "httpx.get",
+            lambda url, **kw: type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": staticmethod(lambda: {"items": [], "skipped": []}),
+                },
+            )(),
+        )
+
+        def fake_post(url: str, **kw: Any) -> Any:
+            assert url.endswith("/api/sync/import"), url
+            posts.append(kw["json"])
+            return type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": staticmethod(
+                        lambda: {
+                            "written": {"memory": 1},
+                            "skipped": {},
+                            "errors": [],
+                            "partial": False,
+                        }
+                    ),
+                },
+            )()
+
+        monkeypatch.setattr("httpx.post", fake_post)
+        body = {
+            "request_id": "req-apply-1",
+            "base_url": "http://cloud.test:8123",
+            "user": "local-user",
+            "secret": SECRET,
+            "kinds": ["memory"],
+            "mode": "merge",
+        }
+        first = client.post("/api/sync/apply", json=body)
+        assert first.status_code == 200, first.text
+        assert len(posts) == 1
+        assert posts[0].get("request_id") == "req-apply-1:apply", posts[0]
+        second = client.post("/api/sync/apply", json=body)
+        assert second.status_code == 200, second.text
+        assert second.json() == first.json()
+        assert len(posts) == 1, "重放又把对面推了一遍"
+        # 不带 request_id：行为与从前一致（请求体里没有这个键）
+        legacy = {k: v for k, v in body.items() if k != "request_id"}
+        third = client.post("/api/sync/apply", json=legacy)
+        assert third.status_code == 200, third.text
+        assert len(posts) == 2 and "request_id" not in posts[1], posts[1]
+
+
+def test_reconcile_replay_returns_first_result_without_planning_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """reconcile 带同一个 request_id 重放：连清单都不再拉，直接回首次的响应。"""
+    client = _app(tmp_path, monkeypatch)
+    gets = {"n": 0}
+    with client:
+
+        def fake_get(url: str, **kw: Any) -> Any:
+            gets["n"] += 1
+            return type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "json": staticmethod(lambda: {"items": [], "skipped": []}),
+                },
+            )()
+
+        monkeypatch.setattr("httpx.get", fake_get)
+        body = {
+            "request_id": "req-rec-1",
+            "base_url": "http://cloud.test:8123",
+            "user": "local-user",
+            "secret": SECRET,
+            "kinds": ["memory"],
+        }
+        first = client.post("/api/sync/reconcile", json=body)
+        assert first.status_code == 200, first.text
+        seen = gets["n"]
+        assert seen >= 1
+        second = client.post("/api/sync/reconcile", json=body)
+        assert second.status_code == 200, second.text
+        assert second.json() == first.json()
+        assert gets["n"] == seen, "重放又去对了一遍账"

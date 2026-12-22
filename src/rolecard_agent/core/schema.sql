@@ -587,4 +587,19 @@ CREATE TABLE IF NOT EXISTS channel_session (
     PRIMARY KEY (channel, peer)
 );
 
+-- ===========================================================================
+-- 同步写端点的幂等记录（storage/sync_requests.py，2026-12-22，架构优化评审报告 P0-3）：
+-- 客户端带一个 `request_id`，同一身份下同一个 id 重放时直接返回首次那次的响应，不再写第二遍。
+-- 只存响应摘要（各表计数与错误明细），不存请求载荷 —— 载荷是对话原文与记忆文本，响应里本就没有。
+-- 主键按身份分：别的身份拿同一个 id 读不到这行。
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS sync_request (
+    user_id     TEXT NOT NULL,
+    request_id  TEXT NOT NULL,
+    created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    result_json TEXT NOT NULL,
+    PRIMARY KEY (user_id, request_id)
+);
+
 

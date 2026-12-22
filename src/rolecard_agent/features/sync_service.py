@@ -30,7 +30,7 @@ from typing import Any
 
 from rolecard_agent.core.common.thread_locks import thread_write
 from rolecard_agent.features import sync as sync_lib
-from rolecard_agent.storage import sync_rows
+from rolecard_agent.storage import sync_requests, sync_rows
 from rolecard_agent.storage.db import (
     RETENTION_BACKUP_DIRNAME,
     SqlConnection,
@@ -309,3 +309,27 @@ def run_import(
         cleared={**cleared_rows, **cleared_threads},
         backed_up=backed_up,
     )
+
+
+#: 幂等键 `request_id` 的长度上限（路由三个发起端点的 pydantic 上限就是它）。
+#: `_push` 转发给对面的派生 id 会加 ":apply" / ":reconcile-push" 后缀（最长 15 个字符），
+#: 所以接收侧 `ImportBody` 的上限放到 `REQUEST_ID_MAX + 16`。
+REQUEST_ID_MAX = 64
+
+
+def replay_result(conn: SqlConnection, *, user_id: str, request_id: str) -> dict[str, Any] | None:
+    """同一身份用同一个 `request_id` 重放时，首次那次的响应原样奉还（不再写第二遍）。
+
+    只读。首次请求完成并 `remember_result` 之后才查得到；空 id 恒回 None（= 不做幂等）。
+    """
+    return sync_requests.saved_result(conn, user_id=user_id, request_id=request_id)
+
+
+def remember_result(
+    conn: SqlConnection, *, user_id: str, request_id: str, result: dict[str, Any]
+) -> None:
+    """把本次响应记进 `sync_request` 并当场提交 —— 之后的同 id 重放由 `replay_result` 接住。
+
+    只在成功的响应上调用（含 `partial: true`）；异常路径不记，同一个 id 可以重试。
+    """
+    sync_requests.remember_result(conn, user_id=user_id, request_id=request_id, result=result)

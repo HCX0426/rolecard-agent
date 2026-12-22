@@ -72,6 +72,21 @@ def _local_kwargs(ctx: AppContext) -> dict[str, Any]:
     }
 
 
+def _replayed(ctx: AppContext, request_id: str) -> dict[str, Any] | None:
+    """同一个身份带同一个 `request_id` 重放 → 首次那次的响应原样奉还（不再写第二遍）。
+
+    空 `request_id` 恒回 None：不带幂等键的调用方行为逐字不变。
+    """
+    return sync_service.replay_result(ctx.conn, user_id=ctx.current_user(), request_id=request_id)
+
+
+def _remember(ctx: AppContext, request_id: str, result: dict[str, Any]) -> None:
+    """记下这次成功的响应，供同 id 重放原样取回（空 id 不记）。"""
+    sync_service.remember_result(
+        ctx.conn, user_id=ctx.current_user(), request_id=request_id, result=result
+    )
+
+
 def _guard_target(request: Request, ctx: AppContext, base_url: str) -> str:
     """解析并校验目标地址，再过**出站策略**（`R102-58`）。返回归一化后的 base。
 
@@ -203,11 +218,16 @@ class ImportBody(BaseModel):
     `clear_kinds` 只服务"整份替换"那一档，且必须同时带 `confirm_replace=true`：
     删的是**这台机器上这个身份**的该类条目，删错了没有回头路，所以宁可让协议
     多一个显式的键，也不要"看起来只是个普通参数"。
+
+    `request_id`（可选，2026-12-22 报告 P0-3）：调用方生成一个 id，同一个 id 重放时
+    直接返回首次那次的响应、不再写第二遍。上限比发起端点宽 16 个字符 —— `_push` 转发
+    过来的派生 id 带着 `:apply` / `:reconcile-push` 后缀。
     """
 
     items: list[dict[str, Any]] = Field(default_factory=list)
     clear_kinds: list[str] = Field(default_factory=list)
     confirm_replace: bool = False
+    request_id: str = Field(default="", max_length=sync_service.REQUEST_ID_MAX + 16)
 
 
 @router.post("/api/sync/import")
@@ -221,7 +241,13 @@ def post_import(
     入域校验在**任何清空/写入之前**（`R102-48`）：从前未知 kind 会在 apply_import 的
     排序里炸成 ValueError → 500，而 `_clear_for_replace` 的清空已经落盘 —— 两机版本
     偏差多出一个第五类就是"清了不导"。协议枚举只有 `sync_lib.SYNC_KINDS` 一份。
+
+    幂等（2026-12-22 报告 P0-3）：带 `request_id` 时先查这张表 —— 同一个 id 重放直接回
+    首次的响应，清空/写入/审计一概不再做第二遍。只有成功的响应（含 partial）才被记下。
     """
+    cached = _replayed(ctx, body.request_id)
+    if cached is not None:
+        return cached
     unknown_clear = sorted(set(body.clear_kinds) - set(sync_lib.SYNC_KINDS))
     unknown_item_kinds = sorted(
         {str(item.get("kind") or "") for item in body.items} - set(sync_lib.SYNC_KINDS)
@@ -308,7 +334,7 @@ def post_import(
             "errors": len(outcome.errors),
         },
     )
-    return {
+    result: dict[str, Any] = {
         **outcome.as_dict(),
         "cleared": outcome.cleared,
         # 2026-12-22（报告 P0-3）：有条目没写进去时，状态码仍是 200（那是 per-item 语义：
@@ -317,6 +343,8 @@ def post_import(
         # 前端那条错误路径；而"部分成"不是失败，不该被画成失败。
         "partial": bool(outcome.errors),
     }
+    _remember(ctx, body.request_id, result)
+    return result
 
 
 MODES = ("merge", "append", "replace")
@@ -332,11 +360,14 @@ class ApplyBody(TargetBody):
     * `resolutions`：冲突的裁决，键是 `kind:ident`，值 `mine` / `theirs` / `both`。
       **没给裁决的冲突默认按对面的**（`theirs`）—— 上行是"把本机这份推过去"，
       但没被明确挑过的东西不该顺手覆盖别人已经写好的。
+    * `request_id`（可选）：同 `ImportBody` —— 同 id 重放返回首次结果，不重推第二遍；
+      派生的 `:apply` 还会转给对面的 import，超时后同 id 重试不会把对面写两遍。
     """
 
     kinds: list[str] = Field(default_factory=list)
     mode: str = "merge"
     resolutions: dict[str, str] = Field(default_factory=dict)
+    request_id: str = Field(default="", max_length=sync_service.REQUEST_ID_MAX)
 
 
 def _push(
@@ -348,8 +379,12 @@ def _push(
     secret: str,
     items: list[dict[str, Any]],
     clear_kinds: list[str] | None = None,
+    request_id: str = "",
 ) -> dict[str, Any]:
-    """把选好的载荷推给**对面**的 import 端点。凭据只在这次请求里活着。"""
+    """把选好的载荷推给**对面**的 import 端点。凭据只在这次请求里活着。
+
+    `request_id` 是派生给对面的幂等键（空 = 不带）：同一次发起重试时对面直接回首次结果。
+    """
     if not items and not clear_kinds:
         return {"written": {}, "skipped": {}, "errors": []}
     if not items and clear_kinds:
@@ -364,14 +399,17 @@ def _push(
             ),
         )
     base = _guard_target(request, ctx, base)
+    payload: dict[str, Any] = {
+        "items": items,
+        "clear_kinds": clear_kinds or [],
+        "confirm_replace": bool(clear_kinds),
+    }
+    if request_id:
+        payload["request_id"] = request_id
     try:
         res = outbound.post(
             f"{base}/api/sync/import",
-            json={
-                "items": items,
-                "clear_kinds": clear_kinds or [],
-                "confirm_replace": bool(clear_kinds),
-            },
+            json=payload,
             headers={"Authorization": basic_header(user, secret)},
             timeout=120.0,
         )
@@ -460,8 +498,14 @@ def post_apply(
     ctx: AppContext = Depends(get_context),
     actor: Actor = Depends(get_actor),
 ) -> dict[str, object]:
-    """本机挑好要推的东西，交给对面的导入端点写。凭据只在本次请求里活着。"""
+    """本机挑好要推的东西，交给对面的导入端点写。凭据只在本次请求里活着。
 
+    带 `request_id` 时同 id 重放直接回首次的响应（不再收集、比对、推送第二遍）；
+    推给对面时用派生的 `<request_id>:apply`，超时后同 id 重试对面也不会写两遍。
+    """
+    cached = _replayed(ctx, body.request_id)
+    if cached is not None:
+        return cached
     kinds = [k for k in (body.kinds or list(sync_lib.SYNC_KINDS)) if k in sync_lib.SYNC_KINDS]
     mode = body.mode if body.mode in MODES else "merge"
     mine, skipped = sync_lib.collect(ctx.conn, **_local_kwargs(ctx))
@@ -478,6 +522,7 @@ def post_apply(
         secret=body.secret,
         items=items,
         clear_kinds=clear,
+        request_id=f"{body.request_id}:apply" if body.request_id else "",
     )
     remote_errors = written.get("errors")
     error_count = len(remote_errors) if isinstance(remote_errors, list) else 0
@@ -494,7 +539,7 @@ def post_apply(
             "errors": error_count,
         },
     )
-    return {
+    response: dict[str, Any] = {
         "sent": len(items),
         "mode": mode,
         "kinds": kinds,
@@ -505,6 +550,8 @@ def post_apply(
         # 按 errors 自己算一遍 —— 两个信号说的是同一件事，取并集。
         "partial": bool(written.get("partial")) or error_count > 0,
     }
+    _remember(ctx, body.request_id, response)
+    return response
 
 
 #: 一次导出最多交出多少条。这扇门对面只该在自己登录后为自己开：
@@ -567,11 +614,13 @@ class PullBody(TargetBody):
       上行默认按对面的、下行默认留本机的，同一原则方向反着来。
     * 拉回来的东西走的是**同一段写入代码**（`apply_import`）：归属盖本机解析出的章，
       撞别人的 uid 照样什么都不写 —— 下行不因为方向反了就多一条特权。
+    * `request_id`（可选）：同 `ApplyBody` —— 同 id 重放返回首次结果，不再拉取、写入第二遍。
     """
 
     kinds: list[str] = Field(default_factory=list)
     mode: str = "merge"
     resolutions: dict[str, str] = Field(default_factory=dict)
+    request_id: str = Field(default="", max_length=sync_service.REQUEST_ID_MAX)
 
 
 @router.post("/api/sync/pull")
@@ -581,7 +630,13 @@ def post_pull(
     ctx: AppContext = Depends(get_context),
     actor: Actor = Depends(get_actor),
 ) -> dict[str, object]:
-    """把对面那份里本机没有的并回**本机**。写入走的还是 `apply_import` 那段代码。"""
+    """把对面那份里本机没有的并回**本机**。写入走的还是 `apply_import` 那段代码。
+
+    带 `request_id` 时同 id 重放直接回首次的响应（不再取载荷、不再写第二遍）。
+    """
+    cached = _replayed(ctx, body.request_id)
+    if cached is not None:
+        return cached
     if body.mode == "replace":
         raise HTTPException(
             status_code=400,
@@ -629,13 +684,15 @@ def post_pull(
             "errors": len(applied["errors"]),
         },
     )
-    return {
+    response: dict[str, Any] = {
         "pulled": len(rows),
         "local": applied,
         "conflicts_left": len(result.conflicts),
         # 2026-12-22（报告 P0-3）：同 `post_apply` —— 有条目没写进去时给顶层旗标。
         "partial": bool(applied.get("errors")),
     }
+    _remember(ctx, body.request_id, response)
+    return response
 
 
 class ReconcileBody(TargetBody):
@@ -648,6 +705,7 @@ class ReconcileBody(TargetBody):
     """
 
     kinds: list[str] = Field(default_factory=list)
+    request_id: str = Field(default="", max_length=sync_service.REQUEST_ID_MAX)
 
 
 @router.post("/api/sync/reconcile")
@@ -657,7 +715,14 @@ def post_reconcile(
     ctx: AppContext = Depends(get_context),
     actor: Actor = Depends(get_actor),
 ) -> dict[str, object]:
-    """登录时那一次自动对账。幂等是它的命：跑两遍，第二遍必须什么都没动。"""
+    """登录时那一次自动对账。幂等是它的命：跑两遍，第二遍必须什么都没动。
+
+    带 `request_id` 时同 id 重放直接回首次的响应；推给对面的那一段带派生的
+    `<request_id>:reconcile-push`，超时后重试对面也不会写两遍。
+    """
+    cached = _replayed(ctx, body.request_id)
+    if cached is not None:
+        return cached
     kinds = [k for k in (body.kinds or list(sync_lib.SYNC_KINDS)) if k in sync_lib.SYNC_KINDS]
 
     def _plan() -> sync_lib.SyncPlan:
@@ -676,6 +741,7 @@ def post_reconcile(
         user=body.user,
         secret=body.secret,
         items=[{"kind": i.kind, "ident": i.ident, "payload": i.payload} for i in push],
+        request_id=f"{body.request_id}:reconcile-push" if body.request_id else "",
     )
     second = _plan()
     _push2, pull, human = sync_lib.auto_moves(second)
@@ -697,7 +763,7 @@ def post_reconcile(
             "written": {"remote": remote_out.get("written"), "local": local_out["written"]},
         },
     )
-    return {
+    response: dict[str, Any] = {
         "pushed": len(push),
         "pulled": len(rows),
         "written": {"remote": remote_out.get("written"), "local": local_out["written"]},
@@ -720,3 +786,5 @@ def post_reconcile(
             for c in human
         ],
     }
+    _remember(ctx, body.request_id, response)
+    return response

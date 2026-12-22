@@ -1942,6 +1942,9 @@ export interface paths {
         /**
          * Post Apply
          * @description 本机挑好要推的东西，交给对面的导入端点写。凭据只在本次请求里活着。
+         *
+         *     带 `request_id` 时同 id 重放直接回首次的响应（不再收集、比对、推送第二遍）；
+         *     推给对面时用派生的 `<request_id>:apply`，超时后同 id 重试对面也不会写两遍。
          */
         post: operations["post_apply_api_sync_apply_post"];
         delete?: never;
@@ -1990,6 +1993,9 @@ export interface paths {
          *     入域校验在**任何清空/写入之前**（`R102-48`）：从前未知 kind 会在 apply_import 的
          *     排序里炸成 ValueError → 500，而 `_clear_for_replace` 的清空已经落盘 —— 两机版本
          *     偏差多出一个第五类就是"清了不导"。协议枚举只有 `sync_lib.SYNC_KINDS` 一份。
+         *
+         *     幂等（2026-12-22 报告 P0-3）：带 `request_id` 时先查这张表 —— 同一个 id 重放直接回
+         *     首次的响应，清空/写入/审计一概不再做第二遍。只有成功的响应（含 partial）才被记下。
          */
         post: operations["post_import_api_sync_import_post"];
         delete?: never;
@@ -2050,6 +2056,8 @@ export interface paths {
         /**
          * Post Pull
          * @description 把对面那份里本机没有的并回**本机**。写入走的还是 `apply_import` 那段代码。
+         *
+         *     带 `request_id` 时同 id 重放直接回首次的响应（不再取载荷、不再写第二遍）。
          */
         post: operations["post_pull_api_sync_pull_post"];
         delete?: never;
@@ -2070,6 +2078,9 @@ export interface paths {
         /**
          * Post Reconcile
          * @description 登录时那一次自动对账。幂等是它的命：跑两遍，第二遍必须什么都没动。
+         *
+         *     带 `request_id` 时同 id 重放直接回首次的响应；推给对面的那一段带派生的
+         *     `<request_id>:reconcile-push`，超时后重试对面也不会写两遍。
          */
         post: operations["post_reconcile_api_sync_reconcile_post"];
         delete?: never;
@@ -2292,6 +2303,8 @@ export interface components {
          *     * `resolutions`：冲突的裁决，键是 `kind:ident`，值 `mine` / `theirs` / `both`。
          *       **没给裁决的冲突默认按对面的**（`theirs`）—— 上行是"把本机这份推过去"，
          *       但没被明确挑过的东西不该顺手覆盖别人已经写好的。
+         *     * `request_id`（可选）：同 `ImportBody` —— 同 id 重放返回首次结果，不重推第二遍；
+         *       派生的 `:apply` 还会转给对面的 import，超时后同 id 重试不会把对面写两遍。
          */
         ApplyBody: {
             /** Base Url */
@@ -2303,6 +2316,11 @@ export interface components {
              * @default merge
              */
             mode: string;
+            /**
+             * Request Id
+             * @default
+             */
+            request_id: string;
             /** Resolutions */
             resolutions?: {
                 [key: string]: string;
@@ -2786,6 +2804,10 @@ export interface components {
          *     `clear_kinds` 只服务"整份替换"那一档，且必须同时带 `confirm_replace=true`：
          *     删的是**这台机器上这个身份**的该类条目，删错了没有回头路，所以宁可让协议
          *     多一个显式的键，也不要"看起来只是个普通参数"。
+         *
+         *     `request_id`（可选，2026-12-22 报告 P0-3）：调用方生成一个 id，同一个 id 重放时
+         *     直接返回首次那次的响应、不再写第二遍。上限比发起端点宽 16 个字符 —— `_push` 转发
+         *     过来的派生 id 带着 `:apply` / `:reconcile-push` 后缀。
          */
         ImportBody: {
             /** Clear Kinds */
@@ -2799,6 +2821,11 @@ export interface components {
             items?: {
                 [key: string]: unknown;
             }[];
+            /**
+             * Request Id
+             * @default
+             */
+            request_id: string;
         };
         /**
          * KnowledgeScopeCreate
@@ -3482,6 +3509,7 @@ export interface components {
          *       上行默认按对面的、下行默认留本机的，同一原则方向反着来。
          *     * 拉回来的东西走的是**同一段写入代码**（`apply_import`）：归属盖本机解析出的章，
          *       撞别人的 uid 照样什么都不写 —— 下行不因为方向反了就多一条特权。
+         *     * `request_id`（可选）：同 `ApplyBody` —— 同 id 重放返回首次结果，不再拉取、写入第二遍。
          */
         PullBody: {
             /** Base Url */
@@ -3493,6 +3521,11 @@ export interface components {
              * @default merge
              */
             mode: string;
+            /**
+             * Request Id
+             * @default
+             */
+            request_id: string;
             /** Resolutions */
             resolutions?: {
                 [key: string]: string;
@@ -3671,6 +3704,11 @@ export interface components {
             base_url: string;
             /** Kinds */
             kinds?: string[];
+            /**
+             * Request Id
+             * @default
+             */
+            request_id: string;
             /**
              * Secret
              * @default
