@@ -15,10 +15,16 @@ import { shellAlias } from "./shell-alias";
  *
  * 覆盖率（2026-10-04 审查快照「前端 359 用例零覆盖率度量」那条）：**只在显式
  * `npm run test:coverage` 时启用** —— 默认 `npm test` 是纯 `vitest run`，门禁快档与
- * CI 每次 push 都要跑它，覆盖率文件锁 / 插桩的开销不该按默认档收。覆盖率只给
- * `src/lib` 与 `src/hooks` 立线（逻辑层，行覆盖 ≥90）—— 页面与组件只报告不设限：
- * 它们的行数大头是 JSX 结构，把线设在那里只会逼人写凑数断言。thresholds 只写
- * glob 键、不写顶层键：没有全局线，新增目录不会莫名变红。
+ * CI 每次 push 都要跑它，覆盖率文件锁 / 插桩的开销不该按默认档收。
+ *
+ * **不设 thresholds**（2026-12-22，架构优化评审报告 P1-4 选 B）：从前这里给
+ * `src/lib/**` 与 `src/hooks/**` 各写了一条 90% 行覆盖线，但 `npm test` 不带
+ * `--coverage`、CI 也只跑 `npm test` —— 那两条线从来没被任何门禁读过，是空配置。
+ * 实测（2026-12-22，`npm run test:coverage`）：lib 行 94.95%（达标），hooks 下
+ * `useUploadFlow.ts` 只有 65.51%（不达标）；全局行 71.71%。若选 A（CI 加覆盖率步骤），
+ * 首次就会红在 hooks 那条线上，等于在门禁收口这一批里同时打开一道新闸。
+ * 所以选择删掉空阈值，保留覆盖率**度量**能力（显式命令仍出报告），不假装它有约束力。
+ * 将来要给 hooks 立线，先把那个文件补到达标，再和 CI 步骤同一次提交。
  */
 export default defineConfig({
   plugins: [react()],
@@ -31,10 +37,6 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text"],
       include: ["src/**"],
-      thresholds: {
-        "src/lib/**": { lines: 90 },
-        "src/hooks/**": { lines: 90 },
-      },
     },
   },
 });

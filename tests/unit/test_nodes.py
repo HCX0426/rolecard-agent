@@ -1167,8 +1167,10 @@ def test_a_hanging_tool_times_out_instead_of_blocking_the_turn(
 
     @tool("hangs")
     def hangs() -> str:
-        """Sleeps far longer than the budget."""
-        time.sleep(5)
+        """Sleeps far longer than the budget (0.2s vs 0.05s —— 足够证明超时生效)。"""
+        # 2026-12-22（报告 P1-6）：从前 sleep(5)，但超时后这个工作线程仍要跑满 5 秒才收，
+        # 快档结束前会拖住解释器退出。0.2 秒仍是预算的 4 倍，判据一字不变。
+        time.sleep(0.2)
         return "never"
 
     reg = ToolRegistry()

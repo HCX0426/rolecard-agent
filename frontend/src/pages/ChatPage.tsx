@@ -103,6 +103,24 @@ export default function ChatPage({
     clearSelection,
     toggleSelect,
   } = useMessageSelection(messages, () => setEditing(null));
+
+  /**
+   * "这条会话不再显示在对话区"的三处入口共用的最小清理（报告 P2-1）：
+   * 单条删、临时话题批量删、新建会话。三处从前各写各的，`historyTruncated` 在
+   * 单删里重置、批量删里漏掉，`tempPick` 反过来 —— 差哪格全靠人记，漏一格就是
+   * "删完还留着上一次的某个状态"。
+   *
+   * **只放三处都该做的那几格**：`sessionId` / 消息 / 折叠计数。其余状态是
+   * 刻意有别的：建会话还要清模型覆盖、上下文预算、探针游标和 `liveRef`（它没有
+   * `selectSession` 那一步兜底）；批量删还要清 `tempPick` 并刷新侧栏。把那些也塞进
+   * 这里会让"新的会话带着上一条的模型覆盖"这类差别被抹平。
+   */
+  const resetSessionView = useCallback((nextId: string | null = null) => {
+    setSessionId(nextId);
+    setMessages([]);
+    setHistoryTruncated(0);
+  }, []);
+
   // 本轮是否收到过 error 事件（详情留到收尾时统一提示，见 applyMeta 的说明）。
   const errorRef = useRef<string>("");
   // 当前选中会话的活引用：上传收尾的回读要拿它比对"这条历史还属于现在的屏幕吗"
@@ -349,10 +367,8 @@ export default function ChatPage({
       // 不走 `selectSession` 而是就地清，是因为建会话常发生在 `send()` 里：那一下**不该收菜单**
       // （`ChatToolbar` 的 `selectionNonce` 注释写着这条口径），而 `selectSession` 会自增它。
       ++selectSeqRef.current;
-      setSessionId(s.thread_id);
+      resetSessionView(s.thread_id); // 三处共用的最小清理：换 id、清消息、折叠计数归零
       clearSelection();
-      setMessages([]);
-      setHistoryTruncated(0);
       setLive(null);
       liveRef.current = null;
       setTrim(null); // 新会话没有历史，也就谈不上"折叠"
@@ -479,8 +495,7 @@ export default function ChatPage({
     );
     // 正在看的那条被删掉了：清空对话区，别把屏幕上还留着的历史当成它还存在于库里
     if (sessionId && ids.includes(sessionId)) {
-      setSessionId(null);
-      setMessages([]);
+      resetSessionView();
     }
     setTempPick(null);
     await refreshSessions();
@@ -490,9 +505,7 @@ export default function ChatPage({
     try {
       await api.del(`/api/session/${threadId}`);
       if (sessionId === threadId) {
-        setSessionId(null);
-        setMessages([]);
-      setHistoryTruncated(0);
+        resetSessionView();
       }
       await refreshSessions();
     } catch (e) {

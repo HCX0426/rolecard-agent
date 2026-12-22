@@ -7,6 +7,7 @@
     "dev": "vite",
     "lint": "eslint . --max-warnings 32 --cache --cache-location .eslintcache",
     "build": "tsc --noEmit && npm run lint && vite build",
+    "build:no-lint": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",

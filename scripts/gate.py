@@ -10,7 +10,9 @@
                                   #   （本机实测约 2 分钟，见下方实测记录）
   python scripts/gate.py          # 全量：上面(单测换成一趟带覆盖率) + 前端 test/build
                                   #   + dist 入库同步 + README 可跑性 + 随包后端 parity + 真机冒烟
-                                  #   覆盖率那趟仅在改动 src/ 时跑（没碰 src/ 自动跳过，≈ 省 97s）
+                                  #   覆盖率那趟只在 src/、tests/ 或 pyproject.toml 变更时跑
+                                  #   （_COVERAGE_INPUT_PREFIXES / _COVERAGE_INPUT_FILES，见下；
+                                  #   没碰这些自动跳过 ≈ 省 97s）
 
 任何一步失败即停（后续步骤不再跑），但已跑完步骤的耗时仍会打印。
 
@@ -19,9 +21,15 @@
 要跑它们：`pytest -m live`；跑完整冒烟但跳过浏览器那段：`SMOKE_SKIP_UI=1`。
 
 实测记录（2026-12-22，本机 Windows，`.venv` + pip）：
-  * fast 层 135.0s：ruff 0.3 / mypy 3.5 / mypy scripts 4.5 / mypy(linux) 4.8 / 依赖方向 0.9 /
-    pytest 97.1 / consistency 10.8 / 前端 vitest 15.4 / eslint 2.8 / openapi 契约 3.5；
-    pytest 仍占约 72%。**其余位置的耗时一律引用这一个数并注明日期**（报告 P1-1）。
+  * fast 层 + **受影响子集**（只改 src/ 与/或 tests/ 时）135.0s：ruff 0.3 / mypy 3.5 /
+    mypy scripts 4.5 / mypy(linux) 4.8 / 依赖方向 0.9 / pytest 97.1 / consistency 10.8 /
+    前端 vitest 15.4 / eslint 2.8 / openapi 契约 3.5；pytest 仍占约 72%。
+  * fast 层 + **全量 pytest**（改了 scripts/、docs/ 等 `_AFFECTED_CONTENT_ROOTS` 之外的文件时）
+    256.5s：pytest 134.8 / consistency 28.7 / 前端 vitest 39.9 / eslint 13.0 /
+    openapi 7.9 / 响应模型 23.4 / mypy 三档 13.1 / ruff 1.2 / 依赖方向 1.0 / parity 3.0。
+    **两个档位都要标，只写一个会让人拿另一个场景的读数对不上**（报告 P1-1）。
+    实测波动：同机两次 full 档分别 257.9s（pytest 248.2s，一个 xdist worker 崩溃后重跑）
+    与 256.5s；subset 那次 135.0s。
   * 历史：2026-09-19 测得 fast 层 83.8s（ruff 1.0 / mypy 6.2 / pytest 73.7 / consistency 3.0）；
     提速前同一套 pytest 是 199s —— 最慢的 `test_records_api` 一条用例（真 8B 抽取）独占 117s。
     现在它离线跑（模型后端指向死端口 + 断言收紧到确定的 502），lifespan 的启动预热
@@ -178,7 +186,9 @@ STEPS: list[tuple[str, list[str], str]] = [
     # 是常态）。both 进快档 —— --cache 热跑实测个位数秒；冷跑 ~17s 也远小于预算。
     # CI 档跳过（CI_SKIP 点名）：frontend job 的 `npm run build` 已含同一条 `npm run lint`。
     ("前端 eslint", [NPM, "run", "lint"], "both"),
-    ("前端 tsc+build", [NPM, "run", "build"], "full"),
+    # 全量档不重复 lint（`npm run build` 自带一遍；P3-4）：`build:no-lint` 只做
+    # tsc + vite，快档/CI 的 `前端 eslint` 那一步照旧守着，全量档少跑一遍。
+    ("前端 tsc+build", [NPM, "run", "build:no-lint"], "full"),
     # README 的"快速开始"是 US-6 硬门槛（干净环境 ≤3 条命令）的唯一载体，此前没有任何
     # 尺子看着它 —— 落档时实测第 7 步那条裸 uvicorn 在 src 布局下必挂（R28-36）。
     # 这条探针把文档里的启动命令**原样执行一次**并等 /api/health（数据根走临时目录）。
