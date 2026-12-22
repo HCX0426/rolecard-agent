@@ -1214,6 +1214,10 @@ export interface paths {
          *     agent_mode 同款语义：未提供 = 不改；'chat'/'agent' = 显式覆盖；null/空串 = 清除
          *     （回落全局默认 AGENT_DEFAULT_MODE）。非法值 400 —— 未知字符串既不等于"清除"也
          *     不等于任一档，静默吞掉会让前端显示与实际生效值不一致。
+         *
+         *     顺序：**先校验完全部字段，再逐项写库**。从前切角色先写、模型/模式的校验后做 ——
+         *     一次 PATCH 同时带 `role_id` 和一个非法 `model_name` 会返回 400，角色却已经换掉了，
+         *     前端拿到的错误答复与库里的真实状态对不上（2026-12-21 审查）。
          */
         patch: operations["patch_session_api_session__thread_id__patch"];
         trace?: never;

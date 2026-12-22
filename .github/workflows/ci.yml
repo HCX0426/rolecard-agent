@@ -176,13 +176,8 @@ jobs:
           # 不再挂 `cache: pip`（2026-10-10 换 uv）：缓存的是 pip 的 wheel 缓存，而这一臂
           # 已经不跑 pip 了 —— 留着它只会让"装了缓存"这句话在日志里显得还对。uv 自己的
           # 缓存由下一步的 `enable-cache` 提供（key 里带 requirements/requirements.lock，锁变了自动换）。
-          cache-dependency-path: |
-            requirements/requirements.txt
-            requirements/requirements-api.txt
-            requirements/requirements-rag.txt
-            requirements/requirements-cloud.txt
-            requirements/requirements-mcp.txt
-            requirements/requirements-dev.txt
+          # `cache-dependency-path` 也一并删掉（报告 P1-5）：它只在 `cache:` 存在时才有效，
+          # 今天一行作用也没有；留着它会让读 CI 的人以为 pip 缓存是开着的。
 
       - name: 装 uv
         # 冷装 pip 303.9s → uv 27.8s（本机实测，同一把锁）。pin 到主版本 v10（GitHub API
@@ -632,13 +627,8 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-          cache-dependency-path: |
-            requirements/requirements.txt
-            requirements/requirements-api.txt
-            requirements/requirements-rag.txt
-            requirements/requirements-cloud.txt
-            requirements/requirements-mcp.txt
-            requirements/requirements-dev.txt
+          # 没有 `cache-dependency-path`：没挂 `cache:` 时它一行作用也没有（报告 P1-5），
+          # 缓存由下面的 setup-uv `enable-cache` 提供。
 
       - name: 装 uv
         uses: astral-sh/setup-uv@v10.2.0
@@ -732,7 +722,7 @@ jobs:
         with:
           python-version: "3.13"
           # 不再挂 `cache: pip`：这一臂已改用 uv（见下），缓存对象变得没有意义。
-          cache-dependency-path: requirements/requirements.lock
+          # `cache-dependency-path` 同样删掉（报告 P1-5）：没有 `cache:` 它不起作用。
 
       - name: 装 uv
         # **本臂提速的主角**（2026-10-10）：实测装依赖 70~119s（8 趟逐趟读数），冷装
@@ -796,8 +786,7 @@ jobs:
         with:
           python-version: "3.13"
           # 不再挂 `cache: pip`：这一臂已改用 uv（见下）。
-          cache-dependency-path: |
-            requirements/requirements.lock
+          # `cache-dependency-path` 同样删掉（报告 P1-5）：没有 `cache:` 它不起作用。
 
       - name: 装 uv
         # 与 windows-test 同一条口径（2026-10-10）：打包机的装依赖也是冷装，

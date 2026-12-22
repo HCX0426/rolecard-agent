@@ -173,6 +173,9 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
       动了 .py 时 pre-commit 先跑静态三连（`ruff check` + `ruff format --check` + 动了 src/ 加
       mypy 增量，**作用域 = 本次暂存文件**，P4）；改前端源码时自动重建 `frontend/dist` 并随提交
       入库；dist 必须与源码同一次提交（clone 免 node 可跑 + 随包后端托管都靠它，CI 的回写 bot 只兜 main）。
+      **没建 `.venv` 就提交会被拒**（2026-12-22，报告 P1-3）：静态检查这道闸跑不了的时候
+      从前会静默跳过 —— 跳过等于这道闸不存在。先按 8.2 建好环境；确实要跳过请显式
+      `git commit --no-verify`。
 
 ---
 

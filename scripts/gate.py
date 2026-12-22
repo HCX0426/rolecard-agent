@@ -6,7 +6,8 @@
   * 没有**每步计时**，慢了也不知道慢在哪、该优化谁。本脚本每步打印耗时并汇总。
 
 用法：
-  python scripts/gate.py --fast   # ruff + mypy + 单测(-x, 无覆盖率) + 一致性 + 前端 test ≈ 2 分钟
+  python scripts/gate.py --fast   # ruff + mypy + 单测(-x, 无覆盖率) + 一致性 + 前端 test
+                                  #   （本机实测约 2 分钟，见下方实测记录）
   python scripts/gate.py          # 全量：上面(单测换成一趟带覆盖率) + 前端 test/build
                                   #   + dist 入库同步 + README 可跑性 + 随包后端 parity + 真机冒烟
                                   #   覆盖率那趟仅在改动 src/ 时跑（没碰 src/ 自动跳过，≈ 省 97s）
@@ -17,15 +18,17 @@
 `-m 'not live'`）：一次 8B 抽取比其余 640 个用例加起来还贵，且结果随模型版本漂移。
 要跑它们：`pytest -m live`；跑完整冒烟但跳过浏览器那段：`SMOKE_SKIP_UI=1`。
 
-实测记录（2026-09-19，架构审计报告 §6 的提速落地之后；Ollama 在跑的 Windows 本机）：
-  * fast 层 83.8s：ruff 1.0 / mypy 6.2 / pytest 73.7 / consistency 3.0 —— pytest 仍占 88%；
-  * 提速前同一套 pytest 是 199s：最慢的 `test_records_api` 一条用例（真 8B 抽取）独占 117s。
-    现在它离线跑（模型后端指向死端口 + 断言收紧到确定的 502），全套 199s → 73.7s；
-    lifespan 的启动预热（真 POST /api/generate，把 8B 钉进显存）由 conftest 统一关闭；
-    离线冒烟 13 项 98s → 10s。
+实测记录（2026-12-22，本机 Windows，`.venv` + pip）：
+  * fast 层 135.0s：ruff 0.3 / mypy 3.5 / mypy scripts 4.5 / mypy(linux) 4.8 / 依赖方向 0.9 /
+    pytest 97.1 / consistency 10.8 / 前端 vitest 15.4 / eslint 2.8 / openapi 契约 3.5；
+    pytest 仍占约 72%。**其余位置的耗时一律引用这一个数并注明日期**（报告 P1-1）。
+  * 历史：2026-09-19 测得 fast 层 83.8s（ruff 1.0 / mypy 6.2 / pytest 73.7 / consistency 3.0）；
+    提速前同一套 pytest 是 199s —— 最慢的 `test_records_api` 一条用例（真 8B 抽取）独占 117s。
+    现在它离线跑（模型后端指向死端口 + 断言收紧到确定的 502），lifespan 的启动预热
+    （真 POST /api/generate，把 8B 钉进显存）由 conftest 统一关闭；离线冒烟 13 项 98s → 10s。
   * **pytest-xdist 并行反而更慢**（-n auto 56.6s vs 46.9s）：大量用例各自起临时
     chroma/sqlite，worker 复制导入与建库的开销吃掉了并行收益 —— 别再试；
-  * 剩下的 73.7s 里最大的两块：两条指向死端口的抽取用例各 ~7s（langchain 客户端对
+  * 剩下的 pytest 时间里最大的两块：两条指向死端口的抽取用例各 ~7s（langchain 客户端对
     连接失败重试两遍，约 4s/次 —— 减它需要给模型客户端加"重试次数"配置，为测试速度
     改生产默认不值得），其余是 ~640 个用例各自的建库/装配开销。
   * 更快的迭代方式是**只跑相关测试文件**（单文件 ≈ 2s），gate.py 是提交前的最低门槛。
@@ -1270,8 +1273,16 @@ CI_SKIP = frozenset(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="分层门禁（带每步计时）")
-    parser.add_argument("--fast", action="store_true", help="只跑快速层（约 1 分钟）")
-    parser.add_argument(
+    # `--fast` 与 `--ci` 互斥（报告 P1-2）：两者同给时，`_will_run` 会把 CI_SKIP 先减掉、
+    # 再被 --fast 按档位过滤 —— 结果是既不是快档也不是 CI 档的第三种行为，且没有任何提示。
+    # 显式互斥之后，同给是一个**用法错误**（argparse 退出码 2 + 一句人话），不是静默叠加。
+    level = parser.add_mutually_exclusive_group()
+    level.add_argument(
+        "--fast",
+        action="store_true",
+        help="只跑快速层（本机实测约 2 分钟，见文件头实测记录）",
+    )
+    level.add_argument(
         "--ci",
         action="store_true",
         help="CI 档：全量层但跳过需要 node/浏览器/真机/覆盖率档的步骤（单趟 pytest，无覆盖率）",

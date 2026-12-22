@@ -9002,7 +9002,7 @@
     "summary": "Get Session"
    },
    "patch": {
-    "description": "会话局部更新：切角色（US-1，不触碰历史）/ 重命名 / 设置会话级模型覆盖 /\n切换对话模式（chat/agent，下一轮生效）。\n\nmodel_name 语义（model_fields_set 区分\"未提供\"与\"显式置空\"）：\n未提供 = 不改；null = 清除覆盖（回落 角色.model_name → 默认）；名字 = 会话覆盖。\n覆盖名必须在有效后端列表里，否则 400（回退由模型解析器兜底，但配置错误仍要大声）。\n\nagent_mode 同款语义：未提供 = 不改；'chat'/'agent' = 显式覆盖；null/空串 = 清除\n（回落全局默认 AGENT_DEFAULT_MODE）。非法值 400 —— 未知字符串既不等于\"清除\"也\n不等于任一档，静默吞掉会让前端显示与实际生效值不一致。",
+    "description": "会话局部更新：切角色（US-1，不触碰历史）/ 重命名 / 设置会话级模型覆盖 /\n切换对话模式（chat/agent，下一轮生效）。\n\nmodel_name 语义（model_fields_set 区分\"未提供\"与\"显式置空\"）：\n未提供 = 不改；null = 清除覆盖（回落 角色.model_name → 默认）；名字 = 会话覆盖。\n覆盖名必须在有效后端列表里，否则 400（回退由模型解析器兜底，但配置错误仍要大声）。\n\nagent_mode 同款语义：未提供 = 不改；'chat'/'agent' = 显式覆盖；null/空串 = 清除\n（回落全局默认 AGENT_DEFAULT_MODE）。非法值 400 —— 未知字符串既不等于\"清除\"也\n不等于任一档，静默吞掉会让前端显示与实际生效值不一致。\n\n顺序：**先校验完全部字段，再逐项写库**。从前切角色先写、模型/模式的校验后做 ——\n一次 PATCH 同时带 `role_id` 和一个非法 `model_name` 会返回 400，角色却已经换掉了，\n前端拿到的错误答复与库里的真实状态对不上（2026-12-21 审查）。",
     "operationId": "patch_session_api_session__thread_id__patch",
     "parameters": [
      {
