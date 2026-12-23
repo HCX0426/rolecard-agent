@@ -27,7 +27,7 @@
 | `scripts/baseline.py` | 产出 build/baseline.json（全项目"当前有多少"的唯一口径）+ 库列漂移 --check | 2026-10-02 基线轮 | 是 |
 | `scripts/init_db.py` | 建 SQLite 库 + 播种（README 快速开始第 1 条） | M4（2026-09 上旬） | 是 |
 | `scripts/run_api.py` | 启动管理控制台 + 流式对话服务（README 快速开始第 3 条） | M4（2026-09 上旬） | 是 |
-| `scripts/smoke_check.py` | 全功能离线冒烟（14 项），全量门禁末步 | 2026-09-19 门禁提速轮 | 是 |
+| `scripts/smoke_check.py` | 全功能冒烟 14 项 = 离线 12 + 真机 2（UI 冒烟 / 桌面壳退出；`SMOKE_SKIP_UI=1` 或没装 node 时跳过），全量门禁末步 | 2026-09-19 门禁提速轮 | 是 |
 | `scripts/probe_readme_quickstart.py` | 把 README 快速开始原样执行一次（文档可跑性门禁） | 2026-09-28（裸 uvicorn 那发） | 是 |
 | `scripts/build_sidecar.py` | 打随包后端（PyInstaller onedir → build/sidecar/） | 2026-09-26 壳选型轮 | 是 |
 | `scripts/ocr_worker.py` | OCR 子进程 worker，**必须**在独立 .venv-ocr 里跑 | 2026-09-22 OCR 栈引入 | 是 |

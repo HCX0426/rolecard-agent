@@ -69,6 +69,6 @@ jobs:
             exit 1
           fi
           gh issue create --repo "$REPO" --label nightly --title "$title" \
-            --body "哨兵在 $since 之后的窗口里没看到任何 docs/eval 证据提交。可能原因：定时 cron 烂了没排上 / workflow 语法红 / 托管 runner 接了但没落盘。排查口径见 docs/开发流程.md 的「夜间臂死信」（P2-③）。"
+            --body "哨兵在 $since 之后的窗口里没看到任何 docs/eval 证据提交。可能原因：定时 cron 烂了没排上 / workflow 语法红 / 托管 runner 接了但没落盘。排查口径见 docs/开发流程.md 的「运维观测与夜间体检」（夜间臂 + 哨兵阈值那两段）。"
           echo "已立案：$title"
           exit 1
