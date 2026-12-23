@@ -1,6 +1,6 @@
 """P2-② 诊断包端点：一键 zip（用户报 bug 附带现场）。
 
-契约（开发流程.md P2 行）：zip = error.jsonl + 双日志副本（有则收）+ 版本指纹 +
+契约（docs/架构总览.md P2-②）：zip = error.jsonl + 双日志副本（有则收）+ 版本指纹 +
 环境摘要。三条硬判据在这里钉死：
 
 * 操作员门禁（与 deep health 同一条 require_operator 语义）；
