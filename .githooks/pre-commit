@@ -37,7 +37,7 @@ if [ -n "$STAGED_PY" ]; then
     # 退回系统 python 再问一次：有些机器上 `python` 就是系统 python 且能跑这个脚本。
     PYBIN="$(python3 scripts/venv_python.py --require-venv 2>/dev/null)" || {
       echo "pre-commit：没找到 .venv —— 静态检查这道闸没法跑，所以这次提交被拒。"
-      echo "            先跑 scripts/dev.ps1 建好虚拟环境；确实要跳过请显式 git commit --no-verify。"
+      echo "            先跑 scripts/dev.ps1 建好虚拟环境再提交。"
       exit 1
     }
   }

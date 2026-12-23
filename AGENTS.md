@@ -9,7 +9,8 @@
 
 ## 项目专属规则
 
-- 开发流程详见 `docs/开发流程.md`（四步流、环境与命令、CI 四臂、壳与打包链、发布线）。
+- 开发流程详见 `docs/开发流程.md`（四步流、环境与命令、CI 四臂 + 前置路径判定 + 两个手动 job、
+  壳与打包链、发布线）。
 - 架构边界与数据流：`docs/架构总览.md`；前端矩阵与组件契约：`docs/前端设计.md`。
 - 需求与验收口径：`docs/需求与验收标准.md`；术语：`docs/术语表.md`。
 - 铁律、不可改清单、接口契约、评测集格式、环境准备：`CONTRIBUTING.md`。
@@ -25,4 +26,7 @@
 
 - 命令与分档节奏（默认 / `--full` / `--ci` / 发布闸）的唯一出处：`docs/开发流程.md`「门禁」节；
   runner 用法与清单字段见 `dev-skills/skills/quality-gates/SKILL.md`。这里不抄第二份命令。
+  本仓未声明 `scale`，全量只由 `--full` 触发。
 - 步骤表与耗时读数只写在 `gate-manifest.json` 一处。
+- 本仓 pre-commit 是手写 `.githooks/pre-commit`（A 组静态三连 + B 组 dist 重建），不接
+  `precommit-gate.py`，故**没有** `precommit-manifest.json`；通用层文档提到的那个文件在本仓不存在。

@@ -1,9 +1,9 @@
 """迁移步骤注册表（core 层）：一次 schema 变更只在这一处登记。
 
 为什么存在（2026-10-04 审查快照 P1-6「迁移与服务逻辑 split-brain」）：从前形状迁移的
-**引擎**住在 `storage/db.py`（`_migrate` 两百多行业务 SQL）、**搬层**那一步住在
-`core/model_settings`（当时还是个单文件模块，后来才拆成包）、暂存表名与审批清重又散在
-storage 的 bootstrap 序列里 —— 一次
+**引擎**就住在 `storage/db.py` 里（那一整段 `_migrate`，业务 SQL 全在内联，现已删除）、
+**搬层**那一步住在 `core/model_settings`（当时还是个单文件模块，后来才拆成包）、暂存表名
+与审批清重又散在 storage 的 bootstrap 序列里 —— 一次
 schema 变更要在两个包里找代码，而 storage 里长满了业务表名（`core/ no domain token` 管
 core 不管 storage，那半边一直没有尺子）。
 
@@ -13,7 +13,9 @@ core 不管 storage，那半边一直没有尺子）。
     它只认识 `MigrationPlanLike` 这个**形状**（见 `storage/db.py`），不认识任何步骤、
     任何业务表名；
   * **本模块**：步骤的**清单与顺序**（`Step(id, check, run)`）。业务表名全在这儿 ——
-    加一步 = 在下面的元组里加一个 `Step`，storage 与各个调用方零改动；
+    加一步 = 在下面两个阶段元组里加一个 `Step`：`PRE_DDL_STEPS`（清重 / 暂存表自愈）与
+    `SHAPE_STEPS`（整表重建 / 搬层），由 `build_plan()` 合成 `MIGRATION_PLAN`；
+    storage 与各个调用方零改动；
   * **顺序是承重的**，两个阶段各自成序：
       `pre_ddl`（清重 / 滞留暂存表自愈）必须站在 schema DDL **之前** —— DDL 里的
         `CREATE UNIQUE INDEX` 踩到重复行就是"库再也打不开"（R28-15）；

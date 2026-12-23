@@ -1,8 +1,8 @@
 # 贡献指南（适用于人，也适用于模型）
 
 > **通用流程不在本文件重复**：原则、验证纪律（门禁分层）、提交记录、教训沉淀一律见
-> `dev-skills/AGENTS.md`。本文件只写本仓专属的契约 —— 铁律、TODO 粒度、不可改清单、
-> 接口契约、评测集格式、环境准备。
+> `dev-skills/AGENTS.md`；**提交纪律的正文**在 `dev-skills/docs/code-standards.md`「Git 提交操作纪律」。
+> 本文件只写本仓专属的契约 —— 铁律、TODO 粒度、不可改清单、接口契约、评测集格式、环境准备。
 
 ## 0. 这份文档为什么存在
 
@@ -47,15 +47,12 @@
 6. 阶段末：python scripts/check_consistency.py —— 它不挂 hook，输出单独落盘、单独读退出码
 ```
 
-**两道闸各管一段，别互相替**：提交瞬间由 `.githooks/pre-commit` 拦（动了 .py 跑 ruff 三连 +
-mypy，改了前端源码重建 `frontend/dist` 并同提交；机制与顺序的权威说明在它的头部注释）；
-"文档与代码不同步 / 旧命名残留"这一族的**第一尺子**是 `python scripts/check_consistency.py`
-（它不挂 hook —— 秒级以上的判据挂进去只会被绕过），阶段末由门禁快档（含一致性步）与
-CI 承接。门禁怎么跑、四层怎么分工见 `docs/开发流程.md`「门禁」节。
+**两道闸各管一段，别互相替**：提交瞬间那道闸的机制、顺序与启用方式见 `.githooks/pre-commit`
+头部注释与 §7 DoD 勾选项；"文档与代码不同步 / 旧命名残留"这一族由 `check_consistency.py`
+在阶段末门禁快档与 CI 承接。门禁怎么跑、四层怎么分工见 `docs/开发流程.md`「门禁」节。
 
 **任何判据的输出都不许和 `| grep`、`&&` 串在同一条命令里再决定要不要提交**：判据单独落盘、单独读
-退出码（`python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?`）。通用口径
-「判据的退出码必须单独读」见 `dev-skills/docs/code-standards.md`「宣称完成前的证据口径」。
+退出码（`python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?`）。
 本仓的证据是 09-30 两次把红的推上了 `main`，同一条形状：一次 `... | grep FAIL && git commit`
 （`grep` **找到**失败行时返回 0，"检查没过"被翻译成"可以提交"），一次
 `... | grep assertions: && git add && git commit && git push`（抓到计数行就返回 0，没看它是 38 还是 39）。
@@ -92,7 +89,7 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
 | `src/rolecard_agent/roles/schema.sql` | 角色卡数据契约 |
 | `src/rolecard_agent/core/agent/guard.py` 的 `check()` 契约 | 硬拦截的接口；改语义会让 fail-closed 失效 |
 | `pyproject.toml` 的 `[tool.*]` 段 | 工具链配置；改了全仓库行为都会变 |
-| `scripts/check_consistency.py` 的断言集合 | 护栏本身；要放宽必须单独说明理由 |
+| `scripts/consistency/registry.py` 的 `CHECKS` | 护栏本身（`scripts/check_consistency.py` 只是入口）；要放宽必须单独说明理由 |
 
 **可以改**：任何文件的**函数体**、docstring 里的错别字、新增测试、新增 TODO。
 
