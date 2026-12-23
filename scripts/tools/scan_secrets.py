@@ -37,7 +37,7 @@ from pathlib import Path
 # 避免某天新版默认规则变严把整条 CI 打红又没人盯着）。
 GITLEAKS_VERSION = "v8.18.4"
 
-# 与 gate.py 同一条纪律：Windows 控制台默认 codepage 是 GBK，本仓输出里大量中文/符号，
+# 与门禁 runner 同一条纪律：Windows 控制台默认 codepage 是 GBK，本仓输出里大量中文/符号，
 # 不重配编码会在第一个 print 就抛 UnicodeEncodeError 退场（check_consistency 的
 # `console encoding` 尺子就是盯这个）。
 for _stream in (sys.stdout, sys.stderr):

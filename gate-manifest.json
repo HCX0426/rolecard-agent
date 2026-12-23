@@ -1,0 +1,61 @@
+{
+  "_doc": "rolecard-agent 门禁清单（通用 runner：dev-skills/scripts/gate.py）。29 步由旧 scripts/gate.py 的步骤表 1:1 平移：command 字符串化（PY→python、NPM→npm），cwd 显式声明，timeout 取原表精确值，ci_skip 照旧 14 成员，五步静态组 parallel。日常迭代=默认快档，提交前/发布前=--full，CI=--ci。依赖审计步标 affected 但命令不含 {affected}（audit_deps.py 不收位置参数）：runner 的 skip/full 路由作用于它，子集文件清单只属于 pytest 步。本文件同时是门禁口径与耗时读数的唯一出处，别再往脚本文件头或散文里抄第二份。",
+  "_readings": {
+    "measured_at": "2026-12-22 本机 Windows，.venv + pip",
+    "fast_subset_seconds": 135.0,
+    "fast_subset_note": "只改 src/ 与/或 tests/（受影响子集）：ruff 0.3 / mypy 3.5 / mypy scripts 4.5 / mypy(linux) 4.8 / 依赖方向 0.9 / pytest 97.1 / consistency 10.8 / 前端 vitest 15.4 / eslint 2.8 / openapi 契约 3.5；pytest 仍占约 72%",
+    "fast_full_pytest_seconds": 256.5,
+    "fast_full_pytest_note": "改了 scripts/、docs/ 等内容根之外的文件（pytest 跑全量）：pytest 134.8 / consistency 28.7 / 前端 vitest 39.9 / eslint 13.0 / openapi 7.9 / 响应模型 23.4 / mypy 三档 13.1 / ruff 1.2 / 依赖方向 1.0 / parity 3.0。同机两次 full 档分别 257.9s（一个 xdist worker 崩溃后重跑）与 256.5s",
+    "fast_rule": "两个档位都要标：只写一个，读的人会拿另一个场景的读数去对，对不上（报告 P1-1）",
+    "pytest_xdist_note": "pytest-xdist 在本机并行反而更慢（-n auto 56.6s vs 46.9s）：用例各自起临时 chroma/sqlite，worker 复制导入与建库的开销吃掉并行收益 —— 别再试",
+    "pytest_cost_note": "剩下的 pytest 时间里最大的两块：两条指向死端口的抽取用例各 ~7s（langchain 客户端对连接失败重试两遍，约 4s/次）；其余是 ~640 个用例各自的建库/装配开销。更快的迭代方式是只跑相关测试文件（单文件 ≈2s）",
+    "history": "2026-09-19 测得 fast 层 83.8s（ruff 1.0 / mypy 6.2 / pytest 73.7 / consistency 3.0）；提速前同一套 pytest 是 199s —— 最慢的 test_records_api 一条用例（真 8B 抽取）独占 117s，现在它离线跑（模型后端指向死端口 + 断言收紧到确定的 502），离线冒烟 13 项 98s → 10s"
+  },
+  "coverage_inputs": {
+    "prefixes": ["src/", "tests/"],
+    "files": ["pyproject.toml"]
+  },
+  "coverage_marker": "build/.cov-last-sha",
+  "readings_files": {
+    "canon": "docs/gate-readings.json",
+    "scratch": "build/gate-readings-scratch.json"
+  },
+  "affected": {
+    "selector": "python scripts/gate_affected.py --base {base}",
+    "placeholder": "{affected}"
+  },
+  "steps": [
+    {"name": "ruff", "command": "python -m ruff check .", "mode": "both", "timeout": 60, "parallel": true},
+    {"name": "mypy", "command": "python -m mypy --cache-dir .mypy_cache/src", "mode": "both", "timeout": 180, "parallel": true},
+    {"name": "mypy scripts/", "command": "python -m mypy scripts/ --cache-dir .mypy_cache/scripts", "mode": "both", "timeout": 180, "parallel": true},
+    {"name": "mypy(linux 档)", "command": "python -m mypy --platform linux --cache-dir .mypy_cache/linux", "mode": "both", "timeout": 180, "parallel": true},
+    {"name": "依赖方向", "command": "python scripts/check_import_layers.py", "mode": "both", "timeout": 60, "parallel": true},
+    {"name": "shell typecheck", "command": "npm run typecheck", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
+    {"name": "shell updater 清理判据", "command": "npm run test:cleanup", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
+    {"name": "shell 桌宠趴边几何", "command": "npm run test:dock", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
+    {"name": "shell 更新反馈判据", "command": "npm run test:feedback", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
+    {"name": "shell 导航护栏判据", "command": "npm run test:navigation", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
+    {"name": "pytest(-x, 无覆盖率)", "command": "python scripts/pytest_with_evidence.py --lane fast --affected-subset {affected}", "mode": "fast", "timeout": 360, "affected": true,
+      "readings": [{"pattern": "(\\d+) passed", "key": "backend_tests", "slot": "scratch", "head": true}]},
+    {"name": "consistency", "command": "python scripts/check_consistency.py", "mode": "both", "timeout": 120},
+    {"name": "baseline --check", "command": "python scripts/baseline.py --check", "mode": "full", "timeout": 120},
+    {"name": "pytest(覆盖率)", "command": "python scripts/pytest_with_evidence.py --lane coverage", "mode": "full", "timeout": 900, "ci_skip": true, "coverage_skip": true,
+      "readings": [{"pattern": "Total coverage:\\s*([\\d.]+)%", "key": "coverage_percent", "slot": "canon", "badge": true, "platform": true, "platform_key": "coverage_platform"}]},
+    {"name": "覆盖率分模块地板", "command": "python scripts/coverage_floor.py", "mode": "full", "timeout": 120, "ci_skip": true},
+    {"name": "改动行覆盖率", "command": "python scripts/diff_coverage.py", "mode": "full", "timeout": 120, "ci_skip": true},
+    {"name": "前端 vitest", "command": "npm test", "mode": "both", "timeout": 420, "cwd": "frontend/", "ci_skip": true,
+      "readings": [{"pattern": "Tests\\s+(\\d+) passed", "key": "frontend_tests", "slot": "scratch"}]},
+    {"name": "前端 eslint", "command": "npm run lint", "mode": "both", "timeout": 300, "cwd": "frontend/", "ci_skip": true},
+    {"name": "前端 tsc+build", "command": "npm run build:no-lint", "mode": "full", "timeout": 600, "cwd": "frontend/", "ci_skip": true},
+    {"name": "dist 入库同步", "command": "python scripts/check_dist_sync.py", "mode": "full", "timeout": 120, "ci_skip": true},
+    {"name": "openapi 契约同步", "command": "python scripts/tools/export_openapi.py --check", "mode": "both", "timeout": 120},
+    {"name": "响应模型同步", "command": "python scripts/tools/gen_response_models.py --check", "mode": "both", "timeout": 300},
+    {"name": "README 可跑性", "command": "python scripts/probe_readme_quickstart.py", "mode": "full", "timeout": 240},
+    {"name": "文档命令可跑性", "command": "python scripts/probe_docs_commands.py", "mode": "full", "timeout": 120},
+    {"name": "随包后端 parity", "command": "python scripts/check_bundle_parity.py", "mode": "both", "timeout": 120},
+    {"name": "依赖审计", "command": "python scripts/tools/audit_deps.py", "mode": "full", "timeout": 700, "affected": true},
+    {"name": "npm 依赖审计", "command": "python scripts/tools/audit_deps_npm.py", "mode": "full", "timeout": 700, "ci_skip": true},
+    {"name": "密钥扫描", "command": "python scripts/tools/scan_secrets.py", "mode": "full", "timeout": 420},
+    {"name": "真机冒烟", "command": "python scripts/smoke_check.py", "mode": "full", "timeout": 900, "ci_skip": true}
+  ]
+}

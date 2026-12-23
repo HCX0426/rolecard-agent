@@ -1,24 +1,31 @@
-"""覆盖率该不该重跑（`R28-27`）：marker 等于 HEAD 时**看工作树**，不看就静默跳过。
+"""覆盖率该不该重跑：marker 记的是**输入面的内容指纹**，不是某个提交号。
 
-这条防的是「覆盖率那条线假绿」：`gate.py` 的判据是「自上次覆盖率实跑以来 src 有没有变」，
-而它原先把 `last == head` 那条短路排在查工作树**之前** —— 于是最常见的那个形状
-（跑过覆盖率 → 改 src 但不提交 → 再跑一次门禁，正是「装前全量」那一步）返回「跳过」，
-而下面那几行 `git diff HEAD` 根本没执行过。09-29 现测复现：marker 设成 HEAD、
-`src/` 里放一个未跟踪的 .py，旧代码答 False。
+这条防的是「覆盖率那条线假绿」：判据问的是「自上次覆盖率实跑以来，覆盖率的输入面有没有
+变」，答错的两个方向代价不对称 —— 多跑一趟是几分钟，少跑一趟是安全网消失。
 
-这里刻意用**真 git 仓库**而不是替身：判据的全部价值就在于它读的是 git 的真实形状，
-mock 掉 git 等于测我自己编的那个判据（未提交 / 未跟踪 / 已暂存三态的差别正是被测对象）。
+判据换过一次实现（迁移到声明式门禁时），从"git 探 HEAD + 工作树"换成"对输入面算内容
+hash"，两次的**不变式**完全相同，所以这里的用例照着不变式写、不照着实现写：
+
+  * 输入面 = `src/` + `tests/` + `pyproject.toml`（数据是三者共同产出的）；
+  * 未提交、未跟踪、已暂存的改动一律算"变了"（git 那一族看不见未跟踪文件，内容 hash
+    天生看得见 —— 这正是换实现的理由）；
+  * 干净且内容没变 ⇒ 跳过（省时间的那一半不能丢）；
+  * marker 缺失 / 读不出 / 算不出指纹 ⇒ **保守跑**，绝不静默当成"没改动"。
+
+旧实现在 git 上有两个现形过的盲区（中文路径被 `core.quotepath` 转义成八进制、
+stdout 在 GBK 控制台被截断），内容 hash 这条路整个绕开它们 —— 用例里保留"改了什么就
+重跑什么"的语义断言，不再保留那两条只能靠 CI 复现的形状。
 """
 
 from __future__ import annotations
 
 import importlib.util
-import subprocess
 from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "gate.py"
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "dev-skills" / "scripts" / "gate.py"
 
 
 def _load():
@@ -34,140 +41,133 @@ def _load():
 gate = _load()
 
 
-def _git(repo: Path, *args: str) -> str:
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=str(repo),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    assert proc.returncode == 0, f"git {args} -> {proc.returncode}: {proc.stderr}"
-    return proc.stdout.strip()
-
-
-def _commit(repo: Path, msg: str) -> None:
-    _git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", msg)
+def _cfg(**over: object) -> dict:
+    """清单里声明的输入面（与 `gate-manifest.json` 的 `coverage_inputs` 同形）。"""
+    cfg = {"prefixes": ["src/", "tests/"], "files": ["pyproject.toml"]}
+    cfg.update(over)
+    return cfg
 
 
 @pytest.fixture()
-def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """一个最小真仓库：一次带 src 的提交，然后把 gate 的两个模块级路径指过来。"""
+def repo(tmp_path: Path) -> Path:
+    """一个最小输入面：src 一个文件、tests 一个文件、pyproject 一份。"""
     root = tmp_path / "repo"
-    (root / "src").mkdir(parents=True)
-    (root / "src" / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
-    _git(root, "init", "-q", "--initial-branch=main")
-    _git(root, "add", "-A")
-    _commit(root, "seed")
-    monkeypatch.setattr(gate, "ROOT", root)
-    monkeypatch.setattr(gate, "COV_MARKER", root / "build" / ".cov-last-sha")
+    for rel, body in (
+        ("src/app.py", "VALUE = 1\n"),
+        ("tests/test_app.py", "def test_x():\n    assert True\n"),
+        ("pyproject.toml", "[tool.coverage.report]\nfail_under = 90\n"),
+        ("README.md", "docs\n"),
+    ):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
     return root
 
 
-def _mark_head(root: Path) -> str:
-    head = _git(root, "rev-parse", "HEAD")
-    marker = root / "build" / ".cov-last-sha"
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(head, encoding="utf-8")
-    return head
+def _marker(root: Path) -> Path:
+    return root / "build" / ".cov-last-sha"
 
 
-def _commit_change(root: Path, rel: str) -> None:
-    path = root / rel
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("VALUE = 2\n", encoding="utf-8")
-    _git(root, "add", "-A")
-    _commit(root, rel)
+def _record(root: Path) -> None:
+    """把"这一趟实跑过"记下来 —— 就是 runner 在覆盖率步绿了之后做的那件事。"""
+    unchanged, current = gate._coverage_unchanged(root, _cfg(), _marker(root))  # noqa: SLF001
+    assert unchanged is False, "首次（无 marker）必须判成「要跑」"
+    assert current is not None
+    gate._write_coverage_marker(_marker(root), current)  # noqa: SLF001
 
 
-def test_dirty_src_forces_a_rerun_even_when_head_has_not_moved(repo: Path) -> None:
-    """**这条就是缺陷本尊**：marker == HEAD 且 src 有未提交改动 ⇒ 必须重跑。"""
-    _mark_head(repo)
+def _unchanged(root: Path) -> bool:
+    unchanged, _ = gate._coverage_unchanged(root, _cfg(), _marker(root))  # noqa: SLF001
+    return unchanged
+
+
+def test_clean_inputs_at_the_same_fingerprint_still_skip(repo: Path) -> None:
+    """省时间那一半还得保住：实跑过一次、什么都没动 ⇒ 跳过（否则每次全量都白跑一趟）。"""
+    _record(repo)
+    assert _unchanged(repo) is True
+
+
+def test_dirty_src_forces_a_rerun(repo: Path) -> None:
+    """**这条就是缺陷本尊**（`R28-27`）：实跑过之后改了 src 却没提交 ⇒ 必须重跑。"""
+    _record(repo)
     (repo / "src" / "app.py").write_text("VALUE = 3\n", encoding="utf-8")
-    assert gate._coverage_inputs_changed() is True, (
-        "HEAD 没动就被判成「没变化」，那一趟覆盖率是假绿"
-    )
+    assert _unchanged(repo) is False, "未提交的 src 改动被判成「没变化」，那一趟覆盖率是假绿"
 
 
 def test_untracked_new_file_in_src_counts(repo: Path) -> None:
     """未跟踪的新文件也算：`git diff` 那一族看不见它（与 dist 同步那条同一个盲区）。"""
-    _mark_head(repo)
+    _record(repo)
     (repo / "src" / "brand_new.py").write_text("NEW = 1\n", encoding="utf-8")
-    assert gate._coverage_inputs_changed() is True, "净增一个 src 新文件而覆盖率不重跑"
+    assert _unchanged(repo) is False, "净增一个 src 新文件而覆盖率不重跑"
 
 
-def test_clean_worktree_at_the_same_head_still_skips(repo: Path) -> None:
-    """省时间那一半还得保住：HEAD 没动且工作树干净 ⇒ 跳过（否则每次全量都白跑一趟）。"""
-    _mark_head(repo)
-    assert gate._coverage_inputs_changed() is False
-
-
-def test_uncommitted_docs_only_still_skips(repo: Path) -> None:
-    """只改 docs（未提交）同样跳过：判据是 src，不是「文件动没动」。"""
-    _mark_head(repo)
+def test_docs_only_change_still_skips(repo: Path) -> None:
+    """只改 docs 同样跳过：判据是输入面，不是「文件动没动」。"""
+    _record(repo)
     (repo / "README.md").write_text("docs only\n", encoding="utf-8")
-    assert gate._coverage_inputs_changed() is False
+    assert _unchanged(repo) is True
 
 
-def test_uncommitted_test_only_change_forces_a_rerun(repo: Path) -> None:
-    """只改 tests/ 也必须重跑 —— 这条是 2026-11-04 现测补的洞（当时**红**）。
+def test_test_only_change_forces_a_rerun(repo: Path) -> None:
+    """只改 tests/ 也必须重跑 —— 2026-11-04 现测补的洞（当时**红**）。
 
-    现形方式不是"少跑一趟"，是全量门禁**红在一件已经修好的事上**：给 `qq.py` 一行降级
-    代码补了用例，覆盖率那步却因"src 没变"被跳过，下一步的改动行覆盖率拿**上一趟**的
-    `.coverage` 判它仍未覆盖 —— 报"去补用例"，而用例已经在那儿了。
+    现形方式不是"少跑一趟"，是全量门禁**红在一件已经修好的事上**：给一行降级代码补了用例，
+    覆盖率那步却因"src 没变"被跳过，下一步的改动行覆盖率拿**上一趟**的 `.coverage` 判它
+    仍未覆盖 —— 报"去补用例"，而用例已经在那儿了。
 
-    判据为什么该含 tests/：覆盖率数据是 `src/` 与 `tests/` **共同**产出的，而
-    `scripts/diff_coverage.py` 的基线是 `origin/main`（跨度十几个提交）、分母是 src 改动行。
-    它第 79 行写着"覆盖率那步刚量完的 `.coverage` 就是当前树，天然对齐" —— 这句
-    承重假设**没有任何判据保证**：跳过判据只看 src/，于是"tests 变了、src 没变"这一格
-    里数据不是当前树的。方向上更该警惕的是**假绿**：把某个覆盖某行的用例删掉、src 不动，
-    旧数据会说"已覆盖"，改动行覆盖率就静默放行。
-
-    与 `_coverage_inputs_changed` docstring 那条铁律同向：**探测失误只许让门禁更慢，不许让它更弱**。
-    多跑一趟是 6 分钟，少跑一趟是安全网消失。
+    方向上更该警惕的是**假绿**：把某个覆盖某行的用例删掉、src 不动，旧数据会说"已覆盖"，
+    改动行覆盖率就静默放行。
     """
-    _mark_head(repo)
-    (repo / "tests").mkdir(parents=True, exist_ok=True)
+    _record(repo)
     (repo / "tests" / "test_app.py").write_text(
-        "def test_x():\n    assert True\n", encoding="utf-8"
+        "def test_x():\n    assert True\n\n\ndef test_y():\n    assert True\n", encoding="utf-8"
     )
-    assert gate._coverage_inputs_changed() is True, (
-        "只改了 tests/ 就跳过覆盖率 ⇒ 下一步拿旧数据判新用例"
+    assert _unchanged(repo) is False, "只改了 tests/ 就跳过覆盖率 ⇒ 下一步拿旧数据判新用例"
+
+
+def test_pyproject_counts_because_it_declares_the_measurement(repo: Path) -> None:
+    """`pyproject.toml` 在输入面里：覆盖率口径（omit / fail_under / 并行开关）声明在那儿，
+    口径一动，上一趟的数据就不再是同一件事的量。"""
+    _record(repo)
+    (repo / "pyproject.toml").write_text(
+        "[tool.coverage.report]\nfail_under = 95\n", encoding="utf-8"
     )
-
-
-def test_committed_test_only_change_forces_a_rerun(repo: Path) -> None:
-    """同一格的另一半：**提交过**的 tests 改动也要重跑（marker 停在旧 HEAD 那一路）。"""
-    _mark_head(repo)
-    _commit_change(repo, "tests/test_app.py")
-    assert gate._coverage_inputs_changed() is True
-
-
-def test_committed_src_since_the_marker_reruns(repo: Path) -> None:
-    """marker 停在旧 HEAD、之后提交了 src 改动 ⇒ 重跑（原版修过的那一半）。"""
-    _mark_head(repo)
-    _commit_change(repo, "src/app.py")
-    assert gate._coverage_inputs_changed() is True
-
-
-def test_committed_docs_since_the_marker_skips(repo: Path) -> None:
-    """提交过但只碰 docs ⇒ 仍跳过（「docs 提交遮住 src」那个误判的反面）。"""
-    _mark_head(repo)
-    _commit_change(repo, "docs/note.md")
-    assert gate._coverage_inputs_changed() is False
+    assert _unchanged(repo) is False
 
 
 def test_missing_marker_is_conservative(repo: Path) -> None:
     """没有 marker（首次 / CI / 清过 build/）一律跑。"""
-    assert not (repo / "build" / ".cov-last-sha").exists()
-    assert gate._coverage_inputs_changed() is True
+    assert not _marker(repo).exists()
+    unchanged, current = gate._coverage_unchanged(repo, _cfg(), _marker(repo))  # noqa: SLF001
+    assert unchanged is False
+    assert current is not None, "算得出指纹却丢了它，调用方就没法在绿了之后记账"
 
 
-def test_broken_git_is_conservative(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """git 探测失败 = 不确定 = 跑，绝不静默当成「没改动」（fail-safe 那条纪律）。"""
-    nowhere = tmp_path / "not-a-repo"
-    nowhere.mkdir()
-    monkeypatch.setattr(gate, "ROOT", nowhere)
-    monkeypatch.setattr(gate, "COV_MARKER", nowhere / "build" / ".cov-last-sha")
-    assert gate._coverage_inputs_changed() is True
+def test_garbage_marker_is_conservative(repo: Path) -> None:
+    """marker 里是别的东西（换实现时残留、被手工改过）⇒ 不匹配 ⇒ 跑。"""
+    _marker(repo).parent.mkdir(parents=True, exist_ok=True)
+    _marker(repo).write_text("deadbeef", encoding="utf-8")
+    assert _unchanged(repo) is False
+
+
+def test_undetectable_inputs_are_conservative(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """算指纹时 IO 出错 = 不确定 = 跑，绝不静默当成「没改动」（fail-safe 那条纪律）。"""
+    _record(repo)
+
+    def _boom(*_a: object, **_k: object) -> None:
+        raise OSError("disk on fire")
+
+    monkeypatch.setattr(Path, "read_bytes", _boom)
+    unchanged, current = gate._coverage_unchanged(repo, _cfg(), _marker(repo))  # noqa: SLF001
+    assert unchanged is False
+    assert current is None, "算不出来时不许把半份指纹交给调用方去记账"
+
+
+def test_empty_input_surface_is_still_a_fingerprint(repo: Path) -> None:
+    """输入面为空（前缀写错、目录被删）也照样算出指纹 —— 它不是"算不出来"。
+
+    区分这两件事很重要：空指纹 = "这些地方现在什么都没有"，比"不确定"更强；
+    真不确定（IO 错）才返回 None。混成一个会让"目录被删"变成永久重跑。
+    """
+    _record(repo)
+    assert gate._coverage_inputs_hash(repo, {"prefixes": [], "files": []}) is not None  # noqa: SLF001

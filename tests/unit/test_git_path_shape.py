@@ -43,18 +43,18 @@ def _src(rel: str) -> str:
 
 
 def test_gate的git单点关掉quotepath() -> None:
-    """`_git()` 是 gate 全部 git 查询的**单点** —— 一处带开关，`_changed_paths()` 与
-    `_coverage_inputs_changed()` 两条受害路径一起收口。"""
-    src = _src("scripts/gate.py")
+    """`_git()` 是门禁 runner 全部 git 查询的**单点** —— 一处带开关，覆盖率输入面那侧
+    （`_coverage_inputs_hash()`）的受害路径一起收口。"""
+    src = _src("dev-skills/scripts/gate.py")
     assert '"core.quotepath=false"' in src, (
         "gate._git 又回到不锁 quotepath：Linux 上中文路径被转义 ⇒ "
-        '改动清单里 `p.startswith("src/")` 判假 ⇒ 覆盖率静默跳过（变弱）'
+        '覆盖率输入面里 `p.startswith("src/")` 判假 ⇒ 覆盖率静默跳过（变弱）'
     )
     # 每一条 git 查询都必须经过带开关的那一处：数一下 `["git"` 出现几次、带开关的几次
     total = src.count('["git"')
     guarded = src.count('["git", "-c", "core.quotepath=false"')
     assert total == guarded, (
-        f"gate.py 里 {total} 处 subprocess 起 git，只有 {guarded} 处锁了形状：漏网的那些"
+        f"runner 里 {total} 处 subprocess 起 git，只有 {guarded} 处锁了形状：漏网的那些"
         "在 Linux 上会拿到转义过的路径"
     )
 

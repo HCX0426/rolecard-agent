@@ -176,16 +176,23 @@ def test_凡喂给按树杀的孩子都独立成组() -> None:
 
     结构臂而不是行为臂：Windows 上行为臂跑不到（本机没有进程组），而**这个错误恰恰只在
     Linux 上发作**。只在"看得见的那一侧"设防，等于给看不见的那一侧开了洞。
+
+    计数按 **`Popen(` 调用点**：`start_new_session` 这串在注释里也出现（讲这个坑的那几段），
+    数裸子串会把"注释里提过"当成"调用点做了"，那正是这条臂想抓的形状。
     """
     expected = {
-        "scripts/gate.py": 2,  # 两处步骤跑器：捕获式 + 流式
+        "dev-skills/scripts/gate.py": 1,
         "scripts/probe_readme_quickstart.py": 1,
         "src/rolecard_agent/core/tools/run.py": 1,  # execute_command
     }
     for rel, want in expected.items():
         src = (ROOT / rel).read_text(encoding="utf-8")
-        got = src.count("start_new_session")
-        assert got >= want, f"{rel} 里独立成组只有 {got} 处，期望 ≥{want}：那些孩子在等连坐的刀"
+        spawns = src.count("Popen(")
+        got = src.count("start_new_session=")
+        assert spawns == want, f"{rel} 的 spawn 点变成 {spawns} 处（期望 {want}）：先核对再放宽"
+        assert got == want, (
+            f"{rel} 里独立成组只有 {got} 处、spawn 有 {spawns} 处：那些孩子在等连坐的刀"
+        )
 
 
 # ---------------------------------------------------------------- POSIX 行为臂

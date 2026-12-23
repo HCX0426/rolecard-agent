@@ -15,7 +15,8 @@
 
 | 脚本 | 用途 | 出处轮次 | 长期 |
 |---|---|---|---|
-| `scripts/gate.py` | 分层门禁：--fast 日常迭代，全量档提交/发布前跑 | 2026-09-18，用户拍"别每次都跑全量" | 是 |
+| `gate-manifest.json`（项目根） | 分层门禁的**步骤表**：29 步的 command/cwd/timeout/ci_skip 与耗时读数。runner 是通用集 `dev-skills/scripts/gate.py`：默认档日常迭代，全量加 `--full` | 2026-09-18，用户拍"别每次都跑全量"；2026-12-22 迁到声明式 | 是 |
+| `scripts/gate_affected.py` | 门禁的受影响路由选择器（改动路径 → 跑哪些步 / 交哪些 pytest 文件） | 同上 | 是 |
 | `scripts/pytest_with_evidence.py` | pytest 红跑取证包装层，快档与覆盖率档共用 | 2026-10-02 轮（chroma 偶发在册修法） | 是 |
 | `scripts/check_consistency.py` | 60+ 条一致性断言（账本哈希、写事务、豁免表、分层…） | 2026-09-22 起，逐轮增补 | 是 |
 | `scripts/consistency/` | 上面的判据本体包（core 状态 / checks 正文 / registry 顺序表）；2026-10-07 拆包第一刀，按主题细分是后续刀 | 2026-10-07 拆包刀 | 是 |

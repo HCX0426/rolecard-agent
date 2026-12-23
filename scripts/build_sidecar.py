@@ -40,7 +40,7 @@ SPEC = ROOT / "packaging" / "rolecard-backend.spec"
 #: 烤进产物的那份身份文件（名字的家在 `core/build_info.py`，两处不许各写一遍）。
 BUILD_INFO = ROOT / "build" / "build_info.json"
 
-# 与 `gate.py` 同一族、同一个漏网（`R26-24` 当时只修了 gate.py）：Windows 控制台默认 GBK，
+# 与门禁 runner 同一族、同一个漏网（`R26-24` 当时只修了门禁那条路）：Windows 控制台默认 GBK，
 # 收尾那句「✅」在 **PyInstaller 已经全部成功之后** 抛 UnicodeEncodeError ⇒ 退出码 1，
 # 看起来像"打包失败"而产物其实是对的（实测：225 MB 的 bundle 已经躺在 build/sidecar 里）。
 for _stream in (sys.stdout, sys.stderr):

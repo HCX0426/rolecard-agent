@@ -4,7 +4,8 @@ name: CI
 # 只是本地推断 —— 没有任何一台机器真跑过门禁。第一次跑通之后，`架构总览 §4` 那条欠账
 # 才从"没验过"变成"验过"。
 #
-# 为什么调 `scripts/gate.py` 而不是在这儿重编一遍命令：门禁口径只有一处定义，CI 与本机
+# 为什么调通用门禁 runner（`dev-skills/scripts/gate.py` + 根 `gate-manifest.json`）而不是在
+# 这儿重编一遍命令：门禁口径只有一处定义，CI 与本机
 # 跑的必须是同一套东西；否则"CI 绿"和"提交前绿"会说两套话（这条与 S-1 那个
 # "值列只有一处派生"是同一个理由）。
 #
@@ -49,7 +50,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PYTHONIOENCODING: utf-8 # 中文与「▶」在管道输出上会撞 GBK，见 gate.py 那段编码注释
+  PYTHONIOENCODING: utf-8 # 中文与「▶」在管道输出上会撞 GBK，见 runner 文件头的编码注释
   PYTHONUNBUFFERED: "1"
 
 jobs:
@@ -62,10 +63,12 @@ jobs:
   # 一律按"动了后端"处理 —— 宁可多跑，不可漏跑。dorny/paths-filter 对首推/强推取
   # fail-open（全跑），不会因为判不出就静默跳臂。
   #
-  # 2026-10-31 排程教义加第二问（pytest-plan）：后端 pytest 这步按 `gate.py` 的
-  # plan_backend_pytest 路由（full/subset/skip），判据住在脚本里、不在 YAML 里抄名单。
+  # 2026-10-31 排程教义加第二问（pytest-plan）：后端 pytest 这步按 `scripts/gate_affected.py`
+  # 的路由（full/subset/skip）挑用例，判据住在脚本里、不在 YAML 里抄名单；它在清单里以
+  # `affected.selector` 声明，runner 只调它、按输出契约执行。
   # fetch-depth: 0 是给这一问的：`HEAD~1..HEAD` 在浅克隆里解不开，解不开 = full（保守，
   # 但每次 push 都白跑整套就白改了教义）；本仓 1300 提交 / 51MB，全量 fetch 秒级。
+  # submodules: true 是给 runner 的：通用 runner 住在 `dev-skills` 子模块里，没它就门禁缺席。
   changes:
     name: 改动路径判定（纯前端提交跳过镜像臂与 Windows 分片；后端用例按改哪查哪）
     runs-on: ubuntu-24.04
@@ -80,6 +83,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          submodules: true
       - uses: dorny/paths-filter@v4
         id: filter
         with:
@@ -95,7 +99,7 @@ jobs:
               - '!(src/**)'
               - '!(tests/**)'
               - '!(docs/**)'
-      - name: 后端 pytest 的这趟该跑什么（判据 = scripts/gate.py plan_backend_pytest）
+      - name: 后端 pytest 的这趟该跑什么（判据 = 清单 affected 选择器 scripts/gate_affected.py）
         id: plan
         run: |
           # base 按事件取**现成 SHA**（不赌远端 ref 在不在 fetch 面里）：push 问
@@ -117,7 +121,7 @@ jobs:
             echo "base $base 解不开（首推/强推/浅史）：全量"
             exit 0
           fi
-          PLAN=$(python3 scripts/gate.py --pytest-plan "$base")
+          PLAN=$(python3 dev-skills/scripts/gate.py --manifest gate-manifest.json --pytest-plan "$base")
           # 制表符三段自己拆，不用 `IFS=$'\t' read`：tab 是 IFS 空白，相邻两个 tab 会被
           # 折叠成一个分隔符 —— full/skip 档的文件段**是空的**（`full\t\twhy`），read 那版
           # 把 why 读进 FILES、WHY 成空（首趟 live 实测："full —— " 后面没了）。
@@ -137,13 +141,13 @@ jobs:
     runs-on: ubuntu-24.04
     # 排在 changes 之后（2026-10-31 排程教义）：后端 pytest 这一步按它的回答路由
     # full/subset/skip —— changes 那臂算过一次判据（打印的是给人看的），这里把同一个
-    # base 交给 gate.py **在进程内再算一次**：挑文件与跑文件用的是同一份 plan_backend_pytest，
-    # 没有"输出与命令行各拼各的"那道缝。
+    # base 交给 runner **在进程内再算一次**：挑文件与跑文件走的是同一个选择器
+    # （清单的 `affected.selector`），没有"输出与命令行各拼各的"那道缝。
     needs: [changes]
     # 每条 job 都要有 timeout（09-28 轮 `R28-25`：四条无一设过，任一挂死就默认烧满 360 分钟）。
     # 预算按**实测用时**给：从前 15 分钟两次被 20 分钟顶穿（`15e2f77`/`f1e06b3`，无一失败 ——
     # 是慢不是卡），抬到 30 仍只是兜底。2026-10-04 砍掉双趟 pytest（fast + coverage 两趟全跑
-    # 是顶穿的直接构成，见 gate.py 的 CI_SKIP 注记与审查快照）之后回到单趟，预算收回到
+    # 是顶穿的直接构成，见清单里的 `ci_skip` 注记与审查快照）之后回到单趟，预算收回到
     # 15 分钟 —— 挂死的作业该在几分钟内变成一次红，这条只对短 job 才叫省。批次 1 的
     # 步骤并发 + xdist 重测落地后再按新实测往下收。
     # 2026-10-09 再抬到 25 —— 方向与上次相反但依据相同（实测）。`--ci` 的尾巴上新落了四个
@@ -163,9 +167,11 @@ jobs:
       # 跑 `git diff base..HEAD` —— 浅克隆里没有那个 base 就抛、按全量兜底（保守但对
       # "改哪查哪"等于白接线）。全量 fetch 本仓秒级（1300 提交 / 51MB）。
       # 从前钉 2 的理由（head 归属判据读 HEAD~1）已随判据退役，见下面注释。
+      # submodules: true：通用 runner 与清单步骤都靠 `dev-skills` 子模块，缺席 = 门禁跑不起来。
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          submodules: true
 
       - name: 装 Python
         uses: actions/setup-python@v6
@@ -211,7 +217,7 @@ jobs:
           # CI 每次 push 都是冷装，这是 Windows 臂 70~119s 与门禁臂 31~41s 的来源。
           #
           # 为什么不是 `python -m pip install --upgrade pip` 那句：uv 自带解析器，pip 自己不参与
-          # 安装；保留 setup-python 是因为后面所有步骤（gate.py / pytest）都直接调 `python`，
+          # 安装；保留 setup-python 是因为后面所有步骤（门禁 runner / pytest）都直接调 `python`，
           # `--system` 让 uv 装进 setup-python 建的那个解释器里 —— 两条 arm 的 Python 版本线
           # 仍钉在 3.13（与 Dockerfile 的 python:3.13-slim 同线）。
           #
@@ -220,20 +226,20 @@ jobs:
           # `-c config/constraints-linux.txt`（ENGI-18 第三路：Windows 侧解析的锁天生没有 uvloop）。
           uv pip install --system -r requirements/requirements.lock -c config/constraints-linux.txt
 
-      - name: gate.py --ci
+      - name: 通用门禁 --ci
         # 用户 09-29 拍的（R28-24）："覆盖率与 baseline 比对不留在手动档，每次 push/PR 设防"
         # —— 其中**覆盖率那一半被 2026-10-04 的拍板修订**（审查快照的 CI 门禁条目）：
         # --ci 从前把 fast 与 coverage 两趟 pytest 全跑，同一套 1490 条用例每次 push 重复一遍，
         # 是门禁臂两次顶穿 20 分钟的直接构成；现在 CI 只留单趟（无覆盖率），覆盖率档回到
         # 本机全量档与夜间臂（85% 这条线仍由本地 gate 全量档与 nightly 设防）。
-        # baseline 比对便宜，留在 CI。口径只在 gate.py 一处。
+        # baseline 比对便宜，留在 CI。口径只在根 `gate-manifest.json` 一处。
         # GATE_READINGS_SCRATCH：runner 的读数写进 gitignore 的 build/，**不覆盖入库那份**
         # （R28-74）。覆盖率是按平台的数 —— 本机 win32 91.92% / runner Linux 91.77%，
         # 让 runner 回写就等于两份都对的数互相把对方判成漂移。
         env:
           GATE_READINGS_SCRATCH: "1"
         # 三层墙钟，**顺序是判据的一部分**：内部 600s(10m) < 外部 660s(11m) < job 900s(15m)。
-        # ① 每步上限（STEP_TIMEOUTS）：单步吊住 → 那一步红，别的照常。
+        # ① 每步上限（清单里每步的 `timeout` 字段）：单步吊住 → 那一步红，别的照常。
         # ② `--deadline-minutes 10`：进程内看门狗到点自己收摊 = **带完整汇总 + 主线程栈的红**。
         # ③ `timeout`（GNU coreutils，ubuntu runner 自带）：**兜"② 自己没做到"这件事**。
         #    run 37830147312 是活证据：那趟带着 deadline 21 照样被杀在 job 预算上、看门狗到点
@@ -254,7 +260,7 @@ jobs:
         #   openapi 2.4~3.0s、响应模型 29.8~34.7s、README 3.6~4.8s、文档命令 4.4~5.5s、
         #   parity 0.5~0.7s、依赖审计 2.5~5.7s、密钥扫描 1.3~1.8s、静态组并发 2~3s。
         # 健康趟门禁本体合计 ≈2.5 分钟（job 全程 174s 含装依赖）。全部步骤都在自己上限里
-        # 慢慢走的总量上限也随之收敛：预算表见 gate.py STEP_TIMEOUTS（同批改，注释里有
+        # 慢慢走的总量上限也随之收敛：预算表见清单里每步的 `timeout`（同批改，注释里有
         # 每一格的读数引用）。10m deadline ≈ 健康趟 4 倍：放宽的对面不是"更安全的红"
         # 而是"更晚知道的红"——这句当年的老话反过来念也成立。
         run: |
@@ -274,15 +280,17 @@ jobs:
           # code 又真的是 timeout 的退码。
           code=0
           t0=$(date +%s)
-          # 「改哪查哪」（2026-10-31 排程教义）：changes 臂解得出的 base 就交给 gate.py，
-          # 后端 pytest 那一步按 plan_backend_pytest 走 full/subset/skip；
+          # 「改哪查哪」（2026-10-31 排程教义）：changes 臂解得出的 base 就交给通用 runner，
+          # 后端 pytest 那一步按清单 affected 选择器走 full/subset/skip；
           # base 为空（手动 dispatch / 解不出的 push/PR）= 不给旗 = 与从前逐字一致跑全套。
           AFFECTED=""
           if [ -n "${{ needs.changes.outputs.pytest-base }}" ]; then
             AFFECTED="--affected-from ${{ needs.changes.outputs.pytest-base }}"
           fi
           echo "这趟后端 pytest 的判据：kind=${{ needs.changes.outputs.pytest-kind }} ${AFFECTED:---affected-from（无）——全套}"
-          timeout --kill-after=30s 660s python scripts/gate.py --ci $AFFECTED --deadline-minutes 10 || code=$?
+          timeout --kill-after=30s 660s \
+            python dev-skills/scripts/gate.py --manifest gate-manifest.json --ci $AFFECTED \
+            --deadline-minutes 10 || code=$?
           spent=$(( $(date +%s) - t0 ))
           if [ "$code" = 124 ] || [ "$code" = 137 ]; then
             # **不许把"我打印的那句"当成"已证实的归因"**（run 37842997481 的教训）：那一趟
@@ -352,7 +360,7 @@ jobs:
       - name: 壳升级清理判据（纯函数读数，红就 exit 1）
         # typecheck 守不住"删对了什么" —— 类型对、逻辑反是常态，而这里删错东西的代价是
         # 用户重下一整个安装包、或把还没装的下载删掉。与上面那步同一个 job（node 已装、
-        # 依赖已 npm ci），`test:cleanup` 自带 build。gate.py 的 CI_SKIP 把同名步骤挡在
+        # 依赖已 npm ci），`test:cleanup` 自带 build。清单里该步的 `ci_skip` 把它挡在
         # 门禁 --ci 那趟之外，判据只在这里跑一次。
         working-directory: shell
         run: npm run test:cleanup
@@ -393,7 +401,7 @@ jobs:
         # 两天没人发现，直到 Dependabot 的**月报**把它推出来。披露是时刻发生的，
         # Dependabot 是月节奏，中间的窗口太长。
         # 放在这个 job：它要 **node**（npm audit 问 advisory 库），而门禁 --ci 那趟不装
-        # node —— gate.py 的 CI_SKIP 把同名步骤挡在那边，判据只在这里跑一次。
+        # node —— 清单里该步的 `ci_skip` 把它挡在那边，判据只在这里跑一次。
         # 强制走官方 registry：本机默认的腾讯云镜像**不实现** npm 的 audit 端点
         # （实测 `[NOT_IMPLEMENTED]`），脚本里已钉死。
         # 用 runner 自带的 python3 —— 脚本只用标准库，这个 job 没装 Python 也没建 venv
@@ -436,7 +444,7 @@ jobs:
         # bot 只在 main push 生效；PR 与手动触发时这一步红 = 提交者得自己带上 dist。
         run: |
           # 这一条**不在这里写判据**（09-28 轮 `R28-31`）：从前这里是一条 `git diff --quiet`，
-          # 而本机 `gate.py` 那条是 `git status --porcelain` —— 后者看得见未跟踪的新产物，
+          # 而本机全量门禁那条是 `git status --porcelain` —— 后者看得见未跟踪的新产物，
           # 前者看不见，于是"构建只净增改名后的 chunk"这种形状 CI 空过、本机红。
           # 一条检查在两个地方各写一遍迟早漂开，所以现在两边调同一个脚本
           # （runner 上的系统 python3 就够：它只跑 git，不装任何依赖）。
@@ -615,12 +623,15 @@ jobs:
     timeout-minutes: 35
     env:
       # 浏览器那段要本机 Chrome + playwright-core，runner 上没有对应物；显式跳过并**在日志里
-      # 带上原因**，别让"没跑到"被读成"全绿"（gate.py 与 smoke_check 都是这个口径）。
+      # 带上原因**，别让"没跑到"被读成"全绿"（门禁 runner 与 smoke_check 都是这个口径）。
       SMOKE_SKIP_UI: "1"
     steps:
       # fetch-depth 从前钉 2（"全量档也跑 consistency，也要能读 HEAD~1"）—— 那是 head
       # 归属判据的特例，判据退役后同拆，浅克隆默认 1 层够用。
+      # submodules: true：这一档跑的是清单里的 full 步，runner 仍来自 `dev-skills` 子模块。
       - uses: actions/checkout@v6
+        with:
+          submodules: true
 
       - name: 装 Python
         uses: actions/setup-python@v6
@@ -654,7 +665,7 @@ jobs:
           npm ci --prefix frontend
           npm ci --prefix shell
 
-      - name: gate.py 全量（覆盖率 + 前端 + 壳 + 离线冒烟）
+      - name: 通用门禁全量（覆盖率 + 前端 + 壳 + 离线冒烟）
         # 同 `--ci` 那一步：runner 的读数不落进入库那份（R28-74，理由写在那儿）
         env:
           GATE_READINGS_SCRATCH: "1"
@@ -672,7 +683,9 @@ jobs:
             exit 3
           }
           code=0
-          timeout --kill-after=30s 1620s python scripts/gate.py --deadline-minutes 24 || code=$?
+          timeout --kill-after=30s 1620s \
+            python dev-skills/scripts/gate.py --manifest gate-manifest.json --full \
+            --deadline-minutes 24 || code=$?
           if [ "$code" = 124 ] || [ "$code" = 137 ]; then
             echo "❌ 外部墙钟（timeout 27m）把这趟杀了：进程内的看门狗没做到 —— 见 --ci 那一步的 ③"
           fi
@@ -693,7 +706,8 @@ jobs:
     # 却只有 ubuntu 测试臂）的正式收口。它**只跑用例、不打包**：Windows runner 分钟按 2× 计费，
     # 打包那一半仍是手动 `windows-release` 的职责，这里只保证「Windows 专属分支（ctypes.WinDLL、
     # 图标层、PowerShell 改写）被机器接住」。判据与本地快档同一份（`pytest_with_evidence.py
-    # --lane fast`），只读 build/ 下的取证日志、不动入库读数（读数是按平台的，见 gate.py）。
+    # --lane fast`），只读 build/ 下的取证日志、不动入库读数（读数是按平台的，见清单的
+    # `readings_files` 与 runner 的 `GATE_READINGS_SCRATCH`）。
     #
     # **为什么拆 4 片（ENGI-35 B，2026-10-10）**：墙钟就是这条臂 —— 最近 5 趟 314/314/324/326/388s，
     # 而门禁 113~151s、镜像 64~69s、前端 47~63s 全都并行、不占墙钟。臂内部 269s 是跑用例、
@@ -816,7 +830,8 @@ jobs:
         # 于是它就是那条"起步臂"（决策四）：**在这里报红 = Windows 分支改动被机器接住**。
         # 跑的是与本机快档同一条命令（`pytest_with_evidence.py --lane fast`），
         # 判据只有一份；它只写 `build/` 下的取证日志，**不动入库那份读数**
-        # （读数是按平台的：本机 win32 与 runner Linux 两个数互相判对方漂，见 gate.py）。
+        # （读数是按平台的：本机 win32 与 runner Linux 两个数互相判对方漂，见清单的
+        # `readings_files` 与 runner 的 `GATE_READINGS_SCRATCH`）。
         # 位置刻意排在打包之前：Windows runner 分钟按 2× 计费，用例红了就该在
         # PyInstaller / electron-builder 之前停，而不是先烧十几分钟再出一个坏包。
         run: python scripts/pytest_with_evidence.py --lane fast

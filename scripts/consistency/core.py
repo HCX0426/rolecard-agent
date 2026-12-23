@@ -44,6 +44,11 @@ IGNORED_DIRS = {
     # 而那份结论的归宿是活文档，不是这个临时目录）。它连 `.gitignore` 都不该进：
     # 结论落在活文档里，过程不留档 —— 与 11-01 删历史台账同一条纪律。
     ".audit",
+    # `dev-skills/`：通用技能集的 submodule（2026-12-22 挂载）。它是**另一个仓库**，
+    # 引用的是它自己的 AGENTS.md / LESSONS.md / SKILL.md，本仓的根上并没有这些文件 ——
+    # 不剪掉就会把 24 条"跨仓相对路径"判成死链（实撞）。与 build/ci-clone 那条同族：
+    # 尺子必须只看这一个世界，submodule 的工作树不在其中。
+    "dev-skills",
 }
 
 

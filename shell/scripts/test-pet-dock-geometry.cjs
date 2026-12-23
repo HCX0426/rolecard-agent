@@ -14,7 +14,7 @@
 // 用户拍的「底下和上都不需要隐藏」。判它不产出边的两条 `dockEdgeFor` 读数在下面。
 //
 // 跑法（cwd=shell）：npm run test:dock   （先 npm run build 再跑这里）
-// 门禁：gate.py 的「shell 桌宠趴边几何」步骤（full 档）+ ci.yml 的那一步。
+// 门禁：gate-manifest.json 的「shell 桌宠趴边几何」步骤（full 档）+ ci.yml 的那一步。
 
 const assert = require("node:assert/strict");
 const path = require("node:path");

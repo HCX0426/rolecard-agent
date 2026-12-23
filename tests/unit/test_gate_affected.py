@@ -1,4 +1,5 @@
-"""受影响用例选择（`gate.py` 的 `select_affected`）：它省的是时间，赌的是"没跑的那些不会红"。
+"""受影响用例选择（`scripts/gate_affected.py` 的 `select_affected`）：它省的是时间，赌的是
+"没跑的那些不会红"。
 
 所以这里钉的**不是"挑得准"**，而是"挑不出来时必须退回全量"的那几条边界 —— 每一条都是
 "这处改动可能牵动别处"的形状。判据朝保守一侧倒，是因为反过来的错误（挑得太窄、绿得虚假）
@@ -8,6 +9,8 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,7 +24,7 @@ _TESTS = [
 
 
 def _load_gate():
-    path = ROOT / "scripts" / "gate.py"
+    path = ROOT / "scripts" / "gate_affected.py"
     spec = importlib.util.spec_from_file_location("gate_affected_under_test", str(path))
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
@@ -283,23 +286,40 @@ def _load_script(name: str):
     return mod
 
 
-def test_门禁拼出来的命令行形状() -> None:
-    """纯函数挑对了文件，还得**拼对命令行** —— 第一版真跑一趟才发现这一格。
+def test_选择器_CLI_输出必须是三段制表符契约() -> None:
+    """纯函数挑对了文件，还得**按 runner 要的契约吐出来**。
 
-    那时的症状：`--affected-subset` 是这一步自己的开关，却被当成文件清单的第一项转给
-    pytest，于是 `unrecognized arguments: --affected-subset`（而且记号里报的文件数还多 1）。
+    旧门禁把命令行拼在 Python 里，于是踩过"开关被当成文件清单第一项"那一发
+    （`unrecognized arguments: --affected-subset`）。现在拼命令行住 runner、挑文件住选择器，
+    两者之间只剩一行文本：`<kind>\\t<文件或 *>\\t<为什么>`。这条钉的就是那一行 —— runner
+    解析失败会保守退全量（变慢不变弱），所以契约漂移不会骗人，只会让门禁悄悄变慢；
+    变慢没人看得见，所以在这里钉死。
     """
-    gate = _load_gate()
-    base = ["py", "scripts/pytest_with_evidence.py", "--lane", "fast"]
-    cmd, note = gate._affected_pytest_command(  # noqa: SLF001
-        base, ["src/rolecard_agent/rag/ocr.py", "docs/gate-readings.json"]
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "gate_affected.py")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
     )
-    assert cmd[: len(base)] == base
-    assert cmd[len(base)] == "--affected-subset", "开关必须紧跟 base，且只出现一次"
-    assert cmd.count("--affected-subset") == 1
-    picked = cmd[len(base) + 1 :]
-    assert picked and all(p.startswith("tests/") and (ROOT / p).exists() for p in picked)
-    assert "受影响子集" in note
+    assert proc.returncode == 0, proc.stderr
+    first = next(line for line in proc.stdout.splitlines() if line.strip())
+    parts = first.split("\t")
+    assert len(parts) == 3, f"必须是三段制表符：{first!r}"
+    kind, files, why = parts
+    assert kind in {"skip", "subset", "full"}, kind
+    assert why, "第三段不许空：它就是屏幕上那句'为什么这么路由'"
+    if kind == "skip":
+        assert files == "*"
+    elif kind == "subset":
+        picked = files.split()
+        assert picked, "subset 却不给文件 = runner 会把命令拼成空清单"
+        for path in picked:
+            assert path.startswith("tests/") and (ROOT / path).exists(), path
+    else:
+        assert files == "*"
 
 
 def test_子集开关不许转给_pytest() -> None:

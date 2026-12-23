@@ -72,7 +72,7 @@ COMMON = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider"]
 #: 400 留余量给"长 nodeid + 完整异常首行"（chroma 那条签名 ~110 字 + 路径 nodeid ~60 字）。
 _SUMMARY_COLUMNS = "400"
 #: 两档的命令行：快档带 `-x`（红就停、不量覆盖率）+ 4 worker 并行；覆盖率档反之（保守
-#: 串行，夜间臂再评估）。xdist 的旧结论是"反而更慢"（gate.py 09-19 记录：47s 套件上
+#: 串行，夜间臂再评估）。xdist 的旧结论是"反而更慢"（门禁 09-19 记录：47s 套件上
 #: worker 建库开销吃掉收益）—— 2026-10-04 重测：套件 1514 条、串行 188s，`-n 4` 实测
 #: 68~72s（提速 62%，连续两趟全绿），远超采纳门槛 35%，旧结论正式翻案。偶发签名
 #: （chroma 首跑 InternalError 一发）与下面的在册取证判据同族，红跑取证照常兜底。
@@ -201,7 +201,7 @@ def _lane_from_argv(argv: list[str]) -> str | None:
     return None
 
 
-#: 这一步自己的开关：带它就表示"这是一趟子集跑"（`gate.py --fast` 的受影响选择走这条）。
+#: 这一步自己的开关：带它就表示"这是一趟子集跑"（门禁默认档的受影响选择走这条）。
 #: 它**不是** pytest 的参数，必须在本文件里摘掉；它同时决定要不要打那行给读数机看的记号。
 _SUBSET_FLAG = "--affected-subset"
 
@@ -279,7 +279,7 @@ def _shard_selection(index: int, total: int) -> list[str]:
 def _extra_from_argv(argv: list[str]) -> list[str]:
     """`--lane X` / `--shard i/N` / `--affected-subset` 之外的位置参数，原样转给 pytest。
 
-    受影响子集（`gate.py --fast` 那条路）靠它把文件清单交进来。为什么不另起一个入口：
+    受影响子集（门禁默认档那条路）靠它把文件清单交进来。为什么不另起一个入口：
     "红跑取证"的判据与签名清单两档共用一份，多一个入口就多一处会漂的事实面。
     分片（ENGI-35 B）也走这同一条通道：它挑出来的文件清单照样塞进 `extra`，取证判据一字不改。
 
@@ -364,7 +364,7 @@ def main() -> int:
     elif subset:
         extra = subset + extra
     if extra or subset or shard is not None:
-        # 这个记号是给 `gate.py._write_readings` 读的：子集跑的 "N passed" 不是全套的数，
+        # 这个记号是给门禁 runner 的 `_write_readings` 读的：子集跑的 "N passed" 不是全套的数，
         # 读成 backend_tests 就是一次静默漂（同族现场 10-04 出过一次，把 1595 洗成 32）。
         # **分片故意沿用同一个 token**，不另开 `[SHARD]`：读数机已经认"带这个记号 = 这趟
         # 没量到全量、不刷新"，而这正是分片的事实。另开新记号等于给"以后有人把分片接到

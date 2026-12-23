@@ -1,6 +1,6 @@
 """ci.yml 三层墙钟的**顺序**判据（2026-10-09 一整晚"丢现场"换来的最后一格）。
 
-形状：每步上限（STEP_TIMEOUTS）< 进程内 `--deadline-minutes` < **外部** `timeout` < job
+形状：每步上限（清单里每步的 `timeout`）< 进程内 `--deadline-minutes` < **外部** `timeout` < job
 `timeout-minutes`。最后两个关系就是这档用例量的东西 —— 它们错一次，整套取证机制就退回到
 "job 被 runner 无声杀掉、GitHub 对 cancelled 不传日志"那一晚（三趟现场全那么丢的）。
 
@@ -24,6 +24,12 @@ import pytest
 
 CI = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
 
+# 门禁调用的两代路径：声明式 runner（现行）与项目旧 `scripts/gate.py`（迁移残留）。
+# 后者**只为"迁移漏改一处就红"而留着**：它一旦重新出现在 ci.yml 的执行行里，三层墙钟的
+# 判据就会把它当成门禁本体，于是那段旧调用会拿到 deadline/timeout 判据 —— 但真正的意思
+# 是这行引用该删了。两代都认，判据口径与迁移前一字不差。
+GATE_RUNNERS = ("dev-skills/scripts/gate.py", "scripts/gate.py")
+
 
 def _gate_runs(run: str) -> bool:
     """这一步是不是在**跑门禁**（三层墙钟只管这种步骤）。
@@ -36,7 +42,7 @@ def _gate_runs(run: str) -> bool:
         stripped = line.strip()
         if stripped.startswith("#") or not stripped:
             continue
-        if "scripts/gate.py" in stripped and "--pytest-plan" not in stripped:
+        if any(p in stripped for p in GATE_RUNNERS) and "--pytest-plan" not in stripped:
             return True
     return False
 
@@ -128,7 +134,7 @@ def test_gate步骤不许挂step级超时() -> None:
         budget = job.get("timeout-minutes")
         for step in job.get("steps") or []:
             run = step.get("run")
-            if not isinstance(run, str) or "scripts/gate.py" not in run:
+            if not isinstance(run, str) or not any(p in run for p in GATE_RUNNERS):
                 continue
             st = step.get("timeout-minutes")
             if st is None:

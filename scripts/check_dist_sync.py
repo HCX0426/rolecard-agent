@@ -1,7 +1,7 @@
 """`frontend/dist` 入库同步检查：**本机全量门禁与 CI 共用这一份实现**（`R28-31`）。
 
 为什么要有这个文件：判据此前**有两份**，而且 CI 那份更弱 —— `ci.yml` 用
-`git diff --quiet -- frontend/dist`，而 `gate.py` 用 `git status --porcelain`（含未跟踪文件）。
+`git diff --quiet -- frontend/dist`，而本文件用 `git status --porcelain`（含未跟踪文件）。
 Vite 每次构建都给 chunk 改名，于是"只净增一个新命名的产物、旧的没被 diff 看见"这种形状
 真的会出现：CI 空过、本机红，两边说两套话。一条检查在两个地方各写一遍，迟早漂开——
 和这个仓库里所有"两份实现"的下场一样。所以现在只有一份，在这儿。
@@ -12,7 +12,8 @@ dist 是**有意入库**的第二份事实（clone 后不装 node 也能起控�
 而是 clone 与安装包静静带着旧界面（09-26 那批六轮 UI 整改之后就是这么漏的）。
 
 只在**构建之后**判：没重建过时"没差异"只说明没人动过文件，判断不了陈旧 —— 因此
-`gate.py --ci` 档跳过它（那个 job 不装 node），它跑在两处：本机 full 档、CI 的 frontend job。
+清单里它的 `ci_skip` 名单跳过了门禁 job（那个 job 不装 node），它跑在两处：本机 full 档、
+CI 的 frontend job（`ci.yml` 直调本文件）。
 
 拿不到 git、或 git 报错时**返回"没漂移"**（不拦）：这条的价值是"确认漂移过"，
 一次误报就会让人开始忽略它的红（与 `check_consistency` 那族"未知不拦"同一条判据）。

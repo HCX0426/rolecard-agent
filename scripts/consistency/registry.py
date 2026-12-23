@@ -99,7 +99,7 @@ CHECKS = (
     checks_runtime.check_updater_failure_readout_has_one_owner,
     #: 更新通道接线：域内 stable → feed 名 latest（直喂数 stable.yml = 发布流 404、稳定通道无回退）
     checks_runtime.check_updater_channel_feed_wiring,
-    # gate.py 自己那三份名单的对齐（本轮我自己漏登记过一次，才立的尺子）
+    # 门禁步骤清单的自洽（迁移前是 gate.py 那三份名单，漏登记过一次才立的尺子）
     checks_runtime.check_gate_step_lists_aligned,
     checks_runtime.check_local_service_port_single_source,
     checks_storage.check_dangling_write_txns,

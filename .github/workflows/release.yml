@@ -11,8 +11,8 @@ name: Release
 # 与 ci.yml 的分工：ci.yml 负责「门禁绿不绿」；这条负责「绿了之后把可出货的产物
 # 钉成一份」。它本身**不重跑门禁**（信任 main 上已绿的 CI），但 `needs` 不存在这里——
 # 因为 tag 可能从任意 commit 打；所以发布job 自己把门禁的**全量档**跑一遍当
-# 最后一道闸（见下方 `gate.py --deadline-minutes 22` —— 2026-10-26 分层决定把发布
-# 首闸从快档升全量，浏览器段交 nightly 真机），再打包。
+# 最后一道闸（见下方 `gate.py --manifest gate-manifest.json --full --deadline-minutes 22`
+# —— 2026-10-26 分层决定把发布首闸从快档升全量，浏览器段交 nightly 真机），再打包。
 
 on:
   push:
@@ -40,7 +40,7 @@ jobs:
   # 覆盖率地板 / dist 同步 / 随包 parity / shell 判据 / 两只文档探针在发布物上都没看过。
   # tag 往往从历史 commit 打，不能假设那条 commit 的 CI 还绿，所以发布前自己先跑一遍。
   # 冒烟的浏览器段走 SMOKE_SKIP_UI=1（hosted runner 无显示器；UI 段是 nightly 臂
-  # 自托管真机的职责，这条注释与 gate.py 的真机冒烟步骤互为分工说明）。
+  # 自托管真机的职责，这条注释与清单里「离线冒烟」步互为分工说明）。
   gate:
     name: 发布前全量门禁
     runs-on: ubuntu-24.04
@@ -50,6 +50,8 @@ jobs:
         with:
           # 全量档含「改动行覆盖率」（基线 origin/main）：浅拷贝没有历史，diff 直接没得分。
           fetch-depth: 0
+          # 通用 runner 住在 `dev-skills` 子模块里，没它这一档跑不起来。
+          submodules: true
       - name: 装 Python
         uses: actions/setup-python@v6
         with:
@@ -79,11 +81,11 @@ jobs:
         run: |
           npm ci --prefix frontend
           npm ci --prefix shell
-      - name: gate.py 全量（浏览器段交给 nightly 真机）
+      - name: 通用门禁全量（浏览器段交给 nightly 真机）
         env:
           GATE_READINGS_SCRATCH: "1"
           SMOKE_SKIP_UI: "1"
-        # 外部墙钟兜一层：进程内看门狗（每步 STEP_TIMEOUTS）+ 外部 timeout 双保险，
+        # 外部墙钟兜一层：进程内看门狗（清单里每步的 `timeout`）+ 外部 timeout 双保险，
         # 与 ci.yml 全量臂同一形状。job 预算 25 分钟、内部 deadline 22 分钟。
         run: |
           command -v timeout >/dev/null || {
@@ -91,7 +93,9 @@ jobs:
             exit 3
           }
           code=0
-          timeout --kill-after=30s 1320s python scripts/gate.py --deadline-minutes 22 || code=$?
+          timeout --kill-after=30s 1320s \
+            python dev-skills/scripts/gate.py --manifest gate-manifest.json --full \
+            --deadline-minutes 22 || code=$?
           if [ "$code" = 124 ] || [ "$code" = 137 ]; then
             echo '❌ 外部墙钟（timeout 22m）把这趟杀了：进程内的看门狗没做到'
           fi

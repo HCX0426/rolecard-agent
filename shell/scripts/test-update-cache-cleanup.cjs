@@ -6,7 +6,7 @@
 // 这个脚本用真实文件系统跑全部六种读数，任何一条不符预期就 exit 1。
 //
 // 跑法（cwd=shell）：npm run test:cleanup   （它先 npm run build 再跑这里）
-// 门禁：gate.py 的「shell updater 清理判据」步骤（full 档）。
+// 门禁：gate-manifest.json 的「shell updater 清理判据」步骤（full 档）。
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

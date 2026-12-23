@@ -10,7 +10,7 @@
 # A 组 静态三连（P4，2026-10-26）：ruff check / ruff format --check / mypy —— 作用域
 #   **限定在暂存文件**（数一份清单就守一份清单：全仓跑会把别人的历史欠账算到这次提交头上，
 #   而"别人的红"拦不住人，只教会人 --no-verify）。ruff 能抓的错误类没理由等约 2 分钟（135s，
-#   2026-12-22 实测，唯一出处见 scripts/gate.py 文件头）的 fast 档。
+#   2026-12-22 实测，唯一出处见 gate-manifest.json 的 _readings）的 fast 档。
 #   刻意**不挂**的：pytest / consistency —— 它们分别是 120s 与 40s 级，慢的挂进 hook
 #   就一定会被 --no-verify 绕过，那 hook 就死了（本仓纪律：拦得住的才挂）。
 #   预算实测：ruff 三连 ~1s，mypy 增量（缓存热）~8s —— 冷缓存那次会慢，值一次。
@@ -76,9 +76,8 @@ if ! command -v npm >/dev/null 2>&1; then
   exit 0
 fi
 
-# 构建子进程临时目录落仓内 —— 与 scripts/gate.py::_redirect_temp_for_children 同一条规则的
-# 钩子侧落地（引用互指防两套逻辑漂移）：受限启动上下文里系统 %TEMP% 间歇拒删，esbuild 崩在
-# remove 上时 vite 已把 dist 清了 —— 裸环境实测 RED_RC=1「Access is denied」+ dist 挖空。
+# 构建子进程临时目录落仓内 —— 本钩子自己落地这一条：受限启动上下文里系统 %TEMP% 间歇拒删，
+# esbuild 崩在 remove 上时 vite 已把 dist 清了 —— 裸环境实测 RED_RC=1「Access is denied」+ dist 挖空。
 if command -v cygpath >/dev/null 2>&1; then
   HTEMP="$(cygpath -m "$(git rev-parse --show-toplevel)")/build/tmp/hook-$$"
 else

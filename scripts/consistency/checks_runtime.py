@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import pathlib
 import re
 import subprocess
@@ -1785,89 +1786,72 @@ def check_updater_channel_feed_wiring() -> None:
 
 
 def check_gate_step_lists_aligned() -> None:
-    """`gate.py` 的三份步骤名单必须互相对齐（新增步骤忘了登记 = 红）。
+    """`gate-manifest.json` 的步骤清单必须自洽（新增步骤忘了登记 = 红）。
 
-    为什么立这条（2026-11-03 自查）：门禁的步骤清单 `STEPS`、每步上限表
-    `STEP_TIMEOUTS`、CI 跳过集 `CI_SKIP` 是**同一批步骤名的三处声明**。`_step_timeout`
-    用 `dict.get(name, DEFAULT)` 查表 —— 查不到不报错，只是那一步的每步上限**静默失效**
-    （掉进 900s）。表里「openapi 契约同步」那条注释正是作者自己撞过这一族后补的。
-    而本轮往 full 档加 `shell 更新反馈判据` 时我**又漏登记了 STEP_TIMEOUTS** —— 普查
-    三份名单才发现；顺手量出既有的一处同类缺口：`npm 依赖审计` 从来没进过那张表
-    （它内部硬超时 600s，却一路拿着 DEFAULT 900 跑）。既然连"刚被这条纪律提醒过的人"
-    都会漏，它就不该靠记得。
+    来历（2026-11-03）：门禁迁到声明式清单之前，步骤清单 `STEPS`、每步上限表
+    `STEP_TIMEOUTS`、CI 跳过集 `CI_SKIP` 是**同一批步骤名的三处声明**，`dict.get(name,
+    DEFAULT)` 查不到不报错、只是那一步的上限**静默失效**；往 full 档加 `shell 更新反馈
+    判据` 时就漏登记过一次，顺手还量出 `npm 依赖审计` 一路拿着 DEFAULT 跑。三处声明现已
+    合成一处（清单的 `steps` 数组），那一族的病根随声明形状一起消失 —— 但**每一处仍然
+    可以单独漏**，所以判据跟着搬家，不跟着消失。
 
-    判据全走 AST，两条读法教训都写在这里：
-      * 上一轮我用**正则**普查，把注释与 CLI flag 都算成步骤名（读数脏）；
-      * 更险的是 `STEPS`/`STEP_TIMEOUTS` 写成**带注解的赋值**
-        （`STEPS: list[...] = [...]` 是 `ast.AnnAssign` 不是 `ast.Assign`）——
-        只认 `Assign` 的读法会把它读成**空集**，于是三份差集全报"无"。
-        空集算出来的"没问题"与真没问题长得一模一样，所以**先断言三份都非空**再算差集。
+    分工先说清，免得这里长成第二份校验器：通用 runner（`dev-skills/scripts/gate.py` 的
+    `_load_manifest`）已经在**每次跑门禁时**校验 name 唯一、mode 合法、布尔开关类型、
+    readings 结构 —— 那些错会让门禁当场退出，不需要尺子再抄一遍。剩下**没人兜**的只有
+    runner 用 `setdefault` / `if "command" in step` 静默放过的两处，正是本条要钉的：
+      1. 步骤没有 `command` —— 普通步在 `_run_step` 里会 KeyError 崩在半路；
+      2. 步骤没有显式 `timeout` —— 静默掉进 runner 的 DEFAULT，每步上限失效。
 
-    三条判据：
-      1. 三份名单各自非空，否则判红（读法塌了不许静默绿）；
-      2. 每个步骤名都要在 `STEP_TIMEOUTS` 里有格子（缺 = 每步上限静默掉进 DEFAULT）；
-      3. 每个 `CI_SKIP` 成员都要真对应一个步骤（拼错 = 那一步在 CI 里其实没跳）。
+    读法上的两条老教训照旧适用：空集算出来的"没问题"与真没问题长得一模一样，所以
+    **先断言步骤清单非空**再算缺口；判据走 `json` 而不是正则/AST 扒文本，注释与说明文字
+    进不了读数。
 
-    方向差集 `STEP_TIMEOUTS - STEPS`（孤儿格子）**刻意不判红**：删步骤时留下的旧格子
-    只是噪声，不会让人少跑任何检查；判它只会逼人把表清空一半。数量写进读数，看得见不拦。
+    `ci_skip` 这一格**刻意不再单列判据**：它从前是"另一处点名名单"，拼错的名字在那一步
+    其实没跳过 CI；现在它是步骤自己身上的布尔位，写错只可能是 `"true"` 字符串这种
+    **类型错** —— 那正是 `_load_manifest` 每次跑门禁都会拒掉的一类，尺子再钉一遍只是
+    同一句断言换个主人。数量的"有没有真进 CI"另由 `test_ci_deadline_layers.py` 按 ci.yml
+    实读（步骤名不在跳过集里 = 这一步必须真的出现在 CI 的 run 行里）。
     """
-    gate = ROOT / "scripts" / "gate.py"
+    manifest = ROOT / "gate-manifest.json"
     offenders: list[str] = []
-    if not gate.exists():
-        out("gate step lists aligned", False, "scripts/gate.py 不存在（这条尺子的输入丢了）")
-        fails.append("gate.py missing for step-list check")
+    if not manifest.exists():
+        out("gate step lists aligned", False, "gate-manifest.json 不存在（这条尺子的输入丢了）")
+        fails.append("gate-manifest.json missing for step-list check")
         return
-    tree = ast.parse(gate.read_text(encoding="utf-8", errors="ignore"))
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        out("gate step lists aligned", False, f"gate-manifest.json 读不动：{exc}")
+        fails.append(f"gate-manifest.json unreadable: {exc}")
+        return
+    raw_steps = data.get("steps")
+    if not isinstance(raw_steps, list) or not raw_steps:
+        offenders.append("steps 读出 0 条 —— 读法坏了，空集会把下面算成全绿")
+        steps: list[dict] = []
+    else:
+        steps = [s for s in raw_steps if isinstance(s, dict)]
+        if len(steps) != len(raw_steps):
+            offenders.append(f"steps 里有 {len(raw_steps) - len(steps)} 项不是对象")
 
-    def _targets(node: ast.AST) -> list[str]:
-        # Assign 与 AnnAssign 两种写法都要认 —— 漏后者就是上面那段假绿。
-        if isinstance(node, ast.Assign):
-            return [t.id for t in node.targets if isinstance(t, ast.Name)]
-        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            return [node.target.id]
-        return []
-
-    steps: list[str] = []
-    timeouts: list[str] = []
-    ci_skip: list[str] = []
-    for node in ast.walk(tree):
-        for name in _targets(node):
-            value = getattr(node, "value", None)
-            if value is None:
-                continue
-            if name == "STEPS" and isinstance(value, (ast.List, ast.Tuple)):
-                for el in value.elts:
-                    # 每项形如 ("名字", [cmd...], "档位")；展开调用（如 _smoke_steps()）
-                    # 不是元组字面量，拿不到就跑不出非空断言 —— 那里能兜住。
-                    if (
-                        isinstance(el, ast.Tuple)
-                        and el.elts
-                        and isinstance(el.elts[0], ast.Constant)
-                    ):
-                        steps.append(str(el.elts[0].value))
-            elif name == "STEP_TIMEOUTS" and isinstance(value, ast.Dict):
-                timeouts = [str(k.value) for k in value.keys if isinstance(k, ast.Constant)]
-            elif name == "CI_SKIP":
-                for sub in ast.walk(value):
-                    if isinstance(sub, (ast.Set, ast.List, ast.Tuple)):
-                        ci_skip += [str(e.value) for e in sub.elts if isinstance(e, ast.Constant)]
-
-    for label, lst in (("STEPS", steps), ("STEP_TIMEOUTS", timeouts), ("CI_SKIP", ci_skip)):
-        if not lst:
-            offenders.append(f"{label} 读出 0 条 —— 读法坏了，空集会把下面算成全绿")
     if not offenders:
-        S, T, C = set(steps), set(timeouts), set(ci_skip)
-        for name in sorted(S - T):
-            offenders.append(f"步骤「{name}」没有 STEP_TIMEOUTS 格子（每步上限静默掉进 DEFAULT）")
-        for name in sorted(C - S):
-            offenders.append(f"CI_SKIP 里的「{name}」不对应任何步骤（拼错 = CI 里其实没跳）")
+        # 契约步（type=contract/compare）自带命令形态，不要求 command 字段。
+        for step in steps:
+            name = step.get("name", "（无名步）")
+            if "command" not in step and step.get("type") not in ("contract", "compare"):
+                offenders.append(f"步骤「{name}」没有 command（_run_step 会 KeyError 崩在半路）")
+            if "timeout" not in step:
+                offenders.append(f"步骤「{name}」没有 timeout（每步上限静默掉进 DEFAULT）")
+            elif not isinstance(step["timeout"], (int, float)) or isinstance(step["timeout"], bool):
+                offenders.append(f"步骤「{name}」的 timeout 不是数字：{step['timeout']!r}")
+    names = [str(s.get("name", "")) for s in steps]
+    ci_skip_n = sum(1 for s in steps if s.get("ci_skip"))
     out(
         "gate step lists aligned",
         not offenders,
         "; ".join(offenders[:5])
         if offenders
-        else f"{len(steps)} 步骤名 × {len(timeouts)} 上限格子 × {len(ci_skip)} 个 CI 跳过项两两对齐"
-        f"（孤儿上限格子 {len(set(timeouts) - set(steps))} 个，只算噪声不拦）",
+        else f"{len(names)} 步全带 command 与显式 timeout，其中 {ci_skip_n} 步标了 ci_skip"
+        "（name 唯一 / mode / 开关类型由 runner 每次跑门禁时校验，这里不抄第二遍）",
     )
     if offenders:
         fails.append(f"gate step lists drift: {offenders}")

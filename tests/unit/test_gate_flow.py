@@ -15,53 +15,104 @@
 它守的是对读时期"consistency 拿读数比 README"的形状，那把尺子随"数字移出散文"改成
 反向守卫（不读值），这层先后从此没有消费者。"能并发"不等于"该并发"—— 要再动那一格，
 先在满载机器上量一遍。
+
+runner 已换成通用层的 `dev-skills/scripts/gate.py`（步骤由 `gate-manifest.json` 声明），
+所以这里的"步骤表"改成**临时清单**：用 tmp 目录写一份 manifest，跑真 runner。
 """
 
 from __future__ import annotations
 
-import importlib.util
+import json
 import pathlib
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+GATE = ROOT / "dev-skills" / "scripts" / "gate.py"
 PY = sys.executable
 
 
-def _load_gate():
-    path = ROOT / "scripts" / "gate.py"
-    spec = importlib.util.spec_from_file_location("gate_flow_under_test", str(path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+def _manifest(tmp_path: pathlib.Path, steps: list[dict]) -> pathlib.Path:
+    path = tmp_path / "gate-manifest.json"
+    path.write_text(json.dumps({"steps": steps}, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
 
 
-def _stub(gate, tmp_path: pathlib.Path) -> None:
-    """两个读数槽都落 tmp、读数键清空（假步骤名不该去撞真键表）。"""
-    gate.READINGS = tmp_path / "gate-readings.json"
-    gate.READINGS_SCRATCH = tmp_path / "gate-readings-scratch.json"
-    gate._READING_PATTERNS = {}  # noqa: SLF001
+def _script(tmp_path: pathlib.Path, name: str, body: str) -> str:
+    """写一个小脚本文件、返回能直接进 shell 的命令。
+
+    不走 `python -c "..."`：Windows 的 `shell=True` 是 cmd，`-c` 里再嵌引号/括号要过
+    两套转义，脆到会为了"用例本身写错"而红 —— 而这条用例要判的是门禁，不是转义。
+    """
+    path = tmp_path / name
+    path.write_text(body, encoding="utf-8")
+    return f'"{PY}" "{path}"'
 
 
-def test_静态组红了就不再跑后面的步骤(tmp_path, monkeypatch, capsys) -> None:
+def _run(tmp_path: pathlib.Path, steps: list[dict], *flags: str) -> subprocess.CompletedProcess:
+    manifest = _manifest(tmp_path, steps)
+    return subprocess.run(
+        [PY, str(GATE), "--manifest", str(manifest), *flags],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+    )
+
+
+def test_静态组红了就不再跑后面的步骤(tmp_path: pathlib.Path) -> None:
     """`rest` 里那一步**必须没被启动**：用"它会不会留下一个文件"当判据。
 
     现场：`break` 落在结算循环里，只跳过了"处理剩下的并发结果"，没挡住后面的串行步骤。
     症状是 ruff 报个错、门禁照样把整套用例烧完（本地 15s~90s，CI 上更贵），
     而输出最后仍报红 —— 所以**没有人会发现多跑的那几步**。
     """
-    gate = _load_gate()
-    _stub(gate, tmp_path)
     ran = tmp_path / "consistency-ran.txt"
-    gate.STEPS = [
-        ("ruff", [PY, "-c", "raise SystemExit(1)"], "both"),
-        ("mypy", [PY, "-c", "pass"], "both"),
-        ("pytest(-x, 无覆盖率)", [PY, "-c", "print('1 passed')"], "fast"),
-        ("consistency", [PY, "-c", f"open(r'{ran}', 'w').write('x')"], "both"),
-    ]
-    monkeypatch.setattr(sys, "argv", ["gate.py", "--fast"])
-    rc = gate.main()
-    out = capsys.readouterr().out
-    assert rc == 1, out
+    proc = _run(
+        tmp_path,
+        [
+            {
+                "name": "ruff",
+                "command": _script(tmp_path, "ruff.py", "raise SystemExit(1)\n"),
+                "parallel": True,
+            },
+            {"name": "mypy", "command": _script(tmp_path, "mypy.py", "pass\n"), "parallel": True},
+            {
+                "name": "pytest",
+                "command": _script(tmp_path, "pytest.py", "print(1)\n"),
+                "mode": "fast",
+            },
+            {
+                "name": "consistency",
+                "command": _script(
+                    tmp_path, "consistency.py", f"open({str(ran)!r}, 'w').write('x')\n"
+                ),
+            },
+        ],
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
     assert not ran.exists(), "静态组已经红了，consistency 不该再跑（失败即停那条缝又开了）"
-    assert "失败即停" in out, out
+    assert "ruff" in proc.stdout, proc.stdout
+
+
+def test_并发组失败时把它的输出补上(tmp_path: pathlib.Path) -> None:
+    """并发跑不边跑边打（多步输出互相穿插等于没有输出），所以失败后必须补打一次。
+
+    否则 CI 上只看到一行 `✗ name 失败`，真因留在被丢弃的 stdout 里。
+    """
+    proc = _run(
+        tmp_path,
+        [
+            {
+                "name": "lint",
+                "command": _script(
+                    tmp_path, "lint.py", "print('E501 line too long')\nraise SystemExit(1)\n"
+                ),
+                "parallel": True,
+            },
+        ],
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "E501 line too long" in proc.stdout, proc.stdout

@@ -1,9 +1,9 @@
 """依赖方向门禁：跑 pyproject 的 import-linter 契约，红就是"横向抓取回来了"。
 
-为什么包一层而不是把 `import-linter` 直接写进 `gate.py` 的命令里（三件事都必须在这里做掉）：
+为什么包一层而不是把 `import-linter` 直接写进清单的步骤命令里（三件事都必须在这里做掉）：
 
-  1. **编码**：Windows 上子进程的 stdout 默认按 GBK 写，而 gate 用 UTF-8 解它 —— 契约名是
-     中文的，直接跑会在解码那一层变成一串问号（`gate.py` 自己重配过编码，子进程不会）。
+  1. **编码**：Windows 上子进程的 stdout 默认按 GBK 写，而门禁 runner 用 UTF-8 解它 —— 契约名是
+     中文的，直接跑会在解码那一层变成一串问号（runner 自己重配过编码，子进程不会）。
      所以这里**同进程**跑并自己 `reconfigure`，与 `scripts/` 其余入口同一条约定。
   2. **找得到包**：本仓是 src/ 布局且不做 `pip install -e .`（与 mypy 的 `mypy_path`、
      pytest 的 `pythonpath` 同一个理由），grimp 要 import `rolecard_agent` 就得先把

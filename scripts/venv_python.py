@@ -1,5 +1,5 @@
-"""本平台 venv 解释器的**唯一**解析实现（2026-10-30 壳与脚本审计 #7：此前 gate.py 与
-两个探针各写一份逐字等价的候选列表，后两份 docstring 还互相宣称「与 gate.py 同一
+"""本平台 venv 解释器的**唯一**解析实现（2026-10-30 壳与脚本审计 #7：此前门禁与
+两个探针各写一份逐字等价的候选列表，后两份 docstring 还互相宣称「与门禁同一
 判据」——判据三处维护，改一处漏两处正是本仓反复抓的漂移族）。
 
 为什么不能写死 Windows 那条路径：CI 的 Linux runner 上没有 `.venv/Scripts/python.exe`，
@@ -26,7 +26,7 @@ def venv_python(*, require_venv: bool = False) -> str:
     """按平台找虚拟环境里那个解释器，找不到就退回**调用方自己用的那个**。
 
     `require_venv=True`：找不到就抛 `NoVenv` 而不是退回 `sys.executable`。CI 与
-    `gate.py` 要的是"退回"（runner 上依赖直接装进系统 python，那里根本没有 `.venv`）；
+    门禁要的是"退回"（CI runner 上依赖直接装进系统 python，那里根本没有 `.venv`）；
     **本机提交钩子**要的是"必须找到"——没有 venv 时跳过 ruff/mypy 等于这道闸不存在。
     """
     for candidate in (

@@ -142,7 +142,7 @@ jobs:
     # 分钟（`R28-25` 那条"每条 job 都要有 timeout"的判据）。
     timeout-minutes: 45
     env:
-      PYTHONIOENCODING: utf-8 # 中文与「▶」在管道输出上会撞 GBK，见 gate.py 那段编码注释
+      PYTHONIOENCODING: utf-8 # 中文与「▶」在管道输出上会撞 GBK，见 runner 文件头的编码注释
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v6

@@ -1,7 +1,7 @@
 // 更新链判据的真跑测试（node + 编译产物，不引测试框架 —— 与 test-update-cache-cleanup.cjs 同规）。
 //
 // 跑法（cwd=shell）：npm run test:feedback   （先 npm run build 再跑这里）
-// 门禁：gate.py 的「shell 更新反馈判据」步骤（full 档）。
+// 门禁：gate-manifest.json 的「shell 更新反馈判据」步骤（full 档）。
 //
 // 为什么值得为它专门立测试：A-8 的根因是**上游两个出口都认领同一次失败**，而
 // "先 emit error 再 throw"这件事住在 electron-updater 的编译产物里 —— 升级那个包

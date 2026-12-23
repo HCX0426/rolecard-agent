@@ -28,7 +28,8 @@
 退出码：0 = parity 成立（或**根本没打过包** —— 没产物不是负面，按本仓"未知不拦"的同一判据跳过，
 并把这个判断打在输出里）；1 = 有模块缺席；2 = bundle 存在但读不出 PYZ（产物坏了，另说）。
 
-放在哪跑：`scripts/gate.py` 的 **full 档**（快档没有 bundle，跑了也只是跳过）。
+放在哪跑：`gate-manifest.json` 的「随包后端 parity」步，mode=full
+（默认档没有 bundle，跑了也只是跳过）。
 """
 
 from __future__ import annotations
@@ -262,7 +263,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    # Windows 控制台默认 GBK，中文步骤名与「✅」会在这里抛 UnicodeEncodeError —— 与 gate.py 同一族。
+    # Windows 控制台默认 GBK，中文步骤名与「✅」会在这里抛 UnicodeEncodeError
+    # —— 与门禁 runner 同一族。
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
