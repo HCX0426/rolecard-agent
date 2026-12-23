@@ -98,7 +98,7 @@ t("后端坏了但目标是 file:// ⇒ 放行照旧（本地着陆页不依赖�
   assert.equal(navigationVerdict("file:///C:/app/index.html", "not a url"), "allow"));
 
 // ---- 控制台地址归一：本轮 A-2 的**真凶**那一路 ----
-// `ROLECARD_BACKEND_URL=127.0.0.1:8000`（不带 scheme，`docs/开发流程.md:263` 那种写法）
+// `ROLECARD_BACKEND_URL=127.0.0.1:8000`（不带 scheme，`docs/开发流程.md`「桌宠壳怎么跑」那种写法）
 // 实测会被浏览器按相对路径解成 file:///…/127.0.0.1:8000/ —— 护栏放行、页面找不到，
 // 症状与 R102-73 一模一样。归一在**源头**做，不在护栏放宽。
 t("不带 scheme 的裸地址补成 http://", () =>
