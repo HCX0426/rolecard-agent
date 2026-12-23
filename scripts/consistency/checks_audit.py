@@ -507,6 +507,13 @@ def check_citation_reachability() -> None:
         认的是**文件名**不是完整路径，所以搬档不会把这条变成噪音。
     "住在归档里"不再单独报警，只作为元信息上屏（多少条引用落在归档件里），
     并且由 `audit index in sync` 那条保证每条号都在索引里有地址。
+
+    扫描面在 2026-12-24 补上 `.yml` / `.yaml`：`nightly-sentinel.yml` 头部那句
+    "死信告警（开发流程.md P2-③）"里的编号早已随 11-01 删档消失，而这把尺子当时
+    只看 `.py/.ts/.tsx/.js` —— 死链就这么在工作流注释里静默活了近两个月，直到人工
+    审计才捞出来。工作流注释是排查时的**第一个入口**，它的死指针比代码注释更贵。
+    补扫时实测 46 处引用、14 处悬空（全是 11-01 删档带走的那族），已逐条改写成
+    "那一号说的那件事"本身；现在这 14 处从悬空变成**没有裸编号**，尺子不再需要豁免。
     """
     index = _audit_index()
     _numbers, homes, _per_doc = index.scanned_citations()
@@ -518,7 +525,7 @@ def check_citation_reachability() -> None:
     doubtful: list[str] = []
     in_archive = 0
     total = 0
-    for path in iter_files(".py", ".ts", ".tsx", ".js"):
+    for path in iter_files(".py", ".ts", ".tsx", ".js", ".yml", ".yaml"):
         rel_file = path.relative_to(ROOT).as_posix()
         text = path.read_text(encoding="utf-8", errors="ignore")
         for lineno, line in enumerate(text.splitlines(), 1):

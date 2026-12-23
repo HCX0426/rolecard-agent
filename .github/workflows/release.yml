@@ -1,6 +1,6 @@
 name: Release
 
-# 发布链（审查快照 P1-14）：tag（v*）→ 安装包进 Release + 镜像 push ghcr。
+# 发布链（审查快照 2026-10-04）：tag（v*）→ 安装包进 Release + 镜像 push ghcr。
 # 前置「锁文件」已由 `4826f98` 落地（2026-10-07），发布的镜像从此逐次构建可复现。
 #
 # 为什么单独一条 workflow 而不是塞进 ci.yml：发布是「按 tag 触发、产物进 Release 与
@@ -66,7 +66,7 @@ jobs:
           pip install -r requirements/requirements.lock
       # Node + npm ci：全量档的「前端 vitest / tsc+build」与「shell typecheck / updater
       # 清理判据」都要它。2026-10-09 v0.3.0 首次打 tag 时这条链第一次真跑，当场红在
-      # `vitest: not found` —— 这条 workflow 从前只在文档里活着（与 ENGI-23 那族
+      # `vitest: not found` —— 这条 workflow 从前只在文档里活着（与那族
       # "从未跑过的尾巴"同形状：没有读数的步骤是猜的）。装 Node 的形状与 ci.yml
       # frontend job 一致（22 + npm 缓存 + 双 package-lock）。
       - name: 装 Node

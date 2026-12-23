@@ -144,7 +144,7 @@ jobs:
     # base 交给 runner **在进程内再算一次**：挑文件与跑文件走的是同一个选择器
     # （清单的 `affected.selector`），没有"输出与命令行各拼各的"那道缝。
     needs: [changes]
-    # 每条 job 都要有 timeout（09-28 轮 `R28-25`：四条无一设过，任一挂死就默认烧满 360 分钟）。
+    # 每条 job 都要有 timeout（09-28 轮：四条无一设过，任一挂死就默认烧满 360 分钟）。
     # 预算按**实测用时**给：从前 15 分钟两次被 20 分钟顶穿（`15e2f77`/`f1e06b3`，无一失败 ——
     # 是慢不是卡），抬到 30 仍只是兜底。2026-10-04 砍掉双趟 pytest（fast + coverage 两趟全跑
     # 是顶穿的直接构成，见清单里的 `ci_skip` 注记与审查快照）之后回到单趟，预算收回到
@@ -333,7 +333,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "22"
-          # **npm 缓存刻意撤了（R1031-04，2026-10-31）**：run 41095489479 那趟「装 Node」
+          # **npm 缓存刻意撤了（2026-10-31）**：run 41095489479 那趟「装 Node」
           # 吞掉 10m01s —— 缓存恢复被 Azure 侧 "Egress is over the account limit"(503)
           # 掐死之后 runner 又死寂 9m24s。这本是一次性故障，但把账算完发现缓存在健康时
           # 只省 ~8s（npm ci 缓存 5s vs 冷装 13s），而偶发尾巴的期望 ≈ 33s/趟（18 趟
@@ -345,7 +345,7 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: electron 二进制缓存（R1031-09）
+      - name: electron 二进制缓存
         # shell 的 npm ci 会跑 electron postinstall 拉 ~100MB 二进制；缓存它，键跟
         # shell 的锁走（electron-userland/electron-builder#1868 的标准修法）。命中省
         # 10~20s/趟；miss 只多一次 tar 开销，无害。
@@ -354,7 +354,7 @@ jobs:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ hashFiles('shell/package-lock.json') }}
 
-      - name: 壳 typecheck（`R102-63`：此前只在手动 full 门禁跑，push 路径无人看着）
+      - name: 壳 typecheck（此前只在手动 full 门禁跑，push 路径无人看着）
         working-directory: shell
         run: npm ci && npm run typecheck
 
@@ -557,7 +557,7 @@ jobs:
           printf '%s' "$put" | grep -q '"default"' || {
             echo "容器内存一个云端后端失败：$put"; docker logs rc; exit 1
           }
-          # R28-29：镜像必须以非 root 跑，而且 HEALTHCHECK 要**真报过 healthy**。
+          # 镜像必须以非 root 跑，而且 HEALTHCHECK 要**真报过 healthy**。
           # 放在最后是因为上面已经往卷里写过两次（一条会话、一个后端行）—— "非 root 写得动数据"
           # 到这一刻才是被跑出来的事实，而不是从 Dockerfile 那几行推出来的。
           uid=$(docker exec rc python -c 'import os; print(os.getuid())')
@@ -702,7 +702,7 @@ jobs:
     # 用例提及 —— gate 臂整步跳的那一档）——四台 windows 机器一起跳，这一族 push 的
     # windows 分钟本来就是 2× 计费、也本来就是墙钟最贵的那条臂。
     if: github.event_name == 'workflow_dispatch' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.pytest-kind != 'skip')
-    # 升级路径（审查快照 P1-13 决策四）：起步臂 `windows-release` 只在手动 `build_windows` 跑，
+    # 升级路径（审查快照 2026-10-04 决策四）：起步臂 `windows-release` 只在手动 `build_windows` 跑，
     # 这一条补上「每次 push/PR 都跑的 Windows 测试臂」—— 平台覆盖倒挂（Windows-first 产品
     # 却只有 ubuntu 测试臂）的正式收口。它**只跑用例、不打包**：Windows runner 分钟按 2× 计费，
     # 打包那一半仍是手动 `windows-release` 的职责，这里只保证「Windows 专属分支（ctypes.WinDLL、

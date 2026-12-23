@@ -1,6 +1,6 @@
 name: Nightly
 
-# 夜间臂（审查快照 P2-27 + P3-17，决策八）：定期跑真机冒烟 + 评测，证据落 docs/eval/。
+# 夜间臂（审查快照 2026-10-04 决策八）：定期跑真机冒烟 + 评测，证据落 docs/eval/。
 # （10-27 起月度，见下方时间线注释；名字沿用 nightly —— 改 cron 不改名，历史 run 可追。）
 #
 # 为什么单独一条 workflow + 用 `schedule`（而非并进 ci.yml）：
@@ -11,7 +11,7 @@ name: Nightly
 # **2026-10-27 改回 GitHub-hosted（windows-latest）**——死信 issue #11 逼出来的收口：
 #   `runs-on: [self-hosted, windows]` 的"没注册即安静 skip"论证错了一格：GitHub 对
 #   永远等不到 runner 的 schedule run 不是安静 skip，是**排队 24 小时然后整趟 cancelled**
-#   ——10-21 起每晚如此，哨兵 10-27 立案时已经连中六晚。而 P2-27 的 10-10 复核早已量过
+#   ——10-21 起每晚如此，哨兵 10-27 立案时已经连中六晚。而 10-10 复核早已量过
 #   另一头：仓库 public ⇒ **托管 runner 免费不限量**，"self-hosted 省成本"的前提不成立；
 #   真卡点从来不是缺机器，是缺一条云端 key（SILICONFLOW_API_KEY，仓库 secrets 数 = 0）。
 #   所以：机器换成托管，**没 key 的晚上真模型段按设计红/空（continue-on-error 兜住），
@@ -76,9 +76,9 @@ jobs:
         run: |
           python scripts/smoke_check.py
           python scripts/tools/run_eval.py --strict --report docs/eval/nightly-${{ github.run_id }}.json
-      # ── P3-17：质量验收脚本三件 + live 用例（此前**只写在本文件头的注释里、steps 没接** ——
+      # ── 质量验收脚本三件 + live 用例（此前**只写在本文件头的注释里、steps 没接** ——
       # 注释与现实对不上这件事本身就是 bug：这次把线接上，注释才成真。）
-      - name: live 用例（真模型抽取；探不到就 skip 并写清缺什么，ENGI-17）
+      - name: live 用例（真模型抽取；探不到就 skip 并写清缺什么）
         run: python -m pytest tests -m live -q --no-header
       - name: 质量验收脚本三件（persona_meter / measure_latency / persona_ab）
         shell: pwsh
