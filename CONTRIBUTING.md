@@ -47,14 +47,16 @@
 第 5、6 步不是可选的美化：`check_consistency.py` 抓"文档与代码不同步"和"旧命名残留"。
 （2026-10-26 订正：它已**不是**唯一的自动护栏 —— 分层门禁 `dev-skills/scripts/gate.py`
 （按项目根 `gate-manifest.json` 的步骤表跑：ruff/mypy/pytest/契约同步/两只文档探针）、
-pre-commit 静态三连、P6 集成面、P8 前端 eslint 都是；
+本仓 `.githooks/pre-commit` 的静态三连（手写 hook，**未**接通用 `precommit-gate.py`）、
+P6 集成面、P8 前端 eslint 都是；
 但"文档与代码不同步"这一族的**第一尺子**仍是它。）
 
-**第 6 步的输出不许和 `| grep`、`&&` 串在同一条命令里再决定要不要提交。** 判据要单独落盘、单独读
-退出码：`python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?`。
-理由不是理论 —— 09-30 有两次把红的推上了 `main`，同一条形状：一次是 `... | grep FAIL && git commit`
-（`grep` 在**找到**失败行时返回 0，于是"检查没过"被翻译成"可以提交"），一次是 `... | grep assertions: && git add && git commit && git push`
-（`grep` 抓到了那行计数就返回 0，根本没看它是 38 还是 39）。**管道末端那条命令的退出码不是检查的退出码。**
+**第 6 步的输出不许和 `| grep`、`&&` 串在同一条命令里再决定要不要提交**：判据单独落盘、单独读
+退出码（`python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?`）。通用口径
+「判据的退出码必须单独读」见 `dev-skills/docs/code-standards.md`「宣称完成前的证据口径」。
+本仓的证据是 09-30 两次把红的推上了 `main`，同一条形状：一次 `... | grep FAIL && git commit`
+（`grep` **找到**失败行时返回 0，"检查没过"被翻译成"可以提交"），一次
+`... | grep assertions: && git add && git commit && git push`（抓到计数行就返回 0，没看它是 38 还是 39）。
 
 **风险改动走分支 PR 自审（P12，2026-10-26 拍板）**：装配根 / 公开契约 / 进程生命周期 /
 依赖面 / 门禁本体这五族的改动，先推分支开 PR（自己批自己合），CI 绿再进 main——
@@ -171,9 +173,8 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
 - [ ] 没有改动第 4 节的任何文件
 - [ ] 提交信息符合 Conventional Commits（`feat:` / `fix:` / `docs:` / `test:` / `refactor:` / `chore:`）
 - [ ] 已启用本地 git 钩子（一次性：`git config core.hooksPath .githooks`）—— 两道即时拦截：
-      动了 .py 时 pre-commit 先跑静态三连（`ruff check` + `ruff format --check` + 动了 src/ 加
-      mypy 增量，**作用域 = 本次暂存文件**，P4）；改前端源码时自动重建 `frontend/dist` 并随提交
-      入库；dist 必须与源码同一次提交（clone 免 node 可跑 + 随包后端托管都靠它，CI 的回写 bot 只兜 main）。
+      A 组静态三连（动了 .py 时）+ B 组 `frontend/dist` 重建（改了前端源码时，dist 必须与源码
+      同一次提交）。机制与顺序的权威说明在 `.githooks/pre-commit` 头部注释，这里不抄第二份。
       **没建 `.venv` 就提交会被拒**（2026-12-22，报告 P1-3）：静态检查这道闸跑不了的时候
       从前会静默跳过 —— 跳过等于这道闸不存在。先按 8.2 建好环境；确实要跳过请显式
       `git commit --no-verify`。
