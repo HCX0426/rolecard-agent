@@ -32,26 +32,25 @@
 ## 2. 工作流：测试先行
 
 本仓**先写测试，再写实现**（方法论见 `dev-skills/skills/test-driven-development/SKILL.md`；
-测试文件长什么样，照 `tests/unit/test_prompts.py` 开头那段范式抄）。提交前这一趟是本仓的顺序：
+测试文件长什么样，照 `tests/unit/test_prompts.py` 开头那段范式抄）。编码内循环是本仓的顺序：
 
 ```
 1. 读目标文件的 docstring —— 不变量与契约都写在那里
 2. 写 / 补测试，把期望行为写成断言
 3. 实现，直到测试变绿
-4. 跑 pytest
-5. 跑 ruff check . && ruff format .
-6. 跑 python scripts/check_consistency.py
-7. 提交
+4. 只跑受影响测试（≈2s）
+5. 提交 —— 静态三连（ruff check / ruff format --check / mypy）与 dist 重建由 `.githooks/pre-commit`
+   当场跑，不用手抄一遍
+6. 阶段末：python scripts/check_consistency.py —— 它不挂 hook，输出单独落盘、单独读退出码
 ```
 
-第 5、6 步不是可选的美化：`check_consistency.py` 抓"文档与代码不同步"和"旧命名残留"。
-（2026-10-26 订正：它已**不是**唯一的自动护栏 —— 分层门禁 `dev-skills/scripts/gate.py`
-（按项目根 `gate-manifest.json` 的步骤表跑：ruff/mypy/pytest/契约同步/两只文档探针）、
-本仓 `.githooks/pre-commit` 的静态三连（手写 hook，**未**接通用 `precommit-gate.py`）、
-P6 集成面、P8 前端 eslint 都是；
-但"文档与代码不同步"这一族的**第一尺子**仍是它。）
+**两道闸各管一段，别互相替**：提交瞬间由 `.githooks/pre-commit` 拦（动了 .py 跑 ruff 三连 +
+mypy，改了前端源码重建 `frontend/dist` 并同提交；机制与顺序的权威说明在它的头部注释）；
+"文档与代码不同步 / 旧命名残留"这一族的**第一尺子**是 `python scripts/check_consistency.py`
+（它不挂 hook —— 秒级以上的判据挂进去只会被绕过），阶段末由门禁快档（含一致性步）与
+CI 承接。门禁怎么跑、四层怎么分工见 `docs/开发流程.md`「门禁」节。
 
-**第 6 步的输出不许和 `| grep`、`&&` 串在同一条命令里再决定要不要提交**：判据单独落盘、单独读
+**任何判据的输出都不许和 `| grep`、`&&` 串在同一条命令里再决定要不要提交**：判据单独落盘、单独读
 退出码（`python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?`）。通用口径
 「判据的退出码必须单独读」见 `dev-skills/docs/code-standards.md`「宣称完成前的证据口径」。
 本仓的证据是 09-30 两次把红的推上了 `main`，同一条形状：一次 `... | grep FAIL && git commit`
@@ -164,8 +163,9 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
 
 ## 7. 完成定义（DoD）
 
-「跑通测试、读退出码」这一档通用口径不在这里写 —— 门禁怎么跑、四层怎么分工见
-`dev-skills/AGENTS.md` §3（本仓的门禁命令与分档节奏见 `docs/开发流程.md`）。
+「跑通测试、读退出码」这一档通用口径不在这里写 —— 证据口径见
+`dev-skills/docs/code-standards.md`「宣称完成前的证据口径」，本仓的门禁命令与分档节奏见
+`docs/开发流程.md`「门禁」节。
 本仓另有四条自己加的：
 
 - [ ] 目标文件的 TODO 已实现，且 TODO 注释已删除（不是注释掉）
@@ -176,8 +176,7 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
       A 组静态三连（动了 .py 时）+ B 组 `frontend/dist` 重建（改了前端源码时，dist 必须与源码
       同一次提交）。机制与顺序的权威说明在 `.githooks/pre-commit` 头部注释，这里不抄第二份。
       **没建 `.venv` 就提交会被拒**（2026-12-22，报告 P1-3）：静态检查这道闸跑不了的时候
-      从前会静默跳过 —— 跳过等于这道闸不存在。先按 8.2 建好环境；确实要跳过请显式
-      `git commit --no-verify`。
+      从前会静默跳过 —— 跳过等于这道闸不存在。先按 8.2 建好环境再提交，没有绕过的口子。
 
 ---
 

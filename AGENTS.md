@@ -2,8 +2,8 @@
 
 ## 通用规则
 
-- 必读并遵守 `dev-skills/AGENTS.md`（submodule：通用开发技能集 —— 原则、验证纪律、
-  提交记录、教训沉淀、模块文档边界都在那儿，本文件不重复）。
+- 必读并遵守 `dev-skills/AGENTS.md`（submodule：通用开发技能集 —— 原则、提交纪律、
+  根路径、技能清单都在那儿，本文件不重复）。
 - 分工边界见 `dev-skills/docs/project-integration.md` §4、§7：通用机制进 `dev-skills/`，
   领域逻辑、路径与命令适配留在本仓。
 
@@ -22,10 +22,6 @@
 
 ## 门禁
 
-- 默认档（日常迭代）：`python dev-skills/scripts/gate.py --manifest gate-manifest.json`
-- 全量（删改公开配置/API 形状、动前端数据面、发布前）：
-  `python dev-skills/scripts/gate.py --manifest gate-manifest.json --full`
-- CI（全量减清单里 `ci_skip` 的步）：
-  `python dev-skills/scripts/gate.py --manifest gate-manifest.json --ci`
-- 清单里的步骤命令写裸 `python`：本机先把 `.venv\Scripts` 放到 `PATH` 前，
-  CI runner 上依赖直接装进系统 python。
+- 命令与分档节奏（默认 / `--full` / `--ci` / 发布闸）的唯一出处：`docs/开发流程.md`「门禁」节；
+  runner 用法与清单字段见 `dev-skills/skills/quality-gates/SKILL.md`。这里不抄第二份命令。
+- 步骤表与耗时读数只写在 `gate-manifest.json` 一处。
