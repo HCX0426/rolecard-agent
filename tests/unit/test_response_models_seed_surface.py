@@ -22,7 +22,6 @@ from __future__ import annotations
 import importlib.util
 import pathlib
 import sys
-import tempfile
 
 import pytest
 
@@ -40,20 +39,29 @@ def _load_gen():
 
 
 @pytest.fixture(scope="module")
-def seeded():
-    """一次真种子 + 原始 JSON 读回（不经过生成模型 —— 样本面判据只看运行时）。"""
+def seeded(tmp_path_factory: pytest.TempPathFactory):
+    """一次真种子 + 原始 JSON 读回（不经过生成模型 —— 样本面判据只看运行时）。
+
+    库落 `tmp_path_factory.mktemp`（模块作用域拿不到 `tmp_path`）：从前是裸
+    `mkdtemp()`、无人回收，而本文件每次全量 pytest 都跑，所以它是 `%TEMP%` 里那批匿名
+    `seed-anchor.db` 目录的来源（本机实测 14 个）。采样器自己钉的那套临时根（SQLITE_PATH /
+    CHROMA_PATH / DATA_ROOT / 上传目录）由 `grm.close_sample_client()` 一并收掉。
+    """
     grm = _load_gen()
     from fastapi.testclient import TestClient
 
     from rolecard_agent.api.main import create_app
 
-    app = create_app(sqlite_path=pathlib.Path(tempfile.mkdtemp()) / "seed-anchor.db")
+    app = create_app(sqlite_path=tmp_path_factory.mktemp("seed-anchor") / "seed-anchor.db")
     grm._seed_minimal_data(app)
     client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
     yield grm, app, client
     runtime = getattr(app.state, "ctx", None)
     if runtime is not None:
         runtime.runtime.shutdown()
+    # 种子期改的是 settings.upload_dir 与采样器的环境钉子，两样都得还：本夹具在 pytest
+    # 进程里跑（不是一次性脚本），不还就漏给同进程后面的用例。
+    grm.close_sample_client()
 
 
 #: 采样但不接线的端点：`/api/health` 的端点函数住在 `api/main.py`（不在 routers/ 下），
@@ -263,11 +271,21 @@ def test_孤儿盘点采得到真孤儿与悬空台账(seeded) -> None:
 def test_孤儿种子绝不落到仓库数据根(seeded) -> None:
     """隔离判据本体：_seed_orphan_upload 自己把 settings.upload_dir 指进临时目录，
     锚点夹具与生成器两条路都不许往开发机的 data/ 写一个字（DATA_ROOT 的钉子管不到
-    相对默认路径，第四实测的那一课 —— 这条用例是它的守卫）。"""
-    _grm, app, _client = seeded
+    相对默认路径，第四实测的那一课 —— 这条用例是它的守卫）。
+
+    判据从"路径里含 `gen-models-uploads`"改成"**落在采样临时根下**"（2026-12-23）：上传
+    目录不再自己 `mkdtemp` 一个前缀目录，而是挂在采样根 `gen-models-<随机>/uploads` 下
+    （整棵由 `close_sample_client()` 收掉）。钉得更死而不是更松：从前只查子串，落在任何
+    含这个字样的路径都算过；现在要求它真在生成器钉出来的那个根里。
+    """
+    grm, app, _client = seeded
     upload_dir = app.state.ctx.settings.upload_dir
     assert upload_dir.is_absolute(), f"upload_dir 还是相对根：{upload_dir}"
-    assert "gen-models-uploads" in str(upload_dir), f"没指进生成器临时目录：{upload_dir}"
+    sample_root = grm._sample_tmpdir()
+    assert upload_dir.is_relative_to(sample_root), f"没指进生成器临时根 {sample_root}：{upload_dir}"
+    # 判据钉的是「不落进仓库数据根 `data/`」，不是「不落进仓库目录」：门禁
+    # 把 TEMP 重定向到 <项目根>/build/tmp/gate-<pid>（就在仓库里），用 ROOT 判会误伤那轮。
+    assert not upload_dir.is_relative_to(ROOT / "data"), f"落进了仓库数据根：{upload_dir}"
     repo_uploads = ROOT / "data" / "uploads"
     leaked = [p for p in repo_uploads.glob("sample_orphan*")] if repo_uploads.exists() else []
     assert not leaked, f"孤儿种子漏进了仓库 data/uploads：{leaked}"

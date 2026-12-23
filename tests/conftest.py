@@ -14,10 +14,13 @@ from __future__ import annotations
 import contextlib
 import os
 import pathlib
+import shutil
 import socket
 import sqlite3
 import sys
+import tempfile
 import threading
+import time
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -43,6 +46,89 @@ os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 def cards(store: RoleCardService) -> RoleCards:
     """测试里"本机主人眼里的那些卡"的简写（M2a 之后每次读写都得说清为谁）。"""
     return store.scoped(...)
+
+
+def drop_tmp_tree(root: pathlib.Path | str, tries: int = 6) -> bool:
+    """收掉一处临时目录；**收不掉要说出来**（不静默 ignore_errors）。
+
+    为什么测试侧不能用裸 `tempfile.mkdtemp()`（2026-12-23 实测）：这些目录一律落系统
+    `%TEMP%`，不是 pytest 的会话临时根 —— 会话收尾时 `tmp_path` 被回收、mkdtemp 出来的
+    不会。跑过多少趟就攒多少个，本机实测攒了 800+ 个 `rc_write_lock_*`。
+
+    为什么要重试：Windows 上 sqlite/chroma 句柄关掉后还会被后台线程（chroma 的 telemetry
+    与 sqlite 的清理线程）占一小会儿，第一刀 `rmtree` 常撞 `PermissionError`；不重试就等于
+    "配了清理但实际空转"，而调用方正靠在 teardown 里断言目录已消失来防这件事。
+    """
+    path = pathlib.Path(root)
+    for attempt in range(tries):
+        if not path.exists():
+            return True
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return True
+        time.sleep(0.05 * (attempt + 1))
+    return not path.exists()
+
+
+ROOT_DIR = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _is_inside(path: pathlib.Path, root: pathlib.Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _repo_mkdtemp_leaves_nothing(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[None]:
+    """会话级回归钉子：**本仓代码** `mkdtemp()` 出来的目录，会话结束时一个不剩。
+
+    为什么要这一条（2026-12-23）：`%TEMP%` 里攒了 800+ 个 `rc_write_lock_*`、2954 个
+    `gen-models-*`、539 个 `rc-cleanup-*` —— 全是"建了不删"，而 `mkdtemp()` 不在 pytest
+    的会话临时根下，`tmp_path` 那套回收机制管不着它们。单点修完还会复发（下一个人复制
+    一段夹具就又漏一个），所以判据挂在**机制**上：包一层 `tempfile.mkdtemp`，只记调用方
+    在本仓内的那些，会话收尾逐个看还在不在。
+
+    三个排除项，各自都有理由，不是放宽：
+    * 调用方在 `.venv` 里（第三方库自己建自己收，不归本仓管）；
+    * 路径落在 pytest 会话临时根（`tmp_path` / `tmp_path_factory` 的地盘，由 pytest 回收）；
+    * `TemporaryDirectory` 内部的那一次 `mkdtemp`（调用方是 stdlib，作用域自带回收）。
+
+    只在**会话结束**断言（不逐条），所以一条正常的临时目录不会被打扰。
+    """
+    basetemp = tmp_path_factory.getbasetemp()
+    registered: list[tuple[pathlib.Path, str]] = []
+    real = tempfile.mkdtemp
+
+    def _recording_mkdtemp(*args: Any, **kwargs: Any) -> str:
+        made = real(*args, **kwargs)
+        origin = sys._getframe(1).f_globals.get("__file__") or ""
+        if not origin:
+            return made
+        caller = pathlib.Path(origin)
+        if not _is_inside(caller, ROOT_DIR) or _is_inside(caller, ROOT_DIR / ".venv"):
+            return made
+        path = pathlib.Path(made)
+        if not _is_inside(path, basetemp):
+            registered.append((path, f"{caller.relative_to(ROOT_DIR)}"))
+        return made
+
+    tempfile.mkdtemp = _recording_mkdtemp  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        tempfile.mkdtemp = real  # type: ignore[assignment]
+        leftover = sorted({f"{where} → {path}" for path, where in registered if path.exists()})
+        assert not leftover, (
+            "本仓代码用 mkdtemp() 建了临时目录却没删（不是 tmp_path 管的，会一直堆在 %TEMP%）：\n  "
+            + "\n  ".join(leftover)
+            + "\n修法：测试侧换 `tmp_path` / `tmp_path_factory`，或 fixture `yield` 后用"
+            " `tests.conftest.drop_tmp_tree` 收；脚本侧用 `TemporaryDirectory` / try-finally。"
+        )
 
 
 @pytest.fixture(scope="session")

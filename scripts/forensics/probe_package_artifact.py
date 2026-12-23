@@ -34,6 +34,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -227,6 +228,10 @@ def check_frozen_boot() -> bool:
         )
         return False
     port = _free_port()
+    # 从前后这里是没有 `finally` 的裸 `mkdtemp()`：每发一次探针就在系统临时目录留一个
+    # `rc_pkg_artifact_*`（本机实测攒了 2 个）。现在由下面 `finally` 显式收 —— 不用
+    # `TemporaryDirectory`：它的 finalizer 在解释器退出时会再删一次，探针里"删不掉要出声"
+    # 那条路径就会变成"出声之后仍抛"（退出码被打乱，判据反而看不出真正的原因）。
     data_root = pathlib.Path(tempfile.mkdtemp(prefix="rc_pkg_artifact_"))
     env = {
         **os.environ,
@@ -316,6 +321,16 @@ def check_frozen_boot() -> bool:
         verdict = "dangling" in keys
     finally:
         gone = _terminate_own(srv, port)
+        # 显式收，不靠 GC 时机：后端子进程刚 terminate，它占着的库文件（Windows 上
+        # 句柄关闭有延迟）要重试几拍才删得动；删不掉就出声（这一发探针不算干净）。
+        for _attempt in range(6):
+            shutil.rmtree(data_root, ignore_errors=True)
+            if not data_root.exists():
+                break
+            time.sleep(0.5)
+        if data_root.exists():
+            print(f"  ✗ 临时数据根没删掉：{data_root}")
+            gone = False
     # 自己起的进程没收干净 ⇒ 这一发不算完成：留下的那个 exe 占着端口与临时数据根，
     # 下一发探针或下一次装机读到的就是它（10-01 与 install_package.ps1 第 [3/5] 步对齐）。
     return verdict and gone

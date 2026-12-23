@@ -16,8 +16,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import contextlib
+import glob
+import pathlib
+import tempfile
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -29,12 +34,31 @@ from tests.conftest import ScriptedChat
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
-    import tempfile
+def make_client(tmp_path: Path) -> Callable[..., Iterator[TestClient]]:
+    """造一个落 `tmp_path` 的 app + `TestClient`；**库路径交给调用方看**（回归钉子要用）。
 
-    tmp = Path(tempfile.mkdtemp(prefix="rc_write_lock_"))
-    app = create_app(sqlite_path=tmp / "app.db", model=ScriptedChat([AIMessage(content="回答一")]))
-    with TestClient(app) as c:
+    从前这里是裸 `mkdtemp(prefix="rc_write_lock_")` 且**没有 teardown**，每条用例留一个目录
+    在 `%TEMP%`（本机实测攒了 825 个）。用例名全是 ASCII、参数化 `edit`/`delete` 也不带
+    路径，换 `tmp_path` 不碰任何断言。
+
+    `TestClient` 退出走 lifespan，装配根因此 `shutdown()` 关掉 sqlite 句柄；之后 `tmp_path`
+    才删得掉。不显式关的话，pytest 回收 `tmp_path` 会撞 `PermissionError`（Windows 上 sqlite
+    句柄不是读完就松手的）。
+    """
+
+    @contextlib.contextmanager
+    def _make(name: str = "app") -> Iterator[tuple[TestClient, Path]]:
+        db = tmp_path / f"{name}.db"
+        app = create_app(sqlite_path=db, model=ScriptedChat([AIMessage(content="回答一")]))
+        with TestClient(app) as c:
+            yield c, db
+
+    return _make
+
+
+@pytest.fixture
+def client(make_client: Callable[..., Any]) -> Iterator[TestClient]:
+    with make_client() as (c, _db):
         yield c
 
 
@@ -100,3 +124,28 @@ def test_the_same_request_succeeds_once_the_lock_is_free(client: TestClient) -> 
 
     after = _ids(client, tid)
     assert after != before, "编辑成功了但历史没变 —— 这条路由的另一半契约也没了"
+
+
+def test_夹具的库落在_tmp_path_里且不在_TEMP_留目录(
+    make_client: Callable[..., Any], tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """回归钉子（2026-12-23）：本文件从前每条用例留一个 `%TEMP%/rc_write_lock_*`（实测 825 个）。
+
+    判据打在**夹具实际落点**上，而不是「再起一个 pytest 子进程跑本文件」——那样会递归调用
+    自己（子进程里这一条又要起子进程），本机实测直接挂死在 `communicate()` 上。
+
+    断两件事：库路径在 pytest 的会话临时根里（换了裸 `mkdtemp` 会当场红）；起停一趟之后
+    系统 `%TEMP%` 顶上没有新增 `rc_write_lock_*`（历史残留不算，只看这一趟的增量）。
+    """
+    pattern = str(pathlib.Path(tempfile.gettempdir()) / "rc_write_lock_*")
+    before = set(glob.glob(pattern))
+
+    with make_client("leak-probe") as (c, db):
+        assert c.post("/api/session", json={"role_id": "general_assistant"}).status_code == 201
+        basetemp = tmp_path_factory.getbasetemp()
+        assert db.resolve().is_relative_to(basetemp.resolve()), (
+            f"夹具的库不在 pytest 会话临时根里，而是 {db}（多半又用回裸 `mkdtemp` 了）"
+        )
+
+    leaked = sorted(set(glob.glob(pattern)) - before)
+    assert not leaked, f"这一趟在系统 %TEMP% 顶上新增了 {len(leaked)} 个 rc_write_lock_*：{leaked}"

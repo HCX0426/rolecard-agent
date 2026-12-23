@@ -42,6 +42,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import time
 from typing import Any
 
 # 中文与「❌」在管道输出上会撞 GBK（`console encoding` 尺子盯这个）
@@ -630,9 +631,9 @@ def _seed_orphan_upload(app: Any) -> None:
     # （RUNNERA~1），mkdtemp 返回短形、entry.resolve() 展开成长形 ⇒ 前缀对不上 ⇒ 全判
     # 越界、orphans 恒空（本机长名不触发，CI 才红 —— 2026-10-29 实测那课）。root 先 resolve
     # 成长形，entry.resolve() 也是长形，is_relative_to 才成立。
-    upload_dir = (
-        pathlib.Path(tempfile.mkdtemp(prefix="gen-models-uploads-")) / "uploads"
-    ).resolve()
+    # 目录归采样临时根管（`pinned_sample_env` 收尾时整棵 rmtree）：从前这里自己
+    # `mkdtemp(prefix="gen-models-uploads-")` 且没人收，是这批残留里最大的一族。
+    upload_dir = (_sample_tmpdir() / "uploads").resolve()
     ctx.settings.upload_dir = upload_dir
     upload_dir.mkdir(parents=True, exist_ok=True)
     (upload_dir / "sample_orphan.txt").write_bytes(b"orphan sample")
@@ -790,11 +791,134 @@ def _resolve_path(path: str) -> str:
 #: 安全网是现成的：`--check` 把现形状与入库生成物逐字节比对，共享状态若改了任何形状
 #: （不该发生 —— 白名单全是只读 GET），check 当场红。
 _SAMPLE_CLIENT: Any = None
+#: 采样客户端背后的 app：收尾时要从它身上拿装配根去 `shutdown()`。没有这一步，
+#: chroma 的 sqlite 句柄一直开着（Windows 上 rmtree 恒撞 `WinError 32`，
+#: 2026-12-23 实测：光重试不收手，重试 6 拍照样删不掉 `chroma.sqlite3`）。
+_SAMPLE_APP: Any = None
+
+
+#: 采样期钉出来的临时根（SQLITE_PATH / CHROMA_PATH / DATA_ROOT / 上传目录的父母）——
+#: 2026-12-23 起**全进程只建一个**，收尾由 `close_sample_client()` 一次 rmtree 收掉。
+#: 从前是四处裸 `mkdtemp()`、零收尾：门禁的「响应模型」步每跑一次留四个目录，
+#: 本机实测攒了 2954 个 `gen-models-*` + 2 个匿名 `gen-models.db` 的兄弟目录。
+_SAMPLE_TMPDIR: tempfile.TemporaryDirectory[str] | None = None
+
+
+def _sample_tmpdir() -> pathlib.Path:
+    """采样期临时根（惰性建一次）。进程内所有采样用的路径都挂在它下面。"""
+    global _SAMPLE_TMPDIR
+    if _SAMPLE_TMPDIR is None:
+        _SAMPLE_TMPDIR = tempfile.TemporaryDirectory(prefix="gen-models-")
+    return pathlib.Path(_SAMPLE_TMPDIR.name)
+
+
+def close_sample_client() -> None:
+    """关掉采样客户端并**收掉整棵临时根**（幂等；没建过就是 no-op）。
+
+    为什么要单独一个出口：临时根被钉进了 `os.environ`（SQLITE_PATH / CHROMA_PATH /
+    DATA_ROOT），那些键在回收后仍指向已删的路径 —— 调用方（生成器 `main()`、锚点用例
+    夹具）必须**先把环境改回去、再调这里**。生成器是一次性进程，不还原也能过；但
+    `tests/unit/test_response_models_seed_surface.py` 是 importlib 加载本模块、在 pytest
+    进程里跑同一段代码，不还原就会污染同进程后续用例。
+    """
+    global _SAMPLE_CLIENT, _SAMPLE_APP, _SAMPLE_TMPDIR
+    client = _SAMPLE_CLIENT
+    app = _SAMPLE_APP
+    _SAMPLE_CLIENT = None
+    _SAMPLE_APP = None
+    if client is not None:
+        with contextlib.suppress(Exception):
+            client.__exit__(None, None, None)
+    if app is not None:
+        # **句柄是装配根开的**：`TestClient.__exit__` 只在进过 `with` 时才跑 lifespan，
+        # 本模块的客户端从来没进过 ⇒ 必须显式 `shutdown()`，否则 chroma 的
+        # `chroma.sqlite3` 一直被占着（实测 `WinError 32`，重试多少拍都不松）。
+        with contextlib.suppress(Exception):
+            app.state.ctx.runtime.shutdown()
+        _reap_dead_thread_connections(app)
+    root = _SAMPLE_TMPDIR
+    _SAMPLE_TMPDIR = None
+    if root is None:
+        return
+    # 一次 rmtree 可能撞上还没退干净的 chroma/sqlite 句柄（Windows）：重试几拍，
+    # 仍失败就按 `TemporaryDirectory` 自己的口径留垃圾并出声，不静默吞。
+    for attempt in range(6):
+        try:
+            root.cleanup()
+            return
+        except OSError:
+            if attempt == 5:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
+def _reap_dead_thread_connections(app: Any) -> None:
+    """把**已经退出**的线程留下的那几格 sqlite 连接关掉（Windows 上不收就删不掉库文件）。
+
+    为什么 `runtime.shutdown()` 不够（2026-12-23 实测）：`ThreadLocalConnection.close()`
+    只收**本线程**那一格 —— 那是 `R102-02` 立的纪律（跨线程 close 会让别人的未提交写
+    静默消失）。而 `TestClient` 的每次请求跑在 starlette 的临时线程池里：一趟采样下来
+    `_created` 里躺着 40+ 格，全部属于**早已退出的线程**（`threading.enumerate()` 只剩
+    MainThread）。它们的句柄没人收，`gen-models.db` 因此恒撞 `WinError 32`。
+
+    这里只碰**线程确实已经不在了**的那几格：线程活着 ⇒ 它的连接可能挂着未提交的写，
+    一格都不碰（与 `R102-02` 同一条理由）。按线程身份对 `threading.enumerate()`
+    取交集，不用线程名或顺序猜。
+    """
+    import threading
+
+    conn = getattr(getattr(app.state.ctx.runtime, "assembly", None), "conn", None)
+    created = getattr(conn, "_created", None)
+    if not isinstance(created, dict) or not created:
+        return
+    alive = {t.ident for t in threading.enumerate()}
+    lock = getattr(conn, "_lock", None)
+    if lock is not None:
+        lock.acquire()
+    try:
+        dead = [ident for ident in created if ident not in alive]
+        for ident in dead:
+            stale = created.pop(ident)
+            with contextlib.suppress(Exception):
+                stale.close()
+    finally:
+        if lock is not None:
+            lock.release()
+
+
+#: 采样期会被钉住的全部环境键。收尾按快照还原 —— 见 `close_sample_client()` 的说明。
+_PINNED_ENV = (
+    "SQLITE_PATH",
+    "CHROMA_PATH",
+    "DATA_ROOT",
+    "UPDATE_CHECK_ENABLED",
+    "SHELL_RELEASE_DIR",
+)
+
+
+@contextlib.contextmanager
+def pinned_sample_env() -> Any:
+    """采样期环境钉子的**成对出口**：进来快照、出去还原并收掉临时根。
+
+    这条 `finally` 是本次修复的主体之一：从前四处 `mkdtemp()` 一个都没收，且
+    `SQLITE_PATH`/`CHROMA_PATH`/`DATA_ROOT` 改了就不还 —— 门禁每跑一次留下四个目录，
+    在 pytest 进程里跑（锚点用例）还会把环境污染给同进程后续用例。
+    """
+    previous = {key: os.environ.get(key) for key in _PINNED_ENV}
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        close_sample_client()
 
 
 def _get_sample_client() -> Any:
     """首采建一次 app + TestClient（含全部环境钉子与种子），其后复用。"""
-    global _SAMPLE_CLIENT
+    global _SAMPLE_APP, _SAMPLE_CLIENT
     if _SAMPLE_CLIENT is not None:
         return _SAMPLE_CLIENT
 
@@ -802,23 +926,27 @@ def _get_sample_client() -> Any:
 
     from rolecard_agent.api.main import create_app
 
+    tmp_root = _sample_tmpdir()
     # SQLITE_PATH 必须与环境对齐（2026-10-26 CI 实测）：deep 探针（/api/health/deep）
     # 读的是 **settings** 的 sqlite_path，不是 create_app 的参数 —— 只传参数不设 env，
     # 干净的 CI checkout 上它看默认相对路径 `data/sqlite/app.db`，503 直接炸掉采样
     # （与 test_api_surface 夹具同一课：参数与 settings 必须同时给）。
-    db_path = pathlib.Path(tempfile.mkdtemp()) / "gen-models.db"
+    db_path = tmp_root / "gen-models.db"
     os.environ["SQLITE_PATH"] = str(db_path)
     # CHROMA_PATH 同一条课（2026-10-27 Release 闸实测的第二处跨机缝）：它默认
     # `./data/chroma` 是**仓库相对路径**，不吃 DATA_ROOT 的钉子 —— 开发机带着攒了数月
     # 的真实存量集合（sources 非空），干净 checkout 只有本次种子造的空中作用域
     # （sources=[]）。`_type_tag` 把空数组记成 `list[]`、非空记成 `list[str]`，两机
     # 一混一净 ⇒ 一边判"不可建模"、一边判"可建模"，`--check` 跨机随机红。
-    os.environ["CHROMA_PATH"] = str(pathlib.Path(tempfile.mkdtemp()) / "chroma")
+    chroma_path = tmp_root / "chroma"
+    chroma_path.mkdir(parents=True, exist_ok=True)
+    os.environ["CHROMA_PATH"] = str(chroma_path)
     # UPLOAD_DIR 不在这里钉 —— 它归 _seed_orphan_upload 自己管（直接改 settings.upload_dir
     # 指绝对临时目录）：那条路锚点夹具与生成器两条都隔离，开发机的 data/uploads 绝不落。
     # 默认 `./data/uploads` 的相对根 + scan_orphans 的 `_inside` 不 resolve root ⇒ 恒判
     # 越界 ⇒ orphans 永远空（DATA_ROOT 钉子的又一处盲区，P1b 第四批实测）。
     app = create_app(sqlite_path=db_path)
+    _SAMPLE_APP = app
     _seed_minimal_data(app)
     # `client=("127.0.0.1", 50000)`：**TCP 对端**设成回环 —— 本机来源护栏只认对端 IP。
     _SAMPLE_CLIENT = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
@@ -856,6 +984,14 @@ def generate() -> tuple[str, str | None]:
     代价如实记：这两个视图的**值类型**比真实响应窄（latest 在成功检查时确实是字符串），
     前端仍按 `| null` 用 —— 换到的是"判据跨机器恒绿"，这条交易值得。
     """
+    # `pinned_sample_env` 的 `finally` 负责还原上面这几条环境钉子并收掉采样临时根
+    # （2026-12-23：从前这一整套钉子既没人还原、也没人收目录）。
+    with pinned_sample_env():
+        return _render_models()
+
+
+def _render_models() -> tuple[str, str | None]:
+    """`generate()` 的本体：钉环境（已由调用方钉好）后真采一遍、渲染出文本。"""
     import os
 
     os.environ["UPDATE_CHECK_ENABLED"] = "0"
@@ -866,7 +1002,11 @@ def generate() -> tuple[str, str | None]:
     # （实测现场：随包 live2d 包 hiyori 依赖未入库的 Core 运行时，本机有 ⇒ skipped=[]，
     # CI 没有 ⇒ skipped=[{id, reason}]，PetsView 两机各一份）。钉到干净临时根后，这族
     # 形状由**入库的随包资产**唯一决定：live2d 包恒 skipped、孤儿恒空、演示种子恒同。
-    os.environ["DATA_ROOT"] = tempfile.mkdtemp(prefix="gen-models-data-root-")
+    # 目录同样归采样临时根（`close_sample_client()` 整棵收掉）—— 从前是这里第四处
+    # 无人回收的裸 `mkdtemp(prefix="gen-models-data-root-")`。
+    data_root = _sample_tmpdir() / "data-root"
+    data_root.mkdir(parents=True, exist_ok=True)
+    os.environ["DATA_ROOT"] = str(data_root)
     backup: str | None = None
     if OUT_PATH.exists():
         backup = OUT_PATH.read_text(encoding="utf-8")

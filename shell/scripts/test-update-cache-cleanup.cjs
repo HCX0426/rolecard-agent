@@ -66,9 +66,22 @@ function seedPending(cacheDir, fileName, bytes = 1024) {
   return pending;
 }
 
+// 本趟造的每个临时缓存都登记进来，跑完统一收（⑭ 那条 check 钉的就是"收干净了"）。
+// 从前这里只有 `mkdtempSync`、没有任何收尾：门禁的「shell updater 清理判据」每跑一次
+// 就在系统 %TEMP% 留 7 个 `rc-cleanup-*`，本机实测攒了 539 个。
+const tempRoots = [];
+const TEMP_ROOT_PREFIX = "rc-cleanup-";
+
 function tempCache(label) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), `rc-cleanup-${label}-`));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${TEMP_ROOT_PREFIX}${label}-`));
+  tempRoots.push(dir);
+  return dir;
 }
+
+/** 本趟开跑前 %TEMP% 里已有的同族目录名（历史残留不算到本趟头上）。 */
+const leftoverBefore = new Set(
+  fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith(TEMP_ROOT_PREFIX)),
+);
 
 // ---------------------------------------------------------------- 版本解析（共享向量表）
 
@@ -218,6 +231,31 @@ check("⑫ 读不动的快照按 0 计：它自己仍按最旧被裁，但不把
 
 check("⑬ 空目录 → 空数组不报错", () => {
   assert.deepEqual(snapshotsToEvict([], fakeSizes({}), 1e10, 2), []);
+});
+
+// ---------------------------------------------------------------- 收尾：本趟造的目录必须收干净
+
+check("⑭ 跑完不留临时目录：本趟造的 rc-cleanup-* 一个不剩", () => {
+  // 这条与上面十三条**并列**而不是写在脚本尾部：它进 results，删不干净就跟着 exit 1。
+  // 判据分两层 —— 本趟登记的路径不存在了（真删了），且 %TEMP% 里没有**本趟新增**的
+  // 同族目录（漏登记的情形：新加一条 check 忘了走 tempCache、自己 mkdtemp）。
+  const errors = [];
+  for (const dir of tempRoots) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (error) {
+      errors.push(`${path.basename(dir)}: ${error.message}`);
+    }
+  }
+  assert.deepEqual(errors, [], `有临时缓存删不掉：${errors.join(" / ")}`);
+  const stillThere = tempRoots.filter((dir) => fs.existsSync(dir));
+  assert.deepEqual(stillThere, [], `删了还在：${stillThere.join(", ")}`);
+  const leaked = fs
+    .readdirSync(os.tmpdir())
+    .filter((name) => name.startsWith(TEMP_ROOT_PREFIX) && !leftoverBefore.has(name));
+  assert.deepEqual(leaked, [], `%TEMP% 里本趟新增了 ${leaked.length} 个 ${TEMP_ROOT_PREFIX}*：${leaked.join(", ")}`);
+  // 防"判据塌成空转"：十三条里七条真造目录，登记数不该少。
+  assert.ok(tempRoots.length >= 7, `只登记了 ${tempRoots.length} 个临时缓存 —— 判据塌了`);
 });
 
 const failed = results.filter((r) => !r.ok);

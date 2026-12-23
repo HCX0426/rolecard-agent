@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -50,15 +49,17 @@ def _live_routes(app: Any) -> list[tuple[str, str]]:
     return out
 
 
-def _app(**kwargs: Any) -> Any:
-    return create_app(sqlite_path=Path(tempfile.mkdtemp()) / "access.db", **kwargs)
+def _app(tmp_path: Path, **kwargs: Any) -> Any:
+    """库落用例自己的 `tmp_path`（从前是裸 `mkdtemp()`、无收尾：每条清单用例在 `%TEMP%`
+    留一个匿名目录，本机实测 28 个带 `access.db` 的残留）。判据不看路径，换根不改断言。"""
+    return create_app(sqlite_path=tmp_path / "access.db", **kwargs)
 
 
 # ------------------------------------------------------------------ 清单本身
 
 
-def test_every_live_route_is_classified_and_undeclared_is_operator() -> None:
-    routes = _live_routes(_app())
+def test_every_live_route_is_classified_and_undeclared_is_operator(tmp_path: Path) -> None:
+    routes = _live_routes(_app(tmp_path))
     assert len(routes) > 50, f"路由枚举不对，只看到 {len(routes)} 条（清单检查会假绿）"
     for method, path in routes:
         assert classify(path, method) in (PUBLIC, USER, OPERATOR)
@@ -67,13 +68,13 @@ def test_every_live_route_is_classified_and_undeclared_is_operator() -> None:
     assert classify("/api/settings/runtime", "PUT") is OPERATOR
 
 
-def test_no_manifest_entry_is_dead() -> None:
+def test_no_manifest_entry_is_dead(tmp_path: Path) -> None:
     """清单里每一条都必须真匹配到某个路由。
 
     前缀打错字、端点改了名都会让降级**悄悄失效** —— 那时行为是"更严"（掉回 operator），
     测试与界面却还以为它被降级过，于是某天开始 403 而没人知道为什么。宁可现在红。
     """
-    routes = _live_routes(_app())
+    routes = _live_routes(_app(tmp_path))
     for prefix, methods in USER_ROUTES:
         hit = any(
             method in methods and (path == prefix or path.startswith(f"{prefix}/"))

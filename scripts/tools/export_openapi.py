@@ -15,10 +15,13 @@ gitignore 里，判据不读 gitignore 的东西（第六条规矩）。
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
+import time
 
 # 中文与「❌」在管道输出上会撞 GBK（`console encoding` 尺子盯这个；同 scan_secrets.py 的形状）
 for _stream in (sys.stdout, sys.stderr):
@@ -32,10 +35,65 @@ REPO_COPY = ROOT / "frontend" / "openapi.json"
 
 
 def export_schema() -> dict:
+    """导出 OpenAPI。临时库落 `TemporaryDirectory`：从前是裸 `mkdtemp()`，每跑一次门禁
+    的「openapi 契约」步就在 `%TEMP%` 留一个匿名目录（本机实测攒了 5 个
+    `openapi-export.db`）。`app.openapi()` 纯读路由与模型、不碰库文件，所以读完即可回收。
+
+    但**库文件不是读完就松手的**：`create_app()` 开的连接挂在装配根上，`app.openapi()`
+    之后它还在（实测单靠重试也撞 `WinError 32`：句柄不会自己过期）。所以先走仓库现成的
+    `app.state.ctx.runtime.shutdown()`（同 `test_api_surface` / `test_wal_hygiene` 的
+    teardown），再回收目录。删不掉要出声，不是 `ignore_cleanup_errors` —— 静默放过的
+    正是这次要修的那种"看起来在收"。
+    """
     from rolecard_agent.api.main import create_app
 
-    app = create_app(sqlite_path=pathlib.Path(tempfile.mkdtemp()) / "openapi-export.db")
-    return app.openapi()
+    tmp = tempfile.mkdtemp(prefix="rc_openapi_")
+    app = None
+    try:
+        app = create_app(sqlite_path=pathlib.Path(tmp) / "openapi-export.db")
+        return app.openapi()
+    finally:
+        if app is not None:
+            app.state.ctx.runtime.shutdown()
+            _reap_dead_thread_connections(app)
+        # Windows 上 sqlite 的句柄回收有延迟：shutdown 之后仍可能短暂占用，留几次重试。
+        for attempt in range(5):
+            if not pathlib.Path(tmp).exists():
+                break
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not pathlib.Path(tmp).exists():
+                break
+            time.sleep(0.1 * (attempt + 1))
+        if pathlib.Path(tmp).exists():
+            raise RuntimeError(f"临时库收不掉（句柄还开着？）：{tmp}")
+
+
+def _reap_dead_thread_connections(app: object) -> None:
+    """收掉**已退出线程**留下的那几格 sqlite 连接（见 `gen_response_models` 同名函数的理由）。
+
+    `ThreadLocalConnection.close()` 只收本线程那一格（`R102-02` 的纪律）。而 starlette
+    的请求线程是临时的：`create_app()` 里的请求跑完线程就没了，`_created` 里那几格却还在，
+    库文件因此删不掉。只碰 `threading.enumerate()` 里**已经不在**的线程。
+    """
+    import threading
+
+    runtime = getattr(getattr(app, "state", None), "ctx", None)
+    conn = getattr(getattr(getattr(runtime, "runtime", None), "assembly", None), "conn", None)
+    created = getattr(conn, "_created", None)
+    if not isinstance(created, dict) or not created:
+        return
+    alive = {t.ident for t in threading.enumerate()}
+    lock = getattr(conn, "_lock", None)
+    if lock is not None:
+        lock.acquire()
+    try:
+        for ident in [i for i in created if i not in alive]:
+            stale = created.pop(ident)
+            with contextlib.suppress(Exception):  # 收尾路径，删库才是判据
+                stale.close()
+    finally:
+        if lock is not None:
+            lock.release()
 
 
 def main() -> int:

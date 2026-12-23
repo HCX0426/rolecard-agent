@@ -11,7 +11,6 @@ Traceability: US-8（知识作用域 —— 角色只声明，内核掌库）。
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -939,14 +938,20 @@ def test_重排器字段残缺或状态码异常都走降级() -> None:
     assert err.rerank("q", ["A", "B"]) is None
 
 
-def test_重排器失败时整条检索仍有结果(unreachable_backend: str) -> None:
+def test_重排器失败时整条检索仍有结果(
+    unreachable_backend: str, tmp_path_factory: pytest.TempPathFactory
+) -> None:
     """端到端一臂：**真**重排器（连不上 ⇒ 走真实 except 分支返回 None）下检索照常。
 
     现有的那条回退用例把重排器整个换成了返回 None 的假对象，所以真实的异常分支从没跑过。
     这里用真的 `SiliconFlowReranker` 指到一个必然失败的地址，让异常→None→回退向量序
     这条链完整地走一遍。（P3：不再用 :9 —— 本机网络栈拒它要 ~3.4s，夹具 ~0.03s。）
     """
-    tmp = Path(tempfile.mkdtemp())
+    # `tmp_path_factory` 而不是 `tmp_path`（2026-12-23）：从前这里是裸 `mkdtemp()`、无人回收。
+    # 换成 `tmp_path` 会让目录名带上中文用例名，而 chroma 在非 ASCII 根下会造出
+    # "元数据有段、盘上无文件"的假形状（`test_chroma_flake_evidence.py` docstring 里的实测）；
+    # `mktemp("rerank_fallback")` 给的是 ASCII 基名、仍归 pytest 会话回收。
+    tmp = tmp_path_factory.mktemp("rerank_fallback")
     rr = SiliconFlowReranker(api_key="k", base_url=unreachable_backend)
     kb = KnowledgeBase(tmp / "chroma", HashEmbedder(), rr)
     kb.index("notes", "a.md", DOC_A)
