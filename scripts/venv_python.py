@@ -38,8 +38,8 @@ def venv_python(*, require_venv: bool = False) -> str:
     if require_venv:
         raise NoVenv(
             "没找到 .venv（本机的 Python 依赖不在系统 python 里）。"
-            "先跑 scripts/dev.ps1 建好虚拟环境，再提交；"
-            "不想用钩子时显式 `git commit --no-verify`（这一步会留下记录）。"
+            "先跑 scripts/dev.ps1 建好虚拟环境，再提交 —— 静态检查跑不了的时候"
+            "这道闸等于不存在，所以没有绕过的口子。"
         )
     return sys.executable
 

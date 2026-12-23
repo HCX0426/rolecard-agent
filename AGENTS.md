@@ -13,7 +13,8 @@
 - 架构边界与数据流：`docs/架构总览.md`；前端矩阵与组件契约：`docs/前端设计.md`。
 - 需求与验收口径：`docs/需求与验收标准.md`；术语：`docs/术语表.md`。
 - 铁律、不可改清单、接口契约、评测集格式、环境准备：`CONTRIBUTING.md`。
-- 用户可见文案与 UI 用词：见 `docs/前端设计.md` 的用词表，一致性判据会拦混指词。
+- 用户可见文案与 UI 用词：口径见 `docs/前端设计.md` §1.1「称呼与性别」，闸本体是
+  `scripts/consistency/checks_audit.py` 的 `_BANNED_USER_VISIBLE`。
 
 ## 事实源
 

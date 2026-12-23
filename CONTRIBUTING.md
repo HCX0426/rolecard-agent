@@ -15,15 +15,18 @@
 
 ## 1. 铁律（违反即拒绝合并）
 
-只列**本仓特有**的六条；通用纪律（不新增依赖、不跨文件顺手重构、不提交密钥、不删 TODO
-却不实现）见 `dev-skills/AGENTS.md` §1 与 §4，不在这里抄第二份。
+只列**本仓特有**的六条；通用纪律（做减法、单处权威、提交纪律）见
+`dev-skills/AGENTS.md` §1 与 §4。本仓另行加严的两条，落点在这里：
+不新增第三方依赖（要加先在本 PR 说清为什么，锁面见 §8.5）；不提交密钥
+（`scripts/tools/scan_secrets.py` 是 `--full` 门禁的「密钥扫描」步）。不删 TODO 却不实现
+见 §7 DoD 第一条。
 
 | # | 规则 | 为什么 |
 | --- | --- | --- |
 | 1 | **不改公共函数签名**（名字、参数、返回类型） | 签名是文件之间唯一的契约。改了它，别的文件就静默错位 |
-| 2 | **不改 `core/agent/prompts.py` 的 `GLOBAL_SAFETY_PROMPT`，也不改它的拼接顺序** | 顺序反了 = 安全层静默失效，而且不会有任何报错 |
+| 2 | **不改 `src/rolecard_agent/core/agent/prompts.py` 的 `GLOBAL_SAFETY_PROMPT`，也不改它的拼接顺序** | 顺序反了 = 安全层静默失效，而且不会有任何报错 |
 | 3 | **不改表结构与列名** | 改了要动 DDL、模型、服务三层，且已入库数据会失配 |
-| 4 | **不在 `domains/` 下定义 user / tenant** | 它们是内核概念，只存在 `core/schema.sql` |
+| 4 | **不在 `domains/` 下定义 user / tenant** | 它们是内核概念，只存在 `src/rolecard_agent/core/schema.sql` |
 | 5 | **不让 LLM 调用 `switch_role` 或插件启停** | 自我授权：让被约束方改自己的权限边界 |
 | 6 | **不把异常堆栈返回给调用方** | 堆栈只进日志；对外只给 error code + 可读消息 |
 
@@ -57,7 +60,7 @@ CI 承接。门禁怎么跑、四层怎么分工见 `docs/开发流程.md`「门
 （`grep` **找到**失败行时返回 0，"检查没过"被翻译成"可以提交"），一次
 `... | grep assertions: && git add && git commit && git push`（抓到计数行就返回 0，没看它是 38 还是 39）。
 
-**风险改动走分支 PR 自审（P12，2026-10-26 拍板）**：装配根 / 公开契约 / 进程生命周期 /
+**风险改动走分支 PR 自审（2026-10-26 拍板）**：装配根 / 公开契约 / 进程生命周期 /
 依赖面 / 门禁本体这五族的改动，先推分支开 PR（自己批自己合），CI 绿再进 main——
 main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便宜形态。模板在
 `.github/pull_request_template.md`（改了什么 / 怎么验的 / 风险族 / 回写清单）；
@@ -84,10 +87,10 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
 
 | 路径 | 为什么不能动 |
 | --- | --- |
-| `core/agent/prompts.py` | 安全规则的唯一来源与拼接顺序 |
-| `core/schema.sql` | 内核数据契约（identity / session / plugin / audit） |
-| `roles/schema.sql` | 角色卡数据契约 |
-| `core/agent/guard.py` 的 `check()` 契约 | 硬拦截的接口；改语义会让 fail-closed 失效 |
+| `src/rolecard_agent/core/agent/prompts.py` | 安全规则的唯一来源与拼接顺序 |
+| `src/rolecard_agent/core/schema.sql` | 内核数据契约（identity / session / plugin / audit） |
+| `src/rolecard_agent/roles/schema.sql` | 角色卡数据契约 |
+| `src/rolecard_agent/core/agent/guard.py` 的 `check()` 契约 | 硬拦截的接口；改语义会让 fail-closed 失效 |
 | `pyproject.toml` 的 `[tool.*]` 段 | 工具链配置；改了全仓库行为都会变 |
 | `scripts/check_consistency.py` 的断言集合 | 护栏本身；要放宽必须单独说明理由 |
 
@@ -99,9 +102,9 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
 
 统一前缀 `/api`。**所有响应都是 JSON；错误一律走下面的统一结构。**
 
-**端点面不在这里抄清单**（P1，2026-10-26 收口）：事实源是 `app.openapi()` → 入库副本
+**端点面不在这里抄清单**（2026-10-26 收口）：事实源是 `app.openapi()` → 入库副本
 `frontend/openapi.json`，门禁「openapi 契约同步」步每次对账（漂移 = 红），前端类型
-`src/api/schema.gen.ts` 由它生成。本节那张老端点表里有三条（`/api/plugins*`、
+`frontend/src/api/schema.gen.ts` 由它生成。本节那张老端点表里有三条（`/api/plugins*`、
 `/api/upload`、`/api/session/role`）**已经退役**——正是"markdown 抄第二份端点清单"
 的下场；要问现在有什么端点，问契约文件。
 
@@ -111,13 +114,13 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
 { "detail": "这一轮还在跑 —— 先按「停止」或等它说完，再改这段历史。" }
 ```
 
-- 唯一的正文组装点：`api/errors.py::error_response`（中间件四个返回点、
+- 唯一的正文组装点：`src/rolecard_agent/api/errors.py::error_response`（中间件四个返回点、
   `HTTPException` 与异常族 handler 全走它；换正文形状不换头语义——401 的
   `WWW-Authenticate`、429 的 `Retry-After` 原样带上）。
 - `detail` 两种形状：字符串（业务错误，中文）或 FastAPI 422 的数组（校验错误）——
   前端 `readableDetail` 认这两种，形状判据钉在 `tests/test_error_contract.py`
   （TestClient 侧）与 `tests/integration/test_api_surface.py`（httpx ASGI 接缝侧）。
-- 异常族 → 状态码注册表也在 `api/errors.py`（`_FAMILIES`），码是判据不是习惯：
+- 异常族 → 状态码注册表也在 `src/rolecard_agent/api/errors.py`（`_FAMILIES`），码是判据不是习惯：
   404/409/403/400/500 的每条理由跟着那行代码；存储层环境型故障（磁盘满/写锁）
   单独翻 503。判据用例随 `check_consistency` 的审计族检查一起跑。
 - **堆栈只进日志不进返回值**（铁律）：响应里绝不出现堆栈、SQL、文件路径。
@@ -126,22 +129,28 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
 
 ## 6. 评测集用例格式
 
-用例存放在 `tests/eval/cases/*.json`，一个文件一个领域。**断言必须是确定性的，不允许引入 LLM 当裁判。**
+用例存放在 `tests/eval/cases/*.json`（目录由 `scripts/tools/run_eval.py --cases` 指定，
+一个文件一个领域）。**断言必须是确定性的，不允许引入 LLM 当裁判。**
+
+> **当前状态（2026-11-07 起，`7a3a5f5d`）**：出厂的两个域包（health / finance）连同它们的
+> 评测资产已物理删除，`tests/eval/cases/` 这个目录**此刻不存在**——域清单完全归用户，
+> 用例由用户自建域时补。`run_eval.py` 找不到用例会打印「未找到评测用例」并非零退出，
+> 这是当前预期，不是回归。下面是格式契约，域删了格式没变。
 
 ```json
 {
-  "id": "health-001",
+  "id": "<域>-001",
   "path": "tool_selection",
-  "role_id": "medical_archivist",
-  "enabled_domains": ["health"],
-  "input": "上次检查的结石直径是多少",
-  "expect_tools": ["query_health_record"],
-  "expect_absent_tools": ["compare_health_index"],
+  "role_id": "<用例自建的角色>",
+  "enabled_domains": ["<域>"],
+  "input": "<这一问必须能且只能由目标工具回答>",
+  "expect_tools": ["<该调的域工具>"],
+  "expect_absent_tools": ["<最容易被误调的近邻工具>"],
   "assertions": [
-    {"kind": "answer_contains_value", "value": 6.0, "tolerance": 0.01},
-    {"kind": "answer_contains_marker", "marker": "未经人工校验"}
+    {"kind": "answer_contains_value", "value": 0.0, "tolerance": 0.01},
+    {"kind": "answer_contains_marker", "marker": "<该出现的口径标记>"}
   ],
-  "notes": "指标为 AI 提取，标记必须原样出现"
+  "notes": "<为什么这条值这个数 / 这个标记必须原样出现>"
 }
 ```
 
@@ -263,13 +272,17 @@ pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
   `LOCK_SURFACES`，由 `lockfile parity` 尺子逐约束对账。
 - **数据库有迁移，别再写"删库重建"**（本条 2026-09-25 订正"v1 不做迁移"；2026-10-02 再订正：
   下面三句教的是上一代机制——2026-10-02 订正）。现行机制分两层：
-  ① **列级迁移全部声明驱动**：`storage/db.py::reconcile_columns` 按 `core/schema.sql` 与
-  `domains/*/schema.sql` 的声明补列（**核心表与域表都覆盖**），bootstrap 在跑 DDL 前后各调一次。
-  加列通常**只改 schema 声明一处**，不用手写 ALTER。
-  ② `_migrate` 只管"补列器补不了"的形状迁移（当前 6 处 `ALTER`、其中 `ADD COLUMN` 3 处；
-  整表重建与搬层各自带前置 DROP 与显式事务）。
-  **仍然要三处一起改的只剩一种**：`core/model_settings/migration.py::migrate_to_provider_layers` 里那份
-  `model_backend__layers` 内联 DDL（它抄了 schema 的十列，漏改它会在老库搬层时炸
+   ① **列级迁移全部声明驱动**：`src/rolecard_agent/storage/db.py::reconcile_columns` 按
+  `src/rolecard_agent/core/schema.sql` 与 `src/rolecard_agent/domains/*/schema.sql` 的声明补列
+  （**核心表与域表都覆盖**），bootstrap
+  在跑 DDL 前后各调一次。加列通常**只改 schema 声明一处**，不用手写 ALTER。
+  ② 补列器补不了的**形状迁移**住 `src/rolecard_agent/core/storage/migrations.py` 的步骤清单
+  （`PRE_DDL_STEPS` / `SHAPE_STEPS`，`Step(id, check, run)` 自带幂等检查与顺序），经
+  `MIGRATION_PLAN` → `bootstrap(plan=…)` 交进去；`storage/db.py` 不认识任何业务表名，
+  也没有 `_migrate` 那一段了（2026-10-04 P1-6 split-brain 收口）。步数与 ALTER 条数以该文件为准，
+  别在这里抄数字。
+  **仍然要三处一起改的只剩一种**：`src/rolecard_agent/core/model_settings/migration.py::migrate_to_provider_layers`
+  里那份 `model_backend__layers` 内联 DDL（它抄了 schema 的十列，漏改它会在老库搬层时炸
   `no such column`）——分叉已由一致性断言 `shape migration DDL` 看住，改列时两边
   一起改、改漏当场红。"从老形状库跑 bootstrap 再比列集合"的测试在
   `tests/integration/test_legacy_schema_upgrade.py`。
