@@ -6,7 +6,7 @@
  * 已多处与代码脱节（设置页子页签 3→7、灰字文案已删），而门禁全是文本尺子、扫不到像素
  * （B4）。重拍的取景口径要固定下来，否则下一次重拍又是一次性脚本。
  *
- * 用法（**先自己起一个隔离后端**，别打用户的 :8000；规矩同 `scripts/js/render_shots.js`）：
+ * 用法（**先自己起一个隔离后端**，别打用户的 :8000；规矩同 `scripts/js/ui_smoke.js`）：
  *   node scripts/js/render_readme_shots.js [base_url] [--out build/readme-shots]
  *
  * 浏览器/驱动缺任何一样：打印跳过并 exit 0（环境差异不该变红，与 ui_smoke 同一口径）。
