@@ -488,3 +488,35 @@ def test_shard_run_still_carries_the_subset_marker(monkeypatch, tmp_path, capsys
     flat = [str(a) for c in calls for a in c]
     assert any("tests/unit/test_" in a for a in flat), flat
     assert not any("--shard" in a or re.fullmatch(r"\d+/\d+", a) for a in flat), flat
+
+
+def test_子集开关不许转给_pytest(monkeypatch, tmp_path) -> None:
+    """`--lane` 与 `--affected-subset` 都必须摘干净，**子集文件也要从 positional 里摘出来**。
+
+    2026-10-31 排程教义的合同升级：子集文件单独走 `_subset_files_from_argv`，`main()` 拿它与
+    分片求交 —— 混在 positional 里就没法与"人直接点名要跑的文件"区分（那种不该打印子集记号）。
+    开关与文件都不许落到 pytest 命令行。
+
+    （这条原住 `test_gate_affected.py`，测的却是本包装层、与路由选择器无关；项目侧那份选择器
+    已删、改调通用层，所以这条跟着留在本文件。）
+    """
+    mod = _load(monkeypatch, tmp_path)
+    assert mod._SUBSET_FLAG == "--affected-subset"
+    argv = [
+        "--lane",
+        "fast",
+        "--affected-subset",
+        "tests/unit/test_ocr.py",
+        "tests/unit/test_api.py",
+    ]
+    assert mod._subset_files_from_argv(argv) == [
+        "tests/unit/test_ocr.py",
+        "tests/unit/test_api.py",
+    ]
+    assert mod._extra_from_argv(argv) == []
+    assert mod._extra_from_argv(["--lane=fast"]) == []
+    assert mod._extra_from_argv(["--lane", "coverage"]) == []
+    # 点名要跑的文件（不带开关）留在 positional：这条与上面那条合起来钉"摘的只有子集那族"。
+    assert mod._extra_from_argv(["--lane", "fast", "tests/unit/test_x.py"]) == [
+        "tests/unit/test_x.py"
+    ]

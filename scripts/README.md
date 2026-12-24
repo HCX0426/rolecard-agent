@@ -20,7 +20,6 @@
 | 脚本 | 用途 |
 |---|---|
 | `gate-manifest.json`（项目根） | 分层门禁的**步骤表**（本仓唯一的步骤与读数出处；字段含义、档位语义见 `dev-skills/skills/quality-gates/SKILL.md` §1、§3，本页不复述）。runner 是通用集 `dev-skills/scripts/gate.py` |
-| `scripts/gate_affected.py` | 门禁的受影响路由选择器（改动路径 → 跑哪些步 / 交哪些 pytest 文件） |
 | `scripts/pytest_with_evidence.py` | pytest 红跑取证包装层，快档与覆盖率档共用 |
 | `scripts/check_consistency.py` | 一致性断言（账本哈希、写事务、豁免表、分层…），数量以运行时 `assertions:` 行为准 |
 | `scripts/consistency/` | 上面的判据本体包（core 状态 / checks 正文 / registry 顺序表）；2026-10-07 拆包第一刀，按主题细分是后续刀 |

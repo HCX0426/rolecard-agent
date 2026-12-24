@@ -21,7 +21,8 @@
     "scratch": "build/gate-readings-scratch.json"
   },
   "affected": {
-    "selector": "python scripts/gate_affected.py --base {base}",
+    "_doc": "选择器是通用层那一份（项目侧副本已删：它落后通用层 383 行，且本仓不再吸收通用层更新）。**刻意不声明 map**：通用层只认 prefix→kind，而本仓的保守判据（零命中即全量、挑出超六成即全量、conftest 是收集面横切件、内容面按提及耦合挑用例）它表达不了；声明任何 subset/skip 都会比原判据更弱，而默认档只能是 full。所以这里等价于『路由永远全量』—— 与不做路由同结果，慢而不弱。要给 subset 开门，得先让通用层支持 check 守卫，别在清单里硬塞。",
+    "selector": "python dev-skills/scripts/gate_affected.py --manifest gate-manifest.json --base {base}",
     "placeholder": "{affected}"
   },
   "steps": [
