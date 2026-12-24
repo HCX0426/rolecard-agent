@@ -87,11 +87,13 @@ def check_config_contract() -> None:
     # 读法、改一边漏一边"的形状）+ 走 `from_env` 独立分支的那几条（09-28 轮 `R28-14b`）。
     pairs = list(table) + list(_ENV_BRANCH_PAIRS)
     # 分支键的覆盖是**断言**，不是清单：`src.get("K")` 独立分支的键必须要么在 pairs
-    # （有默认值可比）、要么在 JSON 豁免表（另一把尺子管），否则红。旧版靠手写清单兜着，
-    # 清单漏一个洞就是静默的 —— 实测就漏了 OBS_EMIT_RAW_TEXT（R28-14b 那族的第五个），
-    # 加键时不再靠人记得来补，漏了当场红。
+    # （有默认值可比）、要么在豁免表（JSON blob 与平台/外部应用各由另一把尺子管），否则红。
+    # 旧版靠手写清单兜着，清单漏一个洞就是静默的 —— 实测就漏了 OBS_EMIT_RAW_TEXT
+    # （R28-14b 那族的第五个），加键时不再靠人记得来补，漏了当场红。
     branch_keys = cfg_keys - {k for k, _ in table}
-    uncovered = sorted(branch_keys - {k for k, _ in pairs} - _JSON_BLOB_EXEMPT)
+    uncovered = sorted(
+        branch_keys - {k for k, _ in pairs} - _JSON_BLOB_EXEMPT - set(_ENV_BRANCH_EXEMPT)
+    )
     out(
         "config branch coverage",
         not uncovered,
@@ -249,8 +251,8 @@ def _env_example_documented(env_text: str, cfg_text: str) -> set[str]:
 
 
 # 走 `from_env` 独立分支的键 →（字段, 默认值可比）。表里没有它们，但它们是 env 契约的
-# 一部分 —— 谁不在这里也不在 JSON 豁免表，`config branch coverage` 当场红（清单是断言
-# 不是备忘：R28-14b 那族从前手写漏了 OBS_EMIT_RAW_TEXT，洞静默了一个月）。
+# 一部分 —— 谁不在这里、也不在 JSON 豁免表或平台变量豁免表，`config branch coverage`
+# 当场红（清单是断言不是备忘：R28-14b 那族从前手写漏了 OBS_EMIT_RAW_TEXT，洞静默了一个月）。
 _ENV_BRANCH_PAIRS: list[tuple[str, str]] = [
     ("MODEL_THINKING", "model_thinking"),
     ("MODEL_FALLBACKS", "model_fallbacks"),
@@ -263,6 +265,16 @@ _ENV_BRANCH_PAIRS: list[tuple[str, str]] = [
 #: JSON blob 那些键没有"一个出厂默认值"可比；能漂的是"抄下来解析不了"，
 #: 那半边由 `check_config_contract` 里的 `env example json valid` 那条管（原话在它上面）。
 _JSON_BLOB_EXEMPT = {"MODEL_BACKENDS"}
+
+#: 属于**外部应用/桌面会话**的变量：它们不归本项目部署开关管，所以没有 `Settings` 字段
+#: 可比默认值，进 `.env.example` 当活键反而误导人（同一理由见 `_PLATFORM_ENV`）。进这张
+#: 表必须写清"这变量是谁的"，否则下一个加键的人会照着抄一条豁免蒙过去。
+_ENV_BRANCH_EXEMPT = {
+    "XDG_CONFIG_HOME": (
+        "XDG 规范里桌面会话给所有应用用的配置根，不是本项目的部署开关；"
+        "`config.magpie_settings_path()` 只读它定位 magpie 自己的 settings.json"
+    ),
+}
 
 
 def _dotted(node: ast.AST) -> str:

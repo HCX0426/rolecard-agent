@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -97,24 +98,77 @@ NATIVE_PROVIDERS: frozenset[str] = frozenset({"ollama", "local"})
 # 而漏掉一处就是"有的调用走了新端点、有的没有"（架构审计报告 P1-4）。
 DEFAULT_SILICONFLOW_BASE_URL = "https://api.siliconflow.cn/v1"
 
-# magpie 本机网关的缺省端口。官方文档：网关监听 3425，除非 `settings.json` 里的 `port`
-# 改了它（https://github.com/yetone/magpie/blob/main/docs/integrating.md「Talk to the gateway」）。
+# magpie 本机网关的缺省端口。官方文档：网关监听 3425，除非用户在自己那份配置里改了 `port`
+# （https://github.com/yetone/magpie/blob/main/docs/integrating.md「Talk to the gateway」）。
 MAGPIE_DEFAULT_PORT = 3425
+
+#: 探活的超时（秒）。用户在设置页点「拉取模型列表」时才会跑到这里，网关没起是常态，
+#: 所以这条路径的预算只有 1 秒 —— 拖住界面的代价比"晚 1 秒知道网关没开"大得多。
+MAGPIE_PROBE_TIMEOUT = 1.0
+
+#: 探活用的 opener，**模块级只构造一次**。`build_opener` 实测 ~18 ms（装三个 handler），
+#: 而它不携带任何每次调用才变的状态 —— 把它放在 1 秒预算里，等于白送 18 ms 给"网关没开"
+#: 这条最常见路径。空 `ProxyHandler`：探的是本机回环，不许经手系统代理（与
+#: `base/outbound` 的 `trust_env=False` 同一口径）。
+_MAGPIE_PROBE_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def magpie_settings_path() -> Path:
+    """magpie 网关那份配置文件的位置（**只读，任何代码不得写它**）。
+
+    口径照官方 integrating.md §1：`$XDG_CONFIG_HOME/magpie/settings.json`，未设该变量时
+    `~/.config/magpie/settings.json`（Windows 上 `.config` 就在用户目录下，**不**换成
+    `%APPDATA%` —— magpie 自己不这么放，换成 APPDATA 就等于去找一个永远不存在的文件）。
+
+    **路径解析只此一处**：别处禁止再拼 `Path.home()/".config"`。只读的理由是那份文件归
+    magpie 管 —— 写它就是在两个应用之间制造第二个事实源，而且它下次启动会覆盖掉。
+    """
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return base / "magpie" / "settings.json"
 
 
 def magpie_port() -> int:
-    """本机 magpie 网关的端口：读它自己的 `settings.json`，读不到就用缺省 3425。
+    """本机 magpie 网关的端口：读它自己的配置文件，读不到就用缺省 3425。
 
-    读那份文件、**不写**（文档明说 "Read that file, never write it"）。路径按 home 拼，
-    不写死绝对路径。任何异常都退回缺省端口 —— 网关没装、没起、文件半损坏都不该让本项目的
-    配置页报错。
+    读那份文件、**不写**（文档明说 "Read that file, never write it"）。路径由
+    `magpie_settings_path()` 解析，这里不另拼一遍。任何异常都退回缺省端口 —— 网关没装、
+    没起、文件半损坏都不该让本项目的配置页报错。
     """
-    path = Path.home() / ".config" / "magpie" / "settings.json"
     try:
-        port = int(json.loads(path.read_text(encoding="utf-8")).get("port") or MAGPIE_DEFAULT_PORT)
+        port = int(
+            json.loads(magpie_settings_path().read_text(encoding="utf-8")).get("port")
+            or MAGPIE_DEFAULT_PORT
+        )
     except (OSError, ValueError, TypeError, AttributeError):
         return MAGPIE_DEFAULT_PORT
     return port if 0 < port < 65536 else MAGPIE_DEFAULT_PORT
+
+
+def magpie_probe(base_url: str | None = None) -> bool:
+    """对端到底是不是 magpie 网关 → True / False。**任何异常都是 False，绝不往外抛**。
+
+    官方 integrating.md §1：`GET /api/hello` 在确实是 magpie 时答
+    `{"name": "magpie", "version": "…"}`。没有这一步，任何占着同一个端口的别的东西都会被
+    当成网关（用户看到的症状是"连上了，但模型列表莫名其妙")。
+
+    三条纪律：
+      * **纯标准库**（`urllib`）：本模块刻意不依赖 httpx，探活不该把网络栈拉进配置层；
+      * **不写**对端的任何东西，也不读它的配置文件 —— 只是问一句"你是谁"；
+      * **失败即静默降级**：网关没装/没起/超时/答的不是 JSON/name 不对，一律 False，调用方
+        据此退回"手填模型名"，绝不因此报错、卡住或让设置页加载失败。
+
+    超时 1 秒（`MAGPIE_PROBE_TIMEOUT`）：这条路径上用户正在等一次点击的回应。
+    """
+    root = (base_url or DEFAULT_MAGPIE_BASE_URL).rstrip("/")
+    if root.endswith("/v1"):  # base_url 是 OpenAI 兼容端点，`/api/hello` 挂在根上
+        root = root[: -len("/v1")]
+    try:
+        with _MAGPIE_PROBE_OPENER.open(f"{root}/api/hello", timeout=MAGPIE_PROBE_TIMEOUT) as res:
+            payload = json.loads(res.read(4096))
+    except Exception:  # noqa: BLE001 - 探活失败本身就是答案，不是错误
+        return False
+    return isinstance(payload, dict) and payload.get("name") == "magpie"
 
 
 # magpie 本机网关的 OpenAI 兼容端点。与 SiliconFlow 同理只留这一处字面量：

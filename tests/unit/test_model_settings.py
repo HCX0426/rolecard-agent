@@ -12,14 +12,21 @@
 
 from __future__ import annotations
 
+import http.server
+import socketserver
+import threading
+
 import pytest
 
+import rolecard_agent.config as config_module
 from rolecard_agent.config import (
     DEFAULT_MAGPIE_BASE_URL,
     MAGPIE_DEFAULT_PORT,
     ModelBackend,
     Settings,
     magpie_port,
+    magpie_probe,
+    magpie_settings_path,
 )
 from rolecard_agent.core.model_settings import (
     UNASSIGNED_USAGE,
@@ -322,6 +329,7 @@ def test_magpie_port_reads_gateway_settings(tmp_path, monkeypatch) -> None:
     magpie 的用户可以在设置里换端口；写死 3425 的话，那些人一改端口，本项目就指向一个
     没人监听的地址 —— 而界面上看不出来（它只是一个填好的输入框）。
     """
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)  # 这一条钉的是 home 那一支
     monkeypatch.setattr("rolecard_agent.config.Path.home", lambda: tmp_path)
     (tmp_path / ".config" / "magpie").mkdir(parents=True)
     (tmp_path / ".config" / "magpie" / "settings.json").write_text(
@@ -335,6 +343,7 @@ def test_magpie_port_falls_back_to_documented_default(tmp_path, monkeypatch) -> 
 
     网关没装的人也会看到这个供应商条目（只是连不上），所以这条路径必须是"能用"而不是报错。
     """
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setattr("rolecard_agent.config.Path.home", lambda: tmp_path)
     assert magpie_port() == MAGPIE_DEFAULT_PORT  # 文件都没有
     (tmp_path / ".config" / "magpie").mkdir(parents=True)
@@ -345,6 +354,145 @@ def test_magpie_port_falls_back_to_documented_default(tmp_path, monkeypatch) -> 
     assert magpie_port() == MAGPIE_DEFAULT_PORT  # 半损坏
     settings.write_text('{"port": 0}', encoding="utf-8")
     assert magpie_port() == MAGPIE_DEFAULT_PORT  # 越界端口不能当端点用
+
+
+def test_magpie_settings_path_prefers_xdg_config_home(tmp_path, monkeypatch) -> None:
+    """官方 integrating.md §1：设了 `XDG_CONFIG_HOME` 就认它，否则 `~/.config`。
+
+    网关的用户可以把配置目录挪走（XDG 的标准用法）；不认这个变量的话，那些人一改端口，
+    本项目就去一个**不存在**的文件里找 `port`，然后安静地用 3425 连一个没人监听的地址。
+    """
+    xdg = tmp_path / "xdg"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    assert magpie_settings_path() == xdg / "magpie" / "settings.json"
+
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    monkeypatch.setattr("rolecard_agent.config.Path.home", lambda: tmp_path)
+    # Windows 上 `.config` 就在用户目录下，**不**换成 `%APPDATA%`（magpie 自己不这么放）。
+    assert magpie_settings_path() == tmp_path / ".config" / "magpie" / "settings.json"
+
+
+def test_magpie_port_reads_xdg_directory_before_home(tmp_path, monkeypatch) -> None:
+    """XDG 优先于 home：两边都写了端口时，取的是 XDG 那份。"""
+    home, xdg = tmp_path / "home", tmp_path / "xdg"
+    (home / ".config" / "magpie").mkdir(parents=True)
+    (home / ".config" / "magpie" / "settings.json").write_text('{"port": 4000}', encoding="utf-8")
+    (xdg / "magpie").mkdir(parents=True)
+    (xdg / "magpie" / "settings.json").write_text('{"port": 9999}', encoding="utf-8")
+    monkeypatch.setattr("rolecard_agent.config.Path.home", lambda: home)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    assert magpie_port() == 9999
+
+
+class _FakeHello:
+    """`urllib` 的替身：只回一段字节，其余行为由用例决定。"""
+
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def read(self, size: int = -1) -> bytes:
+        return self._body
+
+    def __enter__(self) -> _FakeHello:
+        return self
+
+    def __exit__(self, *_: object) -> bool:
+        return False
+
+
+def _hello_server(body: bytes) -> tuple[int, socketserver.TCPServer]:
+    """真起一个只答这一个 body 的 HTTP 服务 → (端口, server)。
+
+    用真端口而不是再做一个 opener 替身：这条要问的是"**代理有没有被绕过**"，而绕过发生在
+    `urllib` 与 socket 之间 —— 替身替换掉的那一层正是被问的东西，替身就什么也答不上来。
+    """
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler 的约定名
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: object) -> None:  # 别往测试输出里打访问日志
+            return
+
+    serve = socketserver.TCPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=serve.serve_forever, daemon=True).start()
+    return int(serve.server_address[1]), serve
+
+
+def test_magpie_probe_only_accepts_the_gateway_that_says_it_is_magpie(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`/api/hello` 答 `{"name":"magpie"}` 才算在线；别的都算"不是网关"。
+
+    占着同一个端口的可能是任何东西（开发服务器、别的应用的调试端口）。没有这一步，
+    用户看到的是"连上了，但模型列表莫名其妙"，而界面上没有任何线索指向"对端不是 magpie"。
+    """
+    calls: list[str] = []
+    bodies: list[bytes] = [b'{"name": "magpie", "version": "0.4.1"}']
+
+    class _Opener:
+        def open(self, url: str, timeout: float = 0) -> _FakeHello:
+            calls.append(url)
+            assert timeout <= 1.0, f"探活超时必须是 1 秒以内，实际 {timeout}"
+            return _FakeHello(bodies[0])
+
+    # 换的是**模块级 opener**（`_MAGPIE_PROBE_OPENER`）：它只在导入时构造一次，所以
+    # patch `build_opener` 已经不起作用 —— 那条路连真实网络。这里换成整只 opener 替身。
+    monkeypatch.setattr("rolecard_agent.config._MAGPIE_PROBE_OPENER", _Opener())
+    assert magpie_probe("http://127.0.0.1:3425/v1") is True
+    # base_url 带不带 `/v1` 都问同一个 `/api/hello`（它挂在根上，不在 OpenAI 兼容层里）。
+    assert magpie_probe("http://127.0.0.1:3425") is True
+    assert calls == ["http://127.0.0.1:3425/api/hello", "http://127.0.0.1:3425/api/hello"]
+
+    for body in (b'{"name": "something-else"}', b"[]", b"not json", b'{"version": "1"}'):
+        bodies[0] = body
+        assert magpie_probe("http://127.0.0.1:3425/v1") is False, body
+
+
+def test_magpie_probe_swallows_every_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """连不上/超时/怪异常一律 False，**绝不往外抛**：网关没起是常态，不是错误。
+
+    调用方是设置页 —— 这条路径上抛一次，用户看到的就是"拉取模型列表失败"，
+    而真实情况只是"magpie 没开"。
+    """
+
+    class _Boom:
+        def open(self, url: str, timeout: float = 0) -> _FakeHello:
+            raise OSError("connection refused")
+
+    monkeypatch.setattr("rolecard_agent.config._MAGPIE_PROBE_OPENER", _Boom())
+    assert magpie_probe("http://127.0.0.1:3425/v1") is False
+
+
+def test_magpie_probe_opener_never_goes_through_a_system_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """探的是本机回环，**不许经手系统代理**（与 `base/outbound` 的 `trust_env=False` 同一口径）。
+
+    这条从前是"在函数体里建一个空 ProxyHandler"顺带保证的；现在 opener 提到了模块级只建一次，
+    那个保证就挪到了构造点上 —— 挪走了就得单独钉住，否则有人图省事改成 `urlopen` 也没人拦。
+
+    **行为钉，不是形状钉**：`build_opener(ProxyHandler({}))` 会把那个 handler 对象从
+    `opener.handlers` 里**摘掉**（它只拿实例的类型去跳过默认 handler，再按 `proxies` 生成
+    `http_open` 之类的分发方法），所以"数一下 handlers 里有没有 ProxyHandler"永远数到 0，
+    而代理实际上确实被绕过了。这里改问真正的问题：**设了假代理，回环还通不通**。
+    """
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # 一个必然连不上的假代理
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    port, serve = _hello_server(b'{"name": "magpie"}')
+    try:
+        # 走模块级 opener（探活真用的那一只），而不是临时新建 —— 新建的就测不到构造点。
+        with config_module._MAGPIE_PROBE_OPENER.open(
+            f"http://127.0.0.1:{port}/api/hello", timeout=2
+        ) as res:
+            assert res.read() == b'{"name": "magpie"}'
+    finally:
+        serve.shutdown()
+        serve.server_close()
 
 
 def test_save_rejects_bad_base_url() -> None:

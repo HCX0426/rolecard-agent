@@ -80,7 +80,7 @@ def test_真config的表与分支具体长这样() -> None:
     table, keys = ccfg.config_env_contract(_REAL_CFG)
     assert ("MODEL_DEFAULT", "model_default") in table
     assert ("SQLITE_PATH", "sqlite_path") in table
-    # from_env 独立分支的那六个键：表里没有、靠 src.get("KEY") 读出来
+    # from_env 独立分支的那几个键：表里没有、靠 src.get("KEY") 读出来
     branch = keys - {k for k, _ in table}
     assert branch == {
         "MCP_SERVERS",
@@ -89,6 +89,7 @@ def test_真config的表与分支具体长这样() -> None:
         "MODEL_THINKING",
         "MODEL_THINKING_MODELS",
         "OBS_EMIT_RAW_TEXT",
+        "XDG_CONFIG_HOME",  # 外部应用的变量：只读来定位 magpie 的配置，不是部署开关
     }, branch
     # 删除说明是注释不是契约：旧版前缀白名单在这里翻过车（虚盖 SILICONFLOW_API_KEY）
     assert "SILICONFLOW_API_KEY" not in keys
@@ -177,6 +178,18 @@ def test_新分支键没人管就红_豁免了就绿(tmp_path, monkeypatch) -> N
         tmp_path,
         _cfg(branch="MODEL_BACKENDS"),
         example=_example() + "# MODEL_BACKENDS={}\n",
+    )
+    ccfg.fails.clear()
+    ccfg.check_config_contract()
+    assert not ccfg.fails, ccfg.fails
+
+    # 绿臂之二：外部应用/桌面会话的变量（`_ENV_BRANCH_EXEMPT`）。它们不属于本项目部署开关，
+    # 没有 `Settings` 字段可比默认值，进 `.env.example` 当活键反而误导人。这条臂钉住的是
+    # "豁免表真的被判据用上了" —— 表里登记了但判据忘了减，症状正是这一臂红。
+    _write_repo(
+        tmp_path,
+        _cfg(branch="XDG_CONFIG_HOME"),
+        example=_example() + "# XDG_CONFIG_HOME=\n",
     )
     ccfg.fails.clear()
     ccfg.check_config_contract()
