@@ -3,7 +3,7 @@
 
 跑法（在仓库根；它会**自己起一个隔离实例**：库副本 + 自抢端口，不打用户的 :8000）：
 
-    PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/measure_latency.py --n 20
+    PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/tools/measure_latency.py --n 20
 
 口径为什么长这样，每一条都是被问过才定的：
 

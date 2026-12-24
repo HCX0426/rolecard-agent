@@ -4,7 +4,8 @@
 不打 :8000、端口现取、写实验只落在副本库上、只 terminate 自己 spawn 的那个 pid。
 
 跑法（仓库根）：
-    PYTHONPATH=src PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/probe_chat_ui.py
+    PYTHONPATH=src PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ^
+        scripts/forensics/probe_chat_ui.py
 """
 
 from __future__ import annotations

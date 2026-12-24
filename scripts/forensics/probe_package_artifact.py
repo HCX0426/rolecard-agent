@@ -24,7 +24,7 @@
 只 terminate 自己 spawn 的那个 pid。
 
 跑法：
-    .venv\\Scripts\\python.exe scripts/probe_package_artifact.py
+    .venv\\Scripts\\python.exe scripts/forensics/probe_package_artifact.py
 """
 
 from __future__ import annotations

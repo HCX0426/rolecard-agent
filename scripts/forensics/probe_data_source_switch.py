@@ -7,7 +7,7 @@ Chrome。十四步读数里第 ③ 步（错口令要有界面提示、不许卡
 最后两步不在浏览器里查，而是拿对面的清单核（浏览器只能证明屏幕上有"上行完成"四个字）。
 
 跑法（仓库根）：
-    PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/probe_data_source_switch.py
+    PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/forensics/probe_data_source_switch.py
 它需要 node + playwright-core + 本机 Chrome（缺任何一样就打印 SKIP 并算通过）。
 
 红线照旧：自抢空闲端口、只杀自己 spawn 的 pid、两份数据根都在 build/ 下、不碰 :8000。

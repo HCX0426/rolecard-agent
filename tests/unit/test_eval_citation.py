@@ -1,4 +1,4 @@
-"""评测环里"数据引用"那一类断言的尺子本身（`scripts/run_eval.py` 的 `_check_assertions`）。
+"""评测环里"数据引用"那一类断言的尺子本身（`scripts/tools/run_eval.py` 的 `_check_assertions`）。
 
 为什么单独给尺子写用例：这一格的通过率是**从 0 开始建立**的，第一版就有两个洞，
 而两个洞都不会让任何用例变红 —— 它们只会让数字好看：

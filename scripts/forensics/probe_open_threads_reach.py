@@ -1,8 +1,10 @@
 """ "未收尾话题"的**可达性**验收（09-26 轮 R26-03 规定的那一步能证伪的动作）。
 
-与 `probe_open_threads_live.py` 的分工不同，而且这个区别就是要害：
+与 2026-09 那轮已删的 `probe_open_threads_live.py`（手写对话文本直喂 `_PROMPT` 的那份）
+分工不同，而且这个区别就是要害：
 
-* 那份探针把**手写的对话文本**直喂 `_PROMPT`，量的是"模型会不会挖话题 / 守不守格式"；
+* 那份探针把**手写的对话文本**直喂 `_PROMPT`，量的是"模型会不会挖话题 / 守不守格式"
+  （它对生产链零依赖，已被本探针取代）；
 * 本探针一句对话都不手写，素材来自生产那条链 —— `Runtime.proactive_recent_lines`
   （读检查点 → 按"最后说话的是谁"切 `unanswered_lines` / `unreplied_lines` → 对应的格式化器），
   触发源排序与抑制层全部走真实代码（`ReachoutScheduler.tick_once`）。量的是
@@ -15,7 +17,7 @@
 
 跑法：
 
-    PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/probe_open_threads_reach.py
+    PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/forensics/probe_open_threads_reach.py
 """
 
 from __future__ import annotations

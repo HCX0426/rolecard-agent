@@ -14,7 +14,7 @@
  * （`shell/scripts/test-navigation-guard.cjs`）。格子数会随改动变，所以不再写死数字。
  *
  * 用法：
- *   node scripts/shell_quit_smoke.js
+ *   node scripts/js/shell_quit_smoke.js
  *
  * 为什么需要它（2026-09-25 用户报"托盘那个退出程序有问题"）：根因是 `trackBounds` 在
  * `closed` 回调里读 `win.getBounds()` —— 那时原生窗已销毁，抛

@@ -1,4 +1,4 @@
-"""`scripts/reachout_outcomes.py` 的口径一致性。
+"""`scripts/tools/reachout_outcomes.py` 的口径一致性。
 
 为什么要给一个"打印脚本"写用例（09-26 一晚撞出来三件事）：
 

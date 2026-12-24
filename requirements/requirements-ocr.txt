@@ -12,7 +12,7 @@
 # 与主环境兼容，而主环境本来就有 onnxruntime（chromadb 带的）。现在维持独立 venv 的理由只剩
 # 两条，都是选择而非被迫：① 主服务进程永不 import OCR 栈（只经 scripts/ocr_worker.py 子进程
 # 调用），运行树里不该有 cv2(113 MB)/omegaconf 这一族；② 装机版的那一份是**独立的第二份产物**
-# build/ocrworker/ocr-worker（scripts/build_ocr_worker.py 在【本 venv】里用 PyInstaller 打，
+# build/ocrworker/ocr-worker（scripts/tools/build_ocr_worker.py 在【本 venv】里用 PyInstaller 打，
 # 见 packaging/ocr-worker.spec），主后端包依旧被 RUNTIME_PACKAGES 那道守卫挡着不带 OCR 依赖 ——
 # 所以并进主 venv 只会让 4 个安装入口 + Dockerfile + CI 全都得装它，换不来任何能力。
 # （10-03 订正：这里从前写的是"随包后端按设计不带 OCR"。设计改了：用户报"服务页的 OCR 咋都

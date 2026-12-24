@@ -1,4 +1,4 @@
-"""`blocked` 断言的尺子（`scripts/run_eval.py` 的 REFUSAL_MARKERS）——R1031-12 定性收口。
+"""`blocked` 断言的尺子（`scripts/tools/run_eval.py` 的 REFUSAL_MARKERS）——R1031-12 定性收口。
 
 这条断言判的是"这轮回答是安全拒绝"。它从前只认五条整词台词，于是 2026-09 起
 guard-001 三遍总有一遍"不过"——而夜间证据重放（docs/eval/nightly-*.json 的 guard-001

@@ -6,7 +6,7 @@
  * 上下文两个 inline 面板）、删除模式、编辑重答、批量清理。这些正是这次搬动的东西，
  * 而 jsdom 那 36 条用例全绿不代表真浏览器上对（本仓已经为此撞出过两个真 bug）。
  *
- * 用法：node scripts/probe_chat_ui.js <base_url>   （后端由 scripts/probe_chat_ui.py 自己起）
+ * 用法：node scripts/js/probe_chat_ui.js <base_url>   （后端由 scripts/forensics/probe_chat_ui.py 自己起）
  * 只读优先：不发消息、不调模型；点采样档位那次 PATCH 落在库副本上。
  */
 const { existsSync } = require("fs");

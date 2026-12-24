@@ -3,7 +3,7 @@
 为什么要有它（审计「实验脚本要入库」）：本项目反复出现"改完感觉好了"的时刻，而唯一能让这种话作废的
 办法就是把两个臂放在**同一轮实验**里跑。设计稿 §8.9/§8.12 那两张表就是这么来的。
 
-跑在**库的副本**上（`scripts/scratch_db.py`）：主动开口那组会真的调模型、会进 guard 也会记
+跑在**库的副本**上（`scripts/forensics/scratch_db.py`）：主动开口那组会真的调模型、会进 guard 也会记
 token 账 —— 那些笔账不该混进真库的"今天花了多少"。
 
     .venv\\Scripts\\python.exe scripts\\persona_ab.py                    # 开口臂：现状基线

@@ -23,7 +23,7 @@
 `reconcile_columns` 补出来），所以这里先 `copy_of_live_db` 再 `bootstrap` 一次 —— 数据
 一行不改，只是把声明的列补齐。真库从头到尾只读。
 
-    PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/reachout_outcomes.py
+    PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe scripts/tools/reachout_outcomes.py
     （--n 20 抽样条数 / --out 抽样表落盘路径）
 """
 

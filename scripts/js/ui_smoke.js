@@ -3,7 +3,7 @@
  * 真机 UI 冒烟：用本机已装的 Chrome / Edge 打开控制台，走一遍真实交互。
  *
  * 用法：
- *   node scripts/ui_smoke.js [base_url]        # 默认 http://127.0.0.1:8000
+ *   node scripts/js/ui_smoke.js [base_url]        # 默认 http://127.0.0.1:8000
  *
  * 设计取舍：
  *   - 只依赖 **playwright-core**（不下载浏览器，约几 MB），驱动本机已装的 Chrome/Edge；

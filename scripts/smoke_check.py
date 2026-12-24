@@ -13,7 +13,7 @@
 设置页保存后的**热重建**也拿不到真后端），抽取链路没有模型注入口（它按配置自建调用器），
 所以把 `MODEL_BACKENDS` 指到一个必然拒绝连接的端口，让"模型不可用"成为确定的前提。
 RAG 用 hash 嵌入器（无 key 时的默认，离线确定）。真模型路径不在这里，见
-`pytest -m live` 与 scripts/run_eval.py。最后两项是真机 UI / 桌面壳退出（可跳过）。
+`pytest -m live` 与 scripts/tools/run_eval.py。最后两项是真机 UI / 桌面壳退出（可跳过）。
 """
 
 from __future__ import annotations
@@ -656,7 +656,7 @@ def console_ui_smoke() -> None:
 
 
 def console_shell_quit_smoke() -> None:
-    """起一次**真壳**验退出（scripts/shell_quit_smoke.js）；与 UI 冒烟同一套"允许跳过"口径。
+    """起一次**真壳**验退出（scripts/js/shell_quit_smoke.js）；与 UI 冒烟同一套"允许跳过"口径。
 
     为什么值得单列一项：2026-09-25 用户报"托盘那个退出程序有问题"，根因是主进程在窗销毁后
     读几何抛未捕获异常 → 弹一扇模态错误框 → 把 `app.quit()` 的收尾堵住。同一套探针实测：
