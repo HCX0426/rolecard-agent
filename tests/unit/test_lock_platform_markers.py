@@ -20,10 +20,15 @@
 2026-10-09 追加第五族（ENGI-18 第三路，用户拍板）：第四格从"锁里没有就响"扩成
 "**哪儿都没有**才响" —— `extra_pins`（`constraints-linux.txt` 的 pin 集合）兜住就闭嘴，
 外加三支结构/在场臂：三个 Linux 装配面必须挂 `-c`、约束文件本体必须可被 `parse_lock` 读。
+
+2026-12-25：那一整族随 Linux 装配面退役（CI 只剩手动打包臂，单机 Windows 项目里没有
+Linux 消费者）。`extra_pins` 参数、约束文件、刷新器与它们的断言同轮删除，第四格回到
+"锁里没有就响" —— 它本来就是 warn，不拦，如实出声比给它接个已无读者的消音器更好。
 """
 
 from __future__ import annotations
 
+import inspect
 import sys
 from pathlib import Path
 from typing import Any
@@ -200,80 +205,16 @@ def test_parse_lock认pin行_不认注释与缩进() -> None:
     assert next(p for p in bare if p.name == "pywin32").marker is None
 
 
-# ---- ENGI-18 第三路（2026-10-09 拍板）：约束面是第四格的第二个读数面 ---------------------
+# ---- ENGI-18 第三路：约束面（2026-12-25 随 Linux 装配面退役）--------------------------
 
 
-def test_约束面兜住uvloop时第四格闭嘴_拿掉就回来() -> None:
-    """`extra_pins` = `constraints-linux.txt` 的 pin 集合（ENGI-18 第三路）。
+def test_第四格对uvloop如实出声_没有第二个读数面() -> None:
+    """`lock_findings` 不再收 `extra_pins`（`constraints-linux.txt` 已删）。
 
-    判据语义从「锁里没有就响」变成「**哪儿都没有**才响」：约束在 → 闭嘴（出声处不再空响）；
-    约束拿掉 → 同一发 noise 当场回来（谁删约束行都删不掉这条警告，绕不过去）。
+    钉两件事：① 第四格本来就该响（前提，不是结论）；② 签名里没有 `extra_pins` ——
+    谁想把约束面加回来，必须同时改签名与这里，否则"加回来了但没人读"这种静默回归
+    会一路绿到底。
     """
-    _p0, noise0 = lock_findings(_LOCK_PINNED, FAKE_EDGES, "t.lock", fake_requires)
-    assert any("uvloop" in n for n in noise0), "前提：无约束时必须响"
-    _p1, noise1 = lock_findings(
-        _LOCK_PINNED, FAKE_EDGES, "t.lock", fake_requires, extra_pins={"uvloop"}
-    )
-    assert not any("uvloop" in n for n in noise1), noise1
-    # 名字形状不整齐也认（与锁里 pin 同一口径的归一：大小写折叠）
-    _p2, noise2 = lock_findings(
-        _LOCK_PINNED, FAKE_EDGES, "t.lock", fake_requires, extra_pins={"UVLOOP"}
-    )
-    assert not any("uvloop" in n for n in noise2), noise2
-    # 约束兜的是"另一侧没锁版"那一格；判红三格不受影响（漏钉仍点名）
-    problems, _ = lock_findings(
-        _LOCK_BARE, FAKE_EDGES, "t.lock", fake_requires, extra_pins={"uvloop"}
-    )
-    assert len(problems) == 1 and "解析期就崩" in problems[0], problems
-
-
-def test_Linux装配面挂约束_两个Windows面不挂() -> None:
-    """结构臂：`-c constraints-linux.txt` 只挂 Linux 装配面（gate）。
-
-    Windows 面（windows-test / windows-release）**刻意不挂**：win32 根本不请求 uvloop，
-    挂了是 no-op；不挂是因为文件名与语义都写着 linux —— 这条断言钉的就是"别哪天顺手挂满"。
-
-    2026-10-10 认两种安装器（`pip install` / `uv pip install`）：CI 四臂改用 uv 提速
-    （冷装 303.9s → 27.8s，本机实测），这条断言原来逐字匹配 `pip install …`，当场红在
-    "带 -c 的应为 2，实为 0"——**它红得对**（形状确实变了），改的是判据不是现实：现在按
-    "哪一种安装器"都算，钉的仍是"哪几个面挂了约束"这个结构事实。
-
-    2026-12-25 由 2 改 1：`full-gate` 臂已退役（单机自用，本地全量门禁逐字等价且不用等 CI），
-    Linux 面只剩 `gate`。**改的是数字不是口径**——这条钉的仍是"哪些面挂了约束"，
-    `unguarded == 2` 那一半照旧成立。
-
-    2026-12-23：`Dockerfile` 随容器形态退役（本仓单机自用、不上公网），原来钉镜像里
-    `COPY config/constraints-linux.txt` 的那两行同轮删除 —— 装配面从两面收成一面。
-    """
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-
-    # 归一成"去掉安装器前缀（含 uv 的 --system）"的命令体，两种安装器等价看待。
-    def _body(line: str) -> str:
-        s = line.strip()
-        for verb in ("uv pip install --system ", "uv pip install ", "pip install "):
-            if s.startswith(verb):
-                return s[len(verb) :]
-        return ""
-
-    guarded = [
-        ln
-        for ln in ci.splitlines()
-        if _body(ln) == "-r requirements/requirements.lock -c config/constraints-linux.txt"
-    ]
-    unguarded = [ln for ln in ci.splitlines() if _body(ln) == "-r requirements/requirements.lock"]
-    assert len(guarded) == 1, f"带 -c 的锁安装应为 1 个 ubuntu job，实为 {len(guarded)}"
-    assert len(unguarded) == 2, f"不带 -c 的应为 2 个 windows job，实为 {len(unguarded)}"
-
-
-def test_入库的约束文件只有一条uvloop_pin() -> None:
-    """约束文件本体：parse_lock 认得、pin 就是 uvloop 一条、版本是实测数字。
-
-    它**不是** pip-compile 的产物（头注释写明来源与刷新器）——这条断言钉住"文件在场且
-    形状可被 `lock platform markers` 读"，空文件/被清成注释都会在这里红。
-    """
-    path = ROOT / "config" / "constraints-linux.txt"
-    assert path.exists(), "约束文件不见了：Linux 装配面的 -c 会把 CI 装红"
-    pins = parse_lock(path.read_text(encoding="utf-8"))
-    assert [p.name for p in pins] == ["uvloop"], [p.name for p in pins]
-    assert pins[0].version[0].isdigit(), pins[0].version
-    assert pins[0].marker is None, "这行不带标记：文件只挂 Linux 面，行内不必再判平台"
+    _problems, noise = lock_findings(_LOCK_PINNED, FAKE_EDGES, "t.lock", fake_requires)
+    assert any("uvloop" in n for n in noise), "前提：Windows 锁里没有 uvloop 时第四格必须响"
+    assert "extra_pins" not in inspect.signature(lock_findings).parameters

@@ -493,19 +493,11 @@ def check_lock_platform_markers() -> None:
     edges = installed_edges()
     problems: list[str] = []
     notes: list[str] = []
-    # ENGI-18 第三路（2026-10-09 拍板）：约束面是第四格（warn）的第二个读数面。文件**必须在** ——
-    # Linux 装配面（ci.yml gate）的 `-c constraints-linux.txt` 引用着它，
-    # 删文件不删引用，下一次 CI 装配当场红；删干净（文件+引用+本判据）才算回到"没锁版本"的旧世界，
-    # 那时第四格的 noise 会自己回来。
-    constraints_path = ROOT / "config" / "constraints-linux.txt"
-    covered: set[str] = set()
-    if constraints_path.exists():
-        covered = {p.name for p in parse_lock(read_text(constraints_path))}
-    else:
-        problems.append(
-            "constraints-linux.txt 不见了 —— Linux 装配面的 `-c` 还引用着它"
-            "（要删必须连装配面与本判据一起改，否则 CI 装配当场红）"
-        )
+    # ENGI-18 第三路的约束面（`constraints-linux.txt`）2026-12-25 退役：它唯一的读者是
+    # Linux 装配面的 `-c`，而 Linux 装配面（ci.yml 的 gate job）已经随 CI 瘦身一起没了。
+    # 文件留着只剩一件事 —— 让下面第四格（只出声不拦）对 uvloop 那条 noise 闭嘴；
+    # 而那条 noise 说的"Linux 侧拿不到锁版 uvloop"在单机 Windows 项目里没有读者。
+    # 所以按「多了自己删」一起摘掉：第四格的 noise 会如实回来（它本来就是 warn，不拦）。
     for lock_name in LOCK_SURFACES:
         path = ROOT / lock_name
         if not path.exists():
@@ -515,7 +507,6 @@ def check_lock_platform_markers() -> None:
             read_text(path),
             edges,
             lock_name,
-            extra_pins=covered,
         )
         problems.extend(p)
         notes.extend(n)
@@ -532,9 +523,7 @@ def check_lock_platform_markers() -> None:
         if problems
         else (
             f"{len(LOCK_SURFACES)} 把锁的平台标记都判过（会崩那族 {sorted(CRASHES_ELSEWHERE)}；"
-            f"带标记的行 {len(pinned)} 条"
-            + (f"；constraints 兜住 {sorted(covered)}" if covered else "")
-            + "）"
+            f"带标记的行 {len(pinned)} 条）"
         )
     )
     out("lock platform markers", ok, detail)
