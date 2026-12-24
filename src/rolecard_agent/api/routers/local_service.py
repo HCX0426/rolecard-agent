@@ -34,6 +34,7 @@ from rolecard_agent.config import ModelBackend
 from rolecard_agent.contracts.response_models import LocalServiceView
 from rolecard_agent.core.model_settings import client_style
 from rolecard_agent.core.telemetry.probes import (
+    forget_probe_cache,
     local_inference_base_url,
     ollama_keep,
     ollama_loaded,
@@ -158,6 +159,8 @@ def pin_local_model(
                 f"或模型 {model!r} 加载不了（多为显存不足）。"
             ),
         )
+    # 刚钉住：紧接着那次 `ollama_loaded` 若吃 10s 缓存，就会把"还没钉住"当结果回给用户。
+    forget_probe_cache(base)
     ctx.audit.log(
         actor=actor.id,
         action="local_service_pin",
@@ -193,6 +196,8 @@ def unload_local_model(
             status_code=502,
             detail=f"释放失败：连不上本机 Ollama（{base}），或模型 {targets[0]!r} 卸不掉。",
         )
+    # 同上：释放完立刻回读，缓存必须先作废，否则界面还显示"占着显存"。
+    forget_probe_cache(base)
     # 审计只记"释放了哪个模型"，不记任何对话内容（与全局审计纪律一致）。
     ctx.audit.log(
         actor=actor.id,

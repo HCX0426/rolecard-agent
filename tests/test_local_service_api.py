@@ -9,6 +9,9 @@
   3. **"能不能常驻"取自当前默认后端**：云端后端没有 keep_alive，未配置默认也不能把
      "看一眼状态"变成 400。
   4. **常驻探针必须带后端配置的 num_ctx**：Ollama 在加载时定死窗口，漏传会把模型钉回 4096。
+  5. **写操作之后不许回读旧缓存**：pin/unload 成功后要作废该 base 的探活缓存，否则紧接着
+     那次 `ollama_loaded` 会把"还没钉住 / 还占着显存"当结果回给用户（缓存省 2s，换来一次
+     自相矛盾的显示）。
 
 离线：Ollama 的四个原语全部 monkeypatch；配置用注入的假 `AppContext`，所以本文件既不碰
 11434，也不依赖开发机上的 `.env` 里配了哪个后端。
@@ -349,6 +352,35 @@ def test_unload_reports_the_models_that_refused(
     res = c.post("/api/local-service/unload", json={})
     assert res.status_code == 200
     assert res.json() == {"unloaded": ["ok:1"], "skipped": ["stuck:2"]}
+
+
+def test_writes_void_the_probe_cache_before_reading_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pin/unload 成功之后那次回读必须问真服务，不吃 10s 缓存。
+
+    缓存的存在理由是"状态页别转圈"；但对刚发生的写操作，缓存会把**写之前**的答案
+    当结果交回去 —— 用户点了"常驻"，卡片却说没常驻；点了"释放"，卡片还说占着 5.8 GB。
+    失败的写操作不作废：状态没变，作废只是白问一次。
+    """
+    voided: list[str | None] = []
+    monkeypatch.setattr(svc, "forget_probe_cache", lambda base=None: voided.append(base))
+    monkeypatch.setattr(svc, "ollama_keep", lambda _b, _m, _k=-1, **_kw: True)
+    monkeypatch.setattr(svc, "ollama_unload", lambda _b, _m: True)
+    c, _ = _client(tmp_path)
+
+    assert c.post("/api/local-service/pin", json={}).status_code == 200
+    assert voided == ["http://127.0.0.1:1"], voided
+
+    voided.clear()
+    assert c.post("/api/local-service/unload", json={"model": "m:1"}).status_code == 200
+    assert voided == ["http://127.0.0.1:1"], voided
+
+    # 失败的写 → 502，缓存不动（状态没变，作废只是白问一次）
+    voided.clear()
+    monkeypatch.setattr(svc, "ollama_keep", lambda _b, _m, _k=-1, **_kw: False)
+    assert c.post("/api/local-service/pin", json={}).status_code == 502
+    assert voided == [], "502 那条不该作废缓存（状态没变）"
 
 
 # -- 地址解析 ----------------------------------------------------------------------

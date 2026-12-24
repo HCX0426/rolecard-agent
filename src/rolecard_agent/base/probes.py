@@ -25,13 +25,40 @@ from rolecard_agent.config import DEFAULT_LOCAL_BASE_URL
 #: 因为它是 `core/probes.py` 对外再导出的既有称呼，改名的收益是零、涟漪是所有调用方。
 DEFAULT_OLLAMA = DEFAULT_LOCAL_BASE_URL
 
-# 探活结果的短 TTL 缓存（按 base_url+model 记）。
-# 为什么需要：服务页一次渲染会对同一 (base_url, model) 探测多次（状态行 + 生效判定），
-# Ollama 没在跑时每次都要等满 3s 网络超时 —— 用户看到的就是"服务页签转圈好几秒"
+# 探活结果的短 TTL 缓存。为什么需要：服务页一次渲染会对本地服务探测多次（状态行 + 生效判定），
+# Ollama 没在跑时每次都要等满网络超时 —— 用户看到的就是"服务页签转圈好几秒"
 # （用户 2026-09-18）。10s 的代价是"恢复可用"最多延迟 10s 被看到，可接受；
 # TTL 过短等于没缓存，过长则状态失真。dict 并发写最坏是重复探测一次，无害。
 PROBE_TTL = 10.0
-_PROBE_CACHE: dict[tuple[str, str], tuple[bool, float]] = {}
+
+# `/api/tags` 的原始清单（按 base 记）：`vision_model_ready`（"这个模型在不在位"）与
+# `ollama_reachable`（"服务在不在跑"）问的是**同一个端点、同一份回答**，只是各取一半。
+# 分开缓存就会出现一次页面渲染问两遍 `/api/tags`，而**探不通时每遍要等满 2s**（本机安全软件
+# hook 住 loopback 的拒绝路径，裸 socket 也 2.04s —— 不是 httpx 的问题；2026-12-23 实测）。
+# 缓存的是原始清单而不是判定：换一个模型名照样从同一份清单里算，不必再出网。
+# 键只用 base —— 问的是"这个地址上有什么"，与问哪一个模型无关。
+# 存 `(状态码是否 200, 模型名元组, 取回时刻)`：可达性只要第一位，在位判定只要第二位。
+_TAGS_CACHE: dict[str, tuple[bool, tuple[str, ...], float]] = {}
+# 旧名保留为**同一个 dict** 的别名：`core/telemetry/probes.py` 把它再导出、用例按它清缓存，
+# 改名会让那些调用点断开；两份指向一张表，也就没有"两个缓存互相顶掉"的余地。
+_PROBE_CACHE = _TAGS_CACHE
+
+
+def _tags(base: str, *, use_cache: bool = True) -> tuple[bool, tuple[str, ...]]:
+    """`GET /api/tags` → (服务答 200 了吗, 清单里的模型名)。异常一律折成 (False, ())。"""
+
+    if use_cache:
+        cached = _TAGS_CACHE.get(base)
+        if cached is not None and time.monotonic() - cached[2] < PROBE_TTL:
+            return cached[0], cached[1]
+    try:
+        r = outbound.get(f"{base}/api/tags", timeout=3.0)
+        ok = r.status_code == 200
+        names = tuple(str(m.get("name", "")) for m in r.json().get("models", []))
+    except Exception:  # noqa: BLE001 - 探活失败 = 没在跑 = 什么都没有
+        ok, names = False, ()
+    _TAGS_CACHE[base] = (ok, names, time.monotonic())
+    return ok, names
 
 
 def vision_model_ready(base_url: str | None, model: str, *, use_cache: bool = True) -> bool:
@@ -40,26 +67,19 @@ def vision_model_ready(base_url: str | None, model: str, *, use_cache: bool = Tr
     只探测、不发推理请求，3s 超时；任何异常一律视为不在位（调用方顺延下一候选）。
     结果带 TTL 缓存（`use_cache=False` 强制重探，供"刷新状态"类操作使用）。
     """
-    base = (base_url or DEFAULT_OLLAMA).rstrip("/")
-    cache_key = (base, model)
-    if use_cache:
-        cached = _PROBE_CACHE.get(cache_key)
-        if cached is not None and time.monotonic() - cached[1] < PROBE_TTL:
-            return cached[0]
-    try:
-        tags = outbound.get(f"{base}/api/tags", timeout=3.0).json()
-    except Exception:  # noqa: BLE001 - 探活失败 = 不在位
-        _PROBE_CACHE[cache_key] = (False, time.monotonic())
-        return False
-    names = [str(m.get("name", "")) for m in tags.get("models", [])]
-    ok = any(n == model or n.split(":")[0] == model.split(":")[0] for n in names)
-    _PROBE_CACHE[cache_key] = (ok, time.monotonic())
-    return ok
+    _, names = _tags((base_url or DEFAULT_OLLAMA).rstrip("/"), use_cache=use_cache)
+    return any(n == model or n.split(":")[0] == model.split(":")[0] for n in names)
 
 
 # 能力探测单独一份缓存：键形状与 `vision_model_ready` 的 (base, model) 一样，共用一个 dict
 # 会让两个语义互相覆盖（一个是"这个模型在不在位"，一个是"这个模型能不能看图"）。
 _CAP_CACHE: dict[tuple[str, str], tuple[bool | None, float]] = {}
+
+# 常驻清单单独一份缓存（`/api/ps` 与 `/api/tags` 是两个端点、两种形状，不能并进 `_TAGS_CACHE`）。
+# 同样因为探不通时每遍要等满 2s：服务页一次渲染要同时问"服务在不在跑"和"驻留了哪些模型"，
+# 不缓存就是 4s 白等（2026-12-23 实测）。键只用 base —— 回答的是"这个地址上驻留着什么"。
+# 存元组、回副本：调用方（模板渲染）会就地补字段，不许改到缓存本体。
+_LOADED_CACHE: dict[str, tuple[tuple[dict[str, object], ...], float]] = {}
 
 
 def vision_capability(base_url: str | None, model: str, *, use_cache: bool = True) -> bool | None:
@@ -146,27 +166,51 @@ def ollama_unload(base_url: str | None, model: str) -> bool:
 def ollama_reachable(base_url: str | None) -> bool:
     """本地推理服务在不在跑（GET /api/tags，3s）。区分"没起"与"起了但没驻留模型"。"""
 
-    base = (base_url or DEFAULT_OLLAMA).rstrip("/")
-    try:
-        return outbound.get(f"{base}/api/tags", timeout=3.0).status_code == 200
-    except Exception:  # noqa: BLE001 - 连不上就是没在跑
-        return False
+    ok, _ = _tags((base_url or DEFAULT_OLLAMA).rstrip("/"))
+    return ok
 
 
 def ollama_loaded(base_url: str | None) -> list[dict[str, object]]:
     """当前常驻显存的模型（GET /api/ps）。失败/无 → []。用于模型页显示"是否已常驻"。"""
 
     base = (base_url or DEFAULT_OLLAMA).rstrip("/")
+    cached = _LOADED_CACHE.get(base)
+    if cached is not None and time.monotonic() - cached[1] < PROBE_TTL:
+        return [dict(r) for r in cached[0]]
     try:
         data = outbound.get(f"{base}/api/ps", timeout=5.0).json()
     except Exception:  # noqa: BLE001
-        return []
-    return [
-        {
-            "name": m.get("name"),
-            "size": m.get("size"),
-            "expires_at": m.get("expires_at"),
-            "processor": m.get("processor"),
-        }
-        for m in data.get("models", [])
-    ]
+        rows: list[dict[str, object]] = []
+    else:
+        rows = [
+            {
+                "name": m.get("name"),
+                "size": m.get("size"),
+                "expires_at": m.get("expires_at"),
+                "processor": m.get("processor"),
+            }
+            for m in data.get("models", [])
+        ]
+    _LOADED_CACHE[base] = (tuple(rows), time.monotonic())
+    return [dict(r) for r in rows]
+
+
+def forget_probe_cache(base_url: str | None = None) -> None:
+    """作废探活缓存（`base_url=None` = 四份全清，测试夹具用）。
+
+    缓存是"最多晚 10s 被看见"，对**只读**状态页够用；但对**刚发生的写操作**不够：
+    用户点完"常驻"或"释放"，紧接着那一次状态刷新若吃缓存，界面就会把"还没钉住"或
+    "还占着显存"当成结果返回 —— 缓存省下的 2s 换来一次自相矛盾的显示，不划算。
+    所以 `ollama_keep` / `ollama_unload` 成功之后由调用方调这里，只作废**那一个 base**。
+    """
+
+    if base_url is None:
+        _TAGS_CACHE.clear()
+        _CAP_CACHE.clear()
+        _LOADED_CACHE.clear()
+        return
+    base = base_url.rstrip("/")
+    _TAGS_CACHE.pop(base, None)
+    _LOADED_CACHE.pop(base, None)
+    for key in [k for k in _CAP_CACHE if k[0] == base]:
+        del _CAP_CACHE[key]
