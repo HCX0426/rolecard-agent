@@ -297,6 +297,12 @@ def test_run_pins_the_summary_width_that_keeps_signatures_readable(monkeypatch, 
     assert len(line) < int(pinned), (
         f"钉的宽度 {pinned} 装不下现场那一行（{len(line)} 字）⇒ 签名照样会被截掉"
     )
+    # 同一处 env 交进去的还有 faulthandler：xdist 的 worker 是 spawn 出来的新解释器，
+    # 段错误时没有它会只留一句 "worker 'gwN' crashed"，崩在哪个栈帧全靠复跑猜。
+    # 钉在这里是因为两者**共用一个 env 出口**——谁把 `_run` 的 env= 摘了，这道闸跟着一起没。
+    assert env.get("PYTHONFAULTHANDLER") == "1", (
+        f"子进程没开 faulthandler ⇒ worker 段错误只留一句 crashed，没有栈：{env.keys()}"
+    )
 
 
 def test_a_truncated_summary_line_makes_the_registered_flake_read_as_unregistered(

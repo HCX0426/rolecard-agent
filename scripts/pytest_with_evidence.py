@@ -69,6 +69,14 @@ from chroma_flake_evidence import existing_evidence, hits_signature  # noqa: E40
 # langchain/langgraph 升级唯一的预警信号一起吞掉（2026-10-04 审查快照的吞警告条目）—— 删了，
 # 命令行不再有任何吞警告的口子。
 COMMON = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider"]
+#: `-X faulthandler`（解释器级，不是 pytest 插件）：worker 段错误时把 Python 栈打到 stderr。
+#: 2026-12-24 实测：`-n 12` 下 worker 偶发 native access violation，日志里只剩一句
+#: `worker 'gw3' crashed while running 'tests/test_approvals_api.py::…'` —— 崩在哪个函数、
+#: 哪条 C 扩展里，一个字都没有，只能靠复跑猜。开了它，同一句后面跟一份栈帧。
+#: **不改判据**：它只影响崩溃时刻的现场，绿/红的判定与重跑规则一字不动。
+#: 通过 `PYTHONFAULTHANDLER` 环境变量交进去（而不是命令行 `-X`），因为 xdist 的 worker
+#: 是 `spawn` 出来的新解释器，环境变量才跟着继承；命令行 `-X` 只作用于父进程。
+_FAULTHANDLER_ENV = {"PYTHONFAULTHANDLER": "1"}
 #: 给子进程的终端宽度。**这不是排版参数，是判据输入的一部分**：短摘要行 `FAILED … - 原因`
 #: 按宽度截断，而 captured 输出不是 tty ⇒ pytest 回落 80 列，那条在册偶发的类名就被切成
 #: `chromadb.errors.Interna...`，签名一个不剩（实测见 `_run` 的注释；探针脚本
@@ -171,7 +179,7 @@ def _run(cmd: list[str], extra: list[str] | None = None) -> tuple[int, str]:
         # 而屏幕上那句"不在在册签名里，不重跑"看着完全合理。
         # 实测（`build/probe_terminal_width.py`）：不设 COLUMNS 时原因 27 字、签名全无；
         # `COLUMNS=400` 时 104 字、三个签名俱在。宽度不是审美，是判据的输入完整性。
-        env={**os.environ, "COLUMNS": _SUMMARY_COLUMNS},
+        env={**os.environ, "COLUMNS": _SUMMARY_COLUMNS, **_FAULTHANDLER_ENV},
     )
     out = (proc.stdout or "") + (proc.stderr or "")
     sys.stdout.write(out)
