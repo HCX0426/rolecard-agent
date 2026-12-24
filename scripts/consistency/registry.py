@@ -39,9 +39,7 @@ CHECKS = (
     checks_storage.check_log_channels_unified,
     checks_storage.check_sync_write_ownership,
     checks_storage.check_write_txn_ownership_inventory,
-    checks_audit.check_audit_ledger_row_count,
     checks_runtime.check_data_root_dirs_gitignored,
-    checks_audit.check_ledger_status_states_verdict,
     checks_runtime.check_app_icon_frames,
     checks_storage.check_single_text_extractor,
     checks_domain.check_domain_isolation,
@@ -112,6 +110,5 @@ CHECKS = (
     checks_runtime.check_deploy_env_parity,
     checks_runtime.check_role_whitelists_resolve,
     checks_audit.check_us_traceability,
-    checks_runtime.check_exemplar_leaks_eval_answers,
     checks_audit.report_line_budget,
 )

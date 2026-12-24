@@ -440,6 +440,10 @@ def check_changelog() -> None:
 def check_coverage_threshold() -> None:
     """覆盖率阈值只有一处（pyproject 的 ``fail_under``），三份活文档抄它，读数不许低于它。
 
+    三数分工：全局平均 90（``pyproject.toml`` 的 ``fail_under``，本尺子管）、分模块地板 85
+    与改动行 95（``coverage-checks.json`` 的 ``floor`` / ``diff``，由 ``dev-skills`` 通用层
+    runner 管；这里不抄第二份数值）。
+
     覆盖率基线补完、阈值从 85 抬到 90 那一刀先盘点了这个数字住过几处家：配置、门禁步骤名、
     读数键、测试断言、散文 —— 抬一次要同步改七八处，漏一处就是静默漂。那一刀把身份与政策
     分了家（步骤名不再带数字：名字是身份，政策只归 ``fail_under``；断言由测试逼着改在配置
