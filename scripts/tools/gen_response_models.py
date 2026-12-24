@@ -375,16 +375,18 @@ def _seed_want(client: Any, method: str, path: str, **kwargs: Any) -> None:
         )
 
 
-def _seed_minimal_data(app: Any) -> None:
+def _seed_minimal_data(app: Any, client: Any) -> None:
     """给**空数组**塞最小数据，让生成器推得出元素类型。
 
     造的样本必须**满足后端自己的约束**（不然创建直接被拒）。数据全在临时库里。
-    """
-    from fastapi.testclient import TestClient
 
+    `client` 由调用方给 —— **不再在这里自建一个 `TestClient`**（2026-12-23 实测）：
+    自建的那个没挂常驻 portal，它发的每一条种子请求都会让 starlette 现起一个事件
+    循环线程再拆掉。种子一共 8 次请求 × 0.22s，白付 1.8s，且和下面的采样客户端
+    各跑各的循环，`close_sample_client()` 也管不到它。
+    """
     from rolecard_agent.config import DEFAULT_SILICONFLOW_BASE_URL
 
-    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
     # 角色卡：knowledge_scopes 这个数组在样本里得非空（exemplars 已随范例通道删除）
     _seed_want(
         client,
@@ -791,6 +793,14 @@ def _resolve_path(path: str) -> str:
 #: 安全网是现成的：`--check` 把现形状与入库生成物逐字节比对，共享状态若改了任何形状
 #: （不该发生 —— 白名单全是只读 GET），check 当场红。
 _SAMPLE_CLIENT: Any = None
+#: 采样客户端背后那个**常驻事件循环**（2026-12-23 实测定位的第二个大头）：
+#: `starlette` 的 `_TestClientTransport._portal_factory` 在 `self.portal is None` 时**每次请求**
+#: 都 `start_blocking_portal()` 新建一个事件循环线程再拆掉（70 次采样 × 0.22s ≈ 15.6s）。
+#: `self.portal` 只在 `TestClient.__enter__` 里被赋值 —— 本模块的客户端从来只做裸 `get()`
+#: 不进 `with`（进了会跑 lifespan，与下面 `close_sample_client` 里「句柄是装配根开的」同一课），
+#: 所以它恒为 `None`。这里显式填一个常驻 portal：`_portal_factory` 见到非空就直接 `yield`，
+#: 不再每次起停。循环与客户端同寿，由 `close_sample_client()` 一起收。
+_SAMPLE_PORTAL: Any = None
 #: 采样客户端背后的 app：收尾时要从它身上拿装配根去 `shutdown()`。没有这一步，
 #: chroma 的 sqlite 句柄一直开着（Windows 上 rmtree 恒撞 `WinError 32`，
 #: 2026-12-23 实测：光重试不收手，重试 6 拍照样删不掉 `chroma.sqlite3`）。
@@ -822,10 +832,21 @@ def close_sample_client() -> None:
     进程里跑同一段代码，不还原就会污染同进程后续用例。
     """
     global _SAMPLE_CLIENT, _SAMPLE_APP, _SAMPLE_TMPDIR
+    global _SAMPLE_PORTAL
     client = _SAMPLE_CLIENT
     app = _SAMPLE_APP
     _SAMPLE_CLIENT = None
     _SAMPLE_APP = None
+    # portal 先收：它停掉的事件循环若还有请求在飞，下面的 rmtree 就会撞上活句柄。
+    # `client.portal` 置空是**必须**的 —— 否则收掉的 portal 仍挂在客户端上，下一次
+    # `_get_sample_client()` 复用（锚点用例里同一进程要跑两轮）就会往死循环里 call。
+    if client is not None:
+        client.portal = None
+    portal = _SAMPLE_PORTAL
+    _SAMPLE_PORTAL = None
+    if portal is not None:
+        with contextlib.suppress(Exception):
+            portal.__exit__(None, None, None)
     if client is not None:
         with contextlib.suppress(Exception):
             client.__exit__(None, None, None)
@@ -918,10 +939,11 @@ def pinned_sample_env() -> Any:
 
 def _get_sample_client() -> Any:
     """首采建一次 app + TestClient（含全部环境钉子与种子），其后复用。"""
-    global _SAMPLE_APP, _SAMPLE_CLIENT
+    global _SAMPLE_APP, _SAMPLE_CLIENT, _SAMPLE_PORTAL
     if _SAMPLE_CLIENT is not None:
         return _SAMPLE_CLIENT
 
+    import anyio.from_thread
     from fastapi.testclient import TestClient
 
     from rolecard_agent.api.main import create_app
@@ -947,9 +969,20 @@ def _get_sample_client() -> Any:
     # 越界 ⇒ orphans 永远空（DATA_ROOT 钉子的又一处盲区，P1b 第四批实测）。
     app = create_app(sqlite_path=db_path)
     _SAMPLE_APP = app
-    _seed_minimal_data(app)
+    # portal 必须在**种子之前**建：种子自己也走 `client.post()`，那同样是请求。
+    # `start_blocking_portal()` 返回**上下文管理器**，`__enter__()` 才是那个 `BlockingPortal`
+    # （直接把 CM 挂到 `client.portal` 上会在第一次请求时炸
+    # `'_GeneratorContextManager' object has no attribute 'call'`）。收尾交给
+    # `close_sample_client()`（与 `_SAMPLE_TMPDIR` 同一种「手动持有、统一释放」的方式）。
+    # 存的是**上下文管理器**而不是它产出的 portal：停循环的动作挂在 CM 的 `__exit__` 上，
+    # `BlockingPortal` 自己没有 `stop()`（收尾时 `close_sample_client()` 靠这个句柄停循环）。
+    _SAMPLE_PORTAL = anyio.from_thread.start_blocking_portal()
+    portal = _SAMPLE_PORTAL.__enter__()
     # `client=("127.0.0.1", 50000)`：**TCP 对端**设成回环 —— 本机来源护栏只认对端 IP。
     _SAMPLE_CLIENT = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+    _SAMPLE_CLIENT.portal = portal
+    # 种子**必须走这个客户端**：它俩共用同一个常驻循环，种子那 8 次请求不再各起一个。
+    _seed_minimal_data(app, _SAMPLE_CLIENT)
     return _SAMPLE_CLIENT
 
 

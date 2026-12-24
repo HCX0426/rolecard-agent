@@ -39,18 +39,17 @@ def _load_gen():
 
 
 @pytest.fixture(scope="module")
-def seeded(tmp_path_factory: pytest.TempPathFactory):
+def seeded():
     """一次真种子 + 原始 JSON 读回（不经过生成模型 —— 样本面判据只看运行时）。
 
-    库落 `tmp_path_factory.mktemp`（模块作用域拿不到 `tmp_path`）：从前是裸
-    `mkdtemp()`、无人回收，而本文件每次全量 pytest 都跑，所以它是 `%TEMP%` 里那批匿名
-    `seed-anchor.db` 目录的来源（本机实测 14 个）。采样器自己钉的那套临时根（SQLITE_PATH /
-    CHROMA_PATH / DATA_ROOT / 上传目录）由 `grm.close_sample_client()` 一并收掉。
+    与生成器走**同一条路**（`grm._get_sample_client()`）：装配 + 种子 + 常驻 portal 一套。
+    从前这里自己 `create_app` + 裸 `TestClient`，种子那 8 次请求各起一个事件循环线程再拆掉
+    （2026-12-23 实测省 1.8s），且那条路没有 SQLITE_PATH/CHROMA_PATH 钉子。
+    临时根（库、chroma、DATA_ROOT、上传目录）归采样器，由 `pinned_sample_env()` 的
+    `finally` 成对还原环境并整棵收掉 —— 本夹具跑在 pytest 进程里，不还就漏给后面的用例。
     """
     grm = _load_gen()
-    from fastapi.testclient import TestClient
 
-    from rolecard_agent.api.main import create_app
     from rolecard_agent.core.models import services as _services
 
     # 种子的两条本地视觉引用行 base_url 都指向 `127.0.0.1:1`，`GET /api/services` 的
@@ -63,20 +62,12 @@ def seeded(tmp_path_factory: pytest.TempPathFactory):
     # 改 `probes` 模块的属性不会影响这里已绑定的名字。
     _orig_probe = _services.vision_model_ready
     _services.vision_model_ready = lambda *a, **k: False
-    app = None
     try:
-        app = create_app(sqlite_path=tmp_path_factory.mktemp("seed-anchor") / "seed-anchor.db")
-        grm._seed_minimal_data(app)
-        client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
-        yield grm, app, client
+        with grm.pinned_sample_env():
+            client = grm._get_sample_client()
+            yield grm, grm._SAMPLE_APP, client
     finally:
         _services.vision_model_ready = _orig_probe
-        runtime = getattr(app.state, "ctx", None) if app is not None else None
-        if runtime is not None:
-            runtime.runtime.shutdown()
-        # 种子期改的是 settings.upload_dir 与采样器的环境钉子，两样都得还：本夹具在 pytest
-        # 进程里跑（不是一次性脚本），不还就漏给同进程后面的用例。
-        grm.close_sample_client()
 
 
 #: 采样但不接线的端点：`/api/health` 的端点函数住在 `api/main.py`（不在 routers/ 下），

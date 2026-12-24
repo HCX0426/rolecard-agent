@@ -25,6 +25,13 @@ import { shellAlias } from "./shell-alias";
  * 首次就会红在 hooks 那条线上，等于在门禁收口这一批里同时打开一道新闸。
  * 所以选择删掉空阈值，保留覆盖率**度量**能力（显式命令仍出报告），不假装它有约束力。
  * 将来要给 hooks 立线，先把那个文件补到达标，再和 CI 步骤同一次提交。
+ *
+ * **worker 池用 `threads` 不用默认的 `forks`**（2026-12-23 实测）：默认池每个测试文件
+ * 起一个进程（本机 47 个文件 ⇒ 47 次 Node 启动 + 47 份模块求值），本机 17.0s；
+ * 换 `threads` 后 11.3s，再钉 `maxWorkers: 12` 到 9.2s —— 与后端 pytest 同一个拐点
+ * （32 逻辑核，过 12 之后抢内存反而变慢）。**判据一字未动**：`environment` 仍是
+ * 文件级 `@vitest-environment` 注解决定，线程池只改"谁跑"不改"怎么判"；47 文件
+ * 505 用例全绿是换池的前置条件，换完复跑仍全绿。
  */
 export default defineConfig({
   plugins: [react()],
@@ -33,6 +40,8 @@ export default defineConfig({
     environment: "node",
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["./src/test-setup.ts"],
+    pool: "threads",
+    maxWorkers: 12,
     coverage: {
       provider: "v8",
       reporter: ["text"],
