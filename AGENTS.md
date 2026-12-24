@@ -31,7 +31,7 @@
 
 ## 门禁
 
-- 命令与分档节奏（默认 / `--full` / `--ci` / 发布闸）的唯一出处：`docs/开发流程.md`「门禁」节；
+- 命令与分档节奏（默认 / `--full` / 发布闸）的唯一出处：`docs/开发流程.md`「门禁」节；
   runner 用法与清单字段见 `dev-skills/skills/quality-gates/SKILL.md`。这里不抄第二份命令。
   本仓未声明 `scale`，全量只由 `--full` 触发。
 - 步骤表与耗时读数只写在 `gate-manifest.json` 一处。
