@@ -1,5 +1,5 @@
-// 数据源切换的浏览器侧（被 scripts/probe_data_source_switch.py 拉起）。
-// 用法：node scripts/ui_data_source_switch.js <localBase> <cloudBase>
+// 数据源切换的浏览器侧（被 scripts/forensics/probe_data_source_switch.py 拉起）。
+// 用法：node scripts/js/ui_data_source_switch.js <localBase> <cloudBase>
 // 截图落在 build/（M5 三步 + M8 对账与裁决四步，失败时再来一张 dss_failed.png 供目视）。
 const path = require("path");
 const { existsSync } = require("fs");
@@ -8,7 +8,7 @@ const ROOT = path.join(__dirname, "..", "..");
 const OUT = path.join(ROOT, "build");
 const [localBase, cloudBase] = process.argv.slice(2);
 if (!localBase || !cloudBase) {
-  console.error("用法：node scripts/ui_data_source_switch.js <localBase> <cloudBase>");
+  console.error("用法：node scripts/js/ui_data_source_switch.js <localBase> <cloudBase>");
   process.exit(2);
 }
 

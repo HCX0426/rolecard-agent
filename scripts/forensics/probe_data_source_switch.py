@@ -212,7 +212,7 @@ def main() -> int:
             )
             assert code_i == 200, out_i
         r = subprocess.run(  # noqa: S603
-            ["node", "scripts/ui_data_source_switch.js", a_base + "/", b_base],
+            ["node", "scripts/js/ui_data_source_switch.js", a_base + "/", b_base],
             capture_output=True,
             text=True,
             encoding="utf-8",
