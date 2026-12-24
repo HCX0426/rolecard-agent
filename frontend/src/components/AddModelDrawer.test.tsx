@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 //
-// 添加抽屉里「magpie 档」那两样东西的接线（P3-9，官方 integrating.md §1）：
+// 添加抽屉里「magpie 档」三样东西的接线（P3-9，官方 integrating.md §1）：
 //   1. 网关目录的副标题（显示名 · 上下文窗口 · 最大输出）**只做展示**，选中的值仍是 id；
-//   2. `/api/hello` 说"我不是 magpie"时，抽屉要说出来 —— 但不拦着用户手填模型名。
+//   2. `/api/hello` 说"我不是 magpie"时，抽屉要说出来 —— 但不拦着用户手填模型名；
+//   3. 目录给了 `api_key_hint` 就预填 key（本机网关只认名字不校验），用户改过就不再覆盖。
 // 非 magpie 档的响应里没有 catalog / online，下拉与提示必须与从前逐字一致（第三条）。
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -23,7 +24,8 @@ const PROVIDERS = [
   {
     id: "magpie",
     label: "magpie 网关",
-    needs_key: false,
+    needs_key: true,
+    api_key_hint: "magpie-rolecard",
     base_url_hint: "",
     default_base_url: "http://127.0.0.1:3425/v1",
     style: "openai",
@@ -32,6 +34,7 @@ const PROVIDERS = [
     id: "siliconflow",
     label: "硅基流动",
     needs_key: true,
+    api_key_hint: null,
     base_url_hint: "",
     default_base_url: "https://api.siliconflow.cn/v1",
     style: "openai",
@@ -102,6 +105,27 @@ describe("magpie 档：目录副标题与探活提示", () => {
       await screen.findByText(/magpie 网关未运行.*可以照旧手填模型名/),
     ).toBeTruthy();
     expect(screen.getByText("gpt-5")).toBeTruthy();
+  });
+
+  it("目录给的 key 预填进输入框，且改过之后换供应商不再覆盖", async () => {
+    renderDrawer();
+    await pickProvider("magpie");
+    const keyInput = () => screen.getByPlaceholderText(/api_key/) as HTMLInputElement;
+    expect(keyInput().value).toBe("magpie-rolecard");
+
+    // 用户自己改了：此后换到别的档再换回来，输入框归空而不是被 hint 顶掉。
+    fireEvent.change(keyInput(), { target: { value: "my-own-key" } });
+    expect(keyInput().value).toBe("my-own-key");
+    await pickProvider("siliconflow");
+    await pickProvider("magpie");
+    expect(keyInput().value).toBe("");
+  });
+
+  it("没给 hint 的供应商：输入框保持空（不编一把假 key）", async () => {
+    renderDrawer();
+    await pickProvider("siliconflow");
+    const keyInput = screen.getByPlaceholderText(/api_key/) as HTMLInputElement;
+    expect(keyInput.value).toBe("");
   });
 
   it("别的供应商没有 catalog：下拉只有 id，不渲染空副标题", async () => {

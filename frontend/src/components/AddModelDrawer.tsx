@@ -62,6 +62,9 @@ export function AddModelDrawer({
   const [wantVision, setWantVision] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // 用户有没有亲手改过 key。预填只在没改过时发生：改过之后再换供应商，
+  // 输入框归空而不是被目录的 hint 顶掉他刚打的东西。
+  const [keyTouched, setKeyTouched] = useState(false);
 
   // 每次改动来源/端点/key，上一次的测试结论就作废了 —— 门禁不能拿旧结论放行新配置。
   const invalidate = useCallback(() => {
@@ -84,6 +87,7 @@ export function AddModelDrawer({
       setWantTools(false);
       setWantVision(false);
       setError("");
+      setKeyTouched(false);
     }
   }, [open, groups, catalog]);
 
@@ -221,7 +225,12 @@ export function AddModelDrawer({
                 setSource({ kind: "group", id: v.slice(GROUP_SOURCE.length) });
               } else {
                 const id = v.slice("__new__".length);
-                setSource({ kind: "new", provider: id, base_url: "", api_key: "" });
+                setSource({
+                  kind: "new",
+                  provider: id,
+                  base_url: "",
+                  api_key: keyTouched ? "" : apiKeyHint(id, catalog),
+                });
               }
               invalidate();
             }}
@@ -262,6 +271,7 @@ export function AddModelDrawer({
                   type="password"
                   value={source.api_key}
                   onChange={(e) => {
+                    setKeyTouched(true);
                     setSource({ ...source, api_key: e.target.value });
                     invalidate();
                   }}
@@ -420,10 +430,17 @@ function needsKey(provider: string, catalog: ModelProvider[]): boolean {
   return entry?.needs_key ?? true;
 }
 
+/** 目录里「可直接用的 key」。目前只有本机网关这档有：它接受任意 key，官方约定写成
+ *  `magpie-<应用名>`，这样用量能按名字记到这个项目上。别的供应商没有这一格 ⇒ 空串。 */
+function apiKeyHint(provider: string, catalog: ModelProvider[]): string {
+  return catalog.find((p) => p.id === provider)?.api_key_hint ?? "";
+}
+
 function defaultSource(groups: ProviderGroup[], catalog: ModelProvider[]): Source {
   if (groups.length > 0) return { kind: "group", id: groups[0].id ?? "" };
   const first = catalog.find((p) => !p.needs_key) ?? catalog[0];
-  return { kind: "new", provider: first?.id ?? "openai", base_url: "", api_key: "" };
+  const id = first?.id ?? "openai";
+  return { kind: "new", provider: id, base_url: "", api_key: apiKeyHint(id, catalog) };
 }
 
 function sourcePayload(source: Source, model: string): Record<string, string | undefined> {

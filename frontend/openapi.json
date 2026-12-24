@@ -2641,6 +2641,17 @@
     "additionalProperties": true,
     "description": "自动生成：ModelProvidersViewProvidersItem（providersItem 的对象形状）。",
     "properties": {
+     "api_key_hint": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Api Key Hint"
+     },
      "base_url_hint": {
       "anyOf": [
        {
@@ -2714,7 +2725,8 @@
      "needs_key",
      "base_url_hint",
      "style",
-     "default_base_url"
+     "default_base_url",
+     "api_key_hint"
     ],
     "title": "ModelProvidersViewProvidersItem",
     "type": "object"

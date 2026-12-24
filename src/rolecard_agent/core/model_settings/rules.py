@@ -96,6 +96,9 @@ MODEL_PROVIDERS: tuple[dict[str, object], ...] = (
         "needs_key": True,
         # 本机网关接受任意 key，写什么都行；官方约定写成 `magpie-<应用名>`，这样 Usage 页
         # 能按名字把调用记到具体项目上（docs/integrating.md「端点归一」第三条）。
+        # 这一格就是那个名字：前端在用户没改过 key 时用它预填，省掉「网关要 key 但我不知道写
+        # 什么」这一步。空 key 会让用量记到 SDK 的 User-Agent 名下，账目对不上项目。
+        "api_key_hint": "magpie-rolecard",
         "base_url_hint": DEFAULT_MAGPIE_BASE_URL,
         "style": "openai",
         "default_base_url": DEFAULT_MAGPIE_BASE_URL,
@@ -172,7 +175,9 @@ def is_keyless_provider(provider: str) -> bool:
 def provider_catalog() -> list[dict[str, object]]:
     """返回供应商目录（前端下拉用）。新增供应商只改这里，无需动前端。
 
-    值类型是 object：`needs_key` 是布尔（`R102-16`），与其余 str 字段同表。"""
+    值类型是 object：`needs_key` 是布尔（`R102-16`），与其余 str 字段同表。
+    `api_key_hint` 只有本机网关这一档有：它是「可直接用的 key」而不是凭据回读，
+    前端仅在用户没编辑过输入框时预填（`AddModelDrawer` 的 `keyTouched`）。"""
     return [dict(p) for p in MODEL_PROVIDERS]
 
 

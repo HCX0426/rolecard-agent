@@ -1347,6 +1347,7 @@ class ModelProvidersViewProvidersItem(BaseModel):
     base_url_hint: str | None
     style: str | None
     default_base_url: str | None
+    api_key_hint: str | None
 
 
 class ModelSettingsViewRoot(BaseModel):

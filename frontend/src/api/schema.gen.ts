@@ -3237,6 +3237,8 @@ export interface components {
          * @description 自动生成：ModelProvidersViewProvidersItem（providersItem 的对象形状）。
          */
         ModelProvidersViewProvidersItem: {
+            /** Api Key Hint */
+            api_key_hint: string | null;
             /** Base Url Hint */
             base_url_hint: string | null;
             /** Default Base Url */
