@@ -107,7 +107,6 @@ CHECKS = (
     checks_storage.check_checkpoint_clock_upgrade_test,
     checks_runtime.check_bundled_copy,
     checks_runtime.check_vocabulary,
-    checks_runtime.check_deploy_env_parity,
     checks_runtime.check_role_whitelists_resolve,
     checks_audit.check_us_traceability,
 )

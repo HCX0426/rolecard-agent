@@ -409,13 +409,12 @@ def check_update_feed() -> None:
         yml_text = read_text(yml_path, errors="strict")
         if re.search(r"(?m)^\s*differentialPackage:\s*false", yml_text):
             problems.append("electron-builder.yml 写了 differentialPackage:false，会停掉清单")
-    # 2026-11-04 收编（见 check_updater_channel_feed_wiring 注）：release.yml 钉闸行本身
-    # ——「文本出现 latest.yml」能被注释喂绿，删闸留注释照样绿；且发布走 artifact/*.yml
-    # glob 上传不点名，这份文件里 latest.yml 的特异行就是闸行。ci.yml 没这道闸，维持点名级。
-    for wf, anchor in (("release.yml", "ls artifact/latest.yml"), ("ci.yml", "latest.yml")):
-        text = read_text((ROOT / ".github" / "workflows" / wf), errors="strict")
-        if anchor not in text:
-            problems.append(f"{wf} 缺「{anchor}」：feed 清单没人产/没人传，检查更新会静默失灵")
+    # 2026-11-04 收编（见 check_updater_channel_feed_wiring 注）：「文本出现 latest.yml」能被
+    # 注释喂绿，所以钉的是产清单那行本身。2026-12-23 起本仓单机自用不发版，ci.yml 是唯一
+    # 发布臂（release.yml 已删），闸行退化为「清单仍被产出」——更新链代码保留，只是恒无新版本。
+    ci_text = read_text((ROOT / ".github" / "workflows" / "ci.yml"), errors="strict")
+    if "latest.yml" not in ci_text:
+        problems.append("ci.yml 缺「latest.yml」：feed 清单没人产，检查更新会静默失灵")
 
     # 壳的依赖：electron-updater 必须在 shell/package.json 的 dependencies（不是 devDependencies
     # —— 它是运行期 require 的，打进 asar 的那份靠它）。
@@ -430,7 +429,7 @@ def check_update_feed() -> None:
         not problems,
         "; ".join(problems)
         if problems
-        else f"三处 feed 同指 {cfg_repo}｜latest.yml 两条 workflow 点名｜updater 在 dependencies",
+        else f"三处 feed 同指 {cfg_repo}｜latest.yml 由 ci.yml 点名｜updater 在 dependencies",
     )
     if problems:
         fails.append(f"update feed out of sync: {problems}")

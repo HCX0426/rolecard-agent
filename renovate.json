@@ -3,12 +3,6 @@
   "extends": ["config:recommended"],
   "schedule": ["before 6am on monday"],
   "docker": {
-    "pinDigests": true
-  },
-  "packageRules": [
-    {
-      "matchManagers": ["dockerfile"],
-      "pinDigests": true
-    }
-  ]
+    "enabled": false
+  }
 }

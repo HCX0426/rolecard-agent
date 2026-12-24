@@ -17,8 +17,9 @@ echo [2/5] backend deps: runtime lock (core + api + rag + cloud + mcp)
 rem **Locked install** (2026-10-07): requirements/requirements-runtime.lock is pip-compiled
 rem from the five runtime requirement mirrors (they live in the requirements/ folder);
 rem its coverage is pinned by the `lockfile parity` ruler in check_consistency.py. The
-rem "why all five families" history lives in the Dockerfile comments (R28-11/R28-12/R28-53)
-rem - a lock cures version drift, not a missing family, and that remains the rulers' job.
+rem "why all five families" history lives in scripts/consistency/checks_install.py
+rem (check_installer_scope 的 docstring, R28-11/R28-12/R28-53) - a lock cures version
+rem drift, not a missing family, and that remains the rulers' job.
 ".venv\Scripts\python.exe" -m pip install -r requirements/requirements-runtime.lock || goto :fail
 
 echo [3/5] frontend: npm ci + build  (dist/ is what the server hosts)

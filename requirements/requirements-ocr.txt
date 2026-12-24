@@ -14,7 +14,7 @@
 # 调用），运行树里不该有 cv2(113 MB)/omegaconf 这一族；② 装机版的那一份是**独立的第二份产物**
 # build/ocrworker/ocr-worker（scripts/tools/build_ocr_worker.py 在【本 venv】里用 PyInstaller 打，
 # 见 packaging/ocr-worker.spec），主后端包依旧被 RUNTIME_PACKAGES 那道守卫挡着不带 OCR 依赖 ——
-# 所以并进主 venv 只会让 4 个安装入口 + Dockerfile + CI 全都得装它，换不来任何能力。
+# 所以并进主 venv 只会让每个安装入口 + CI 全都得装它，换不来任何能力。
 # （10-03 订正：这里从前写的是"随包后端按设计不带 OCR"。设计改了：用户报"服务页的 OCR 咋都
 # 不可用"，拍板随包带本地 OCR，因为 venv 的 python.exe 依赖构建机的 base 解释器、拷进包等于
 # 把"只有我这台机器成立的前提"发给装机的人。）

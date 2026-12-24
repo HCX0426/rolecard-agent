@@ -74,6 +74,6 @@ allowed = true
     '''data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+''',
     # 测试 fixture 里的假 token 形状（如 "Bearer fake-jwt..."、test_token、dummy_token）。
     '''(test_token|dummy_token|fake[-_]?token|not-a-real)''',
-    # 已知公开示例域名（docker-compose 的 chat.example.invalid、example.com）。
+    # 已知公开示例域名（测试 fixture 里的 example.invalid、文档与占位里的 example.com）。
     '''(example\.invalid|example\.com)''',
   ]

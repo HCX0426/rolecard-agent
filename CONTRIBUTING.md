@@ -205,14 +205,14 @@ onnxruntime）。现在维持隔离的两条理由是选择：运行树不该带
 > "要什么"，锁管"装什么"** —— `requirements*.txt` 仍是唯一事实来源 pyproject 的 pip 安装
 > 镜像（dependency parity 看着），`pip-compile` 从它们产出两把锁：
 > `requirements/requirements.lock`（运行时五族 + dev，README / CI 三臂用）、`requirements/requirements-runtime.lock`
-> （纯运行时五族，install.bat / Dockerfile 用）。改了 requirements*.txt **必须重新 compile**
+> （纯运行时五族，install.bat 与打包链用）。改了 requirements*.txt **必须重新 compile**
 > 刷新锁，`lockfile parity` 尺子逐约束比对（镜像的每条约束 ∈ 锁的 pin）会当场红。
 > ⚠️ 刷新后若头部被本机 pip 配置写进 `--index-url`/`--trusted-host`，删掉再提交——锁不钉镜像源。
 >
 > **安装器可以不同，锁必须同一把（2026-10-10）**：CI 四个 arm 改用
 > `uv pip install --system -r <锁>` 提速 —— 本机对照实测冷装 pip 303.9s vs uv 27.8s（约
 > 11×），包集逐条比对零缺包零版本差异，uv 装出的 venv 上 pytest / 一致性 70/70 /
-> `create_app` 全部真跑通。**本地开发路径（README / install.bat / Dockerfile / 你自己的
+> `create_app` 全部真跑通。**本地开发路径（README / install.bat / 你自己的
 > `.venv`）仍用 pip**：锁的契约本来就是"pip 装得上"，`lock-refresh` 那两条验证作业也照旧
 > 用 pip（那是它的职责）。那条决议钉的是**锁这个产物与"按锁安装"**，安装器不是契约面 ——
 > 那条决策的备注里原话就是「其定案理由『本机无 uv』已不成立」。`installer scope parity`
@@ -225,7 +225,8 @@ python -m venv .venv
 
 .\.venv\Scripts\python.exe -m pip install -r requirements/requirements.lock
 # （锁覆盖运行时五族 + dev，含 pyinstaller / pip-tools / packaging；缺族的的历史教训
-#   记在 Dockerfile 注释与 installer scope parity 尺子里 —— 锁治版本漂，不治漏装一族）
+#   记在 checks_install.py 的 check_installer_scope docstring 与 installer scope
+#   parity 尺子里 —— 锁治版本漂，不治漏装一族）
 
 .\.venv\Scripts\python.exe scripts\init_db.py
 .\.venv\Scripts\python.exe -m pytest

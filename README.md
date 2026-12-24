@@ -1,14 +1,12 @@
 # rolecard-agent
 
 [![CI](https://github.com/HCX0426/rolecard-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/HCX0426/rolecard-agent/actions/workflows/ci.yml)
-[![Release](https://github.com/HCX0426/rolecard-agent/actions/workflows/release.yml/badge.svg)](https://github.com/HCX0426/rolecard-agent/releases)
-![GitHub Release](https://img.shields.io/github/v/release/HCX0426/rolecard-agent)
 [![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/HCX0426/rolecard-agent/main/docs/coverage-badge.json)](docs/gate-readings.json)
 
 **本地优先的角色卡 Agent 运行时**：人设即配置、工具与知识可插拔、数据不出机器。
 一张角色卡声明人设、示例对话、可用工具白名单与知识范围，运行时热切换且历史不丢；
 领域能力由使用者自建并显式注册。本地 Ollama 或任意 OpenAI 兼容云端皆可驱动，
-带 Web 控制台与桌面壳，可一键公网部署。
+带 Web 控制台与桌面壳 —— **单机自用**：装在自己机器上，只绑 `127.0.0.1`，不上公网。
 门禁现值见 [docs/gate-readings.json](docs/gate-readings.json)（自动写入，本页不抄数字）。
 
 - **人设即配置**：角色卡声明人设、示例对话、可用工具白名单与知识范围；运行时切换，历史不丢。
@@ -72,26 +70,17 @@ python -m venv .venv
 
 ---
 
-## 部署
+## 装到自己机器上
 
-**Docker**（dist 已入库，镜像里没有 node；以非 root 运行，带 HEALTHCHECK）：
+**两种装法，都只绑 `127.0.0.1`**（2026-12-23 起不再有容器 / 公网那一档）：
 
-```bash
-docker build -t rolecard-agent .
-docker run -p 8000:8000 -v rolecard-data:/app/data \
-  -e AUTH_MODE=on -e AUTH_CREDENTIALS=<user>:<pass> rolecard-agent
-```
+- **源码开发态**：`install.bat` → `start.bat`，见上面的「快速开始」。
+- **装机版**：`shell/` 是 Electron 桌宠壳，`npm run package` 打出随包后端的 NSIS 安装包。
+  本仓单机自用、不发版，所以没有现成 Release 可下 —— 在自己机器上打一次、装一次即可。
 
-> 镜像绑 0.0.0.0，而「非回环 + 无鉴权」是**拒绝启动**的硬护栏 —— 公网部署必须显式给鉴权。
-> 容器形态不带本地 OCR（按设计裁剪）：需要 OCR 时在「服务」页配云端端点。
-
-**公网（TLS + 域名）**：`docker-compose.yml` + `deploy/Caddyfile` 已就绪 —— 证书归 Caddy、
-应用不直接暴露端口。四样环境变量：`ROLECARD_DOMAIN`（解析到这台机器的域名）、
-`ROLECARD_CREDENTIALS`（`operator:you:<长密码>`，带前缀才有管理面）、可选
-`SILICONFLOW_API_KEY` 与 `ROLECARD_RATE_LIMIT`；完整验证步骤见 `docker-compose.yml` 顶部注释。
-
-**桌面壳**：`shell/` 是 Electron 桌宠壳，`npm run package` 打出随包后端的 NSIS 安装包
-（GitHub Release 提供成品）。
+> 没有容器、没有反向代理、没有发布链。仓库里也不再保留这些形态的配置：
+> 需要"多人从别的机器连进来"时，本项目不是那个东西（见「已知边界」）。
+> **自动更新**代码保留，但没有 Release feed 可查，所以它恒报「已是最新」—— 要升级就重装一次。
 
 ---
 
@@ -158,9 +147,6 @@ docker run -p 8000:8000 -v rolecard-data:/app/data \
 
 **未验证 / 尚未关闭**（不因为写在这里就变成做完了）：
 
-- **公网部署的「第一次真跑」**：证书真签下来、429 真返回、403 真挡住，需要一台有域名的机器。
-  配置面（`docker-compose.yml` + `deploy/Caddyfile`）已就绪，且有一条断言把旋钮与护栏钉在一起，
-  但那台机器上的第一次运行仍然开着。
 - **Postgres checkpointer 的并发表现**：未实测。当前是单机 SQLite 全局锁，多进程部署需要换方案。
 - **嵌入模型效果对比**：未实测（TF-IDF 词法降级路径已实现并可跑）。
 - **多用户 / 并发 / 多租户隔离**：没做。这不是「生产可用」的形态 ——
@@ -205,7 +191,7 @@ docker run -p 8000:8000 -v rolecard-data:/app/data \
 | [`docs/架构总览.md`](docs/架构总览.md) | 单一事实源：定位/双壳 · 技术栈 · 模块地图 · 关键不变式 · 安全模型 |
 | [`docs/需求与验收标准.md`](docs/需求与验收标准.md) | PRD、用户故事、评测集设计、v1/v2 边界 |
 | [`docs/前端设计.md`](docs/前端设计.md) | 前端分层/组件约定 · IA · 深色/响应式 |
-| [`docs/开发流程.md`](docs/开发流程.md) | 本仓流程手册：设计先行四步 + 环境与命令 + CI 四臂 + 壳与打包链 + 发布线（通用机制见 `dev-skills/`） |
+| [`docs/开发流程.md`](docs/开发流程.md) | 本仓流程手册：设计先行四步 + 环境与命令 + CI 三臂 + 壳与打包链 + 本机安装（通用机制见 `dev-skills/`） |
 | [`docs/架构审计索引.md`](docs/架构审计索引.md) | 历史审查台账的编号索引（台账本身已删，编号仍可解析） |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 本仓契约：铁律、不可改清单、接口契约、评测集格式、环境准备 |
 

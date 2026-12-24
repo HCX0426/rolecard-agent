@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 import tomllib
 
 from packaging.requirements import InvalidRequirement, Requirement
@@ -149,7 +148,7 @@ def _only_separate_families(cmd: str) -> bool:
 
 
 def check_installer_scope() -> None:
-    """四个安装入口必须装**同一组运行时依赖**（09-28 轮 `R28-11`/`R28-12` 那一族的闸）。
+    """每个安装入口必须装**同一组运行时依赖**（09-28 轮 `R28-11`/`R28-12` 那一族的闸）。
 
     同一个坑这轮踩了三次，每次都是"某一条安装路径少装一族，而本机 .venv 恰好装过"：
       * 镜像少 `requirements-cloud.txt` —— CI 第一发真跑就红在"配任何 OpenAI 兼容端点保存即 500"，
@@ -157,6 +156,10 @@ def check_installer_scope() -> None:
       * `install.bat` 只装 base+api+rag，cloud 那一族是结尾一句 `echo` 提示；
       * README 快速开始第 2 步同病（决策 5 那轮补的）。
     少装一族的症状永远不在装的人自己身上（他的机器早就装过了），所以这条只能机器查。
+
+    2026-12-23：本仓定位改成单机自用、不上公网，`Dockerfile` 随容器形态一起退役，入口
+    从四个减到三个（`install.bat` / `ci.yml` / `README`）。下面那几段历史叙述里提到的
+    镜像缺陷是这条尺子**立起来的理由**，不是它现在还查的东西。
 
     判据：`RUNTIME_REQ_FILES` 是"任何一条能跑起完整产品的路径都得有"的那五份，
     逐个入口现读它引用了哪些 `requirements*.txt`。dev / ocr / package **不在表内**：
@@ -173,14 +176,13 @@ def check_installer_scope() -> None:
     却没有任何一处写着"这条路径装过它"。空理由不算理由，照样红。
     """
     # 判据读的是**每一条真跑 pip 的命令**，不是"文件里提过这个名字"。
-    # 为什么不是全文压扁比一次（第一版就是这么写的，被一次变异当场否证）：Dockerfile 的
-    # `COPY requirements.txt ... requirements-mcp.txt ./` 那一行**六个文件名都在**，而下一行
-    # `RUN pip install` 只装四份 —— 全文比的话这一路永远绿，而那正是 `R28-53` 的缺陷本尊
-    # （镜像里 MCP 永远 fail-open）。所以：从 `pip install` 那一行起，把行尾 `\` 的续行接上，
+    # 为什么不是全文压扁比一次（第一版就是这么写的，被一次变异当场否证）：一份清单的
+    # `COPY requirements.txt ... requirements-mcp.txt ./` 那一行**文件名都在**，而下一行
+    # `RUN pip install` 只装其中几份 —— 全文比的话这一路永远绿，而那正是 `R28-53` 的缺陷
+    # 本尊（MCP 永远 fail-open）。所以：从 `pip install` 那一行起，把行尾 `\` 的续行接上，
     # 只对**这一条命令**问它装齐了没有；一条文件里有几条就挨个问几条（ci.yml 有三条）。
     surfaces = {
         "install.bat": "install.bat",
-        "Dockerfile": "Dockerfile",
         "ci.yml": ".github/workflows/ci.yml",
         "README": "README.md",
     }
@@ -188,7 +190,7 @@ def check_installer_scope() -> None:
     def _pip_commands(text: str) -> list[str]:
         """每条 `pip install` / `uv pip install` 命令，续行已接上（续行符 \\ 或 Windows 的 ^）。
 
-        **注释行一律跳过**：Dockerfile 里"为什么装这一族"那段散文就写着 pip install 这几个字，
+        **注释行一律跳过**：解释"为什么装这一族"的散文里就写着 pip install 这几个字，
         把它当命令读，这条尺子会把自己的解释文字报成缺陷（第一趟就是这么红的）。
 
         2026-10-10 加 uv：CI 四臂改用 `uv pip install --system -r <锁>` 提速（冷装 pip 303.9s
@@ -313,7 +315,7 @@ def _installed_families(text: str, *, where: str) -> set[str]:
     """这条安装路径**实际**装了哪几族（`-r requirements-<族>.txt`）。
 
     与上面那条尺子同一个纪律：只认**真跑 pip 的那条命令**，跳过注释、接上行尾续行 ——
-    否则 Dockerfile 的散文（解释为什么要装这一族）会被当成命令，尺子把自己的说明
+    否则解释"为什么要装这一族"的散文会被当成命令，尺子把自己的说明
     报成缺陷。
 
     `-r requirements.txt`（base 那一族，没有 `-<族>` 后缀）归到族名 `txt`：第一趟跑的时候
@@ -327,7 +329,7 @@ def _installed_families(text: str, *, where: str) -> set[str]:
             continue
         probe = line.strip()
         if probe.startswith(("#", "//")) or probe.lower().startswith(("rem ", "::")):
-            continue  # 注释行：Dockerfile 的"为什么装"那几段里就有 pip install 这串字
+            continue  # 注释行：解释"为什么装这一族"的那几段里就有 pip install 这串字
         buf = line
         j = i
         while buf.rstrip().endswith(("\\", "^")) and j + 1 < len(lines):
@@ -464,7 +466,7 @@ def check_lock_platform_markers() -> None:
 
     病根（实测，非推测）：两把锁由 `pip-compile` 在 Windows 解析（P1-12 拍板「Windows-first，
     锁在生成机平台解析」），而 pip-compile 把**传递依赖**写进锁时丢掉上游的环境标记。于是锁里
-    躺着一条裸的 `pywin32==312`，Linux 侧（CI 门禁臂、镜像、发布链）`pip install -r` 在解析期
+    躺着一条裸的 `pywin32==312`，Linux 侧（CI 门禁臂）`pip install -r` 在解析期
     就退 1 —— `No matching distribution found for pywin32==312 (from versions: none)`。
     当天首次 push 才照出来：锁是 10-07 落的，而 Linux 臂此前从没装过这把锁。
 
@@ -475,14 +477,14 @@ def check_lock_platform_markers() -> None:
     只判**会崩**那一族（`CRASHES_ELSEWHERE`，按 wheel 可得性实测得出）：`pefile` /
     `pywin32-ctypes` / `colorama` / `tzdata` 同样是 Windows-only 声明，但 Linux 装得上，
     漏钉只是多装一个用不上的东西。给它们顺手钉标记会**删掉 Linux 现在实际拿到的东西**
-    （`tzdata` 还兜着 slim 镜像的 `zoneinfo`），那是没量过的环境改动，不归这一刀 ——
+    （`tzdata` 在 Linux 上还兜着 `zoneinfo` 数据），那是没量过的环境改动，不归这一刀 ——
     与本仓「测量否决了修法就照实记、不在修 bug 的那把刀里顺手改运行环境」同一条纪律。
 
     第四格（warn 不红）：某个 pin 声明了"另一侧才装"的依赖而锁里整条没有它 —— 本轮量到的
     `uvicorn[standard]` → `uvloop` 就是这一形状。它不能判红，因为**Windows 解析根本不产出这一行**
     （实测：把这行带标记写进输入 requirements，重新 compile 之后**整条消失**，连标记都不留），
     判红等于要求一条这台机器造不出来的行；手工补进去又会被周更锁静默剥掉。所以它如实出声、
-    由 ENGI-18 立案（修法在解析侧：要么跨平台合并两把锁，要么镜像自己声明带标记的 uvloop ——
+    由 ENGI-18 立案（修法在解析侧：要么跨平台合并两把锁，要么 Linux 面自己声明带标记的 uvloop ——
     而后者对 `uvicorn[standard]` 的 extras 门无效，已实测）。
 
     变异实测见 `tests/unit/test_lock_platform_markers.py`（三臂：剥掉标记→点名那行；钉反方向
@@ -492,7 +494,7 @@ def check_lock_platform_markers() -> None:
     problems: list[str] = []
     notes: list[str] = []
     # ENGI-18 第三路（2026-10-09 拍板）：约束面是第四格（warn）的第二个读数面。文件**必须在** ——
-    # Linux 装配面（ci.yml gate/full-gate、Dockerfile）的 `-c constraints-linux.txt` 引用着它，
+    # Linux 装配面（ci.yml gate）的 `-c constraints-linux.txt` 引用着它，
     # 删文件不删引用，下一次 CI 装配当场红；删干净（文件+引用+本判据）才算回到"没锁版本"的旧世界，
     # 那时第四格的 noise 会自己回来。
     constraints_path = ROOT / "config" / "constraints-linux.txt"
@@ -502,7 +504,7 @@ def check_lock_platform_markers() -> None:
     else:
         problems.append(
             "constraints-linux.txt 不见了 —— Linux 装配面的 `-c` 还引用着它"
-            "（要删必须连装配面与本判据一起改，否则镜像/CI 装配当场红）"
+            "（要删必须连装配面与本判据一起改，否则 CI 装配当场红）"
         )
     for lock_name in LOCK_SURFACES:
         path = ROOT / lock_name
@@ -543,19 +545,6 @@ def check_lock_platform_markers() -> None:
         print(f"WARN lock platform markers :: {note}")
 
 
-def _runtime_form_marker() -> str:
-    """形态自报标记的**唯一出处**是 `base/paths.py` 的常量，所以这里 import 它，不抄字面量。
-
-    抄一份的代价是具体的：哪天常量改了名，这条尺子会继续盯着 Dockerfile 里那个旧名字报"在"，
-    而真正读它的代码已经改口 —— 守着一个没人读的字符串，比没有这条尺子更坏（判据与事实面
-    必须是同一个，同 `check_installer_scope` 那条"只认真跑 pip 的命令"）。
-    """
-    sys.path.insert(0, str(ROOT / "src"))
-    from rolecard_agent.base.paths import RUNTIME_FORM_ENV
-
-    return RUNTIME_FORM_ENV
-
-
 def _job_block(text: str, job: str) -> str | None:
     """ci.yml 里一个 job 的整块（`  <job>:` 起，到下一个同级键为止）；找不到返回 None。
 
@@ -580,26 +569,28 @@ def _job_block(text: str, job: str) -> str | None:
 
 
 def check_capability_matrix() -> None:
-    """形态 × 能力 × 依赖出处：镜像里有什么、缺什么，由**一份矩阵**说了算。
+    """形态 × 能力 × 依赖出处：每个形态有什么、缺什么，由**一份矩阵**说了算。
 
-    审查快照「容器形态静默缺本地 OCR」那一格（决策七）：镜像没有 ocr 那一族，于是容器里
-    的 OCR 只能走云端兜底 —— 但"缺"这件事从前**没有任何一处写着**，parity 那条守卫也
-    因此查不出（它只问"五个入口装齐运行时五族了吗"，而 ocr 是按形态分开装的那一族）。
+    审查快照「形态静默缺本地 OCR」那一格（决策七）：某个形态没有 ocr 那一族，于是那里的
+    OCR 只能走云端兜底 —— 但"缺"这件事从前**没有任何一处写着**，parity 那条守卫也
+    因此查不出（它只问"入口装齐运行时五族了吗"，而 ocr 是按形态分开装的那一族）。
     现在矩阵把每个形态声明的能力写成布尔，`能力 = 它依赖的那些族是否都装上了`，于是
-    "镜像没有本地 OCR"从静默变成**声明过的决定**；谁往镜像里加一族，这条断言会立刻
+    "这个形态没有本地 OCR"从静默变成**声明过的决定**；谁往形态里加一族，这条断言会立刻
     逼他回来更新矩阵（反之亦然 —— 矩阵写了 true 而实际没装，这也红）。
 
     为什么矩阵是 JSON 而不是 YAML：PyYAML 不在任何 requirements 里、scripts/ 也没有
     一处 import 它，用 YAML 会让本机（.venv 恰好有）绿而 CI（按 requirements 装）在
     import 那一行炸 —— 正是本仓反复挨打的形状。矩阵要的是机器可读，不是某个格式。
 
-    覆盖声明：三个形态**全部**接上机器检查（2026-10-07 收掉"等下一刀"那笔欠）——
+    覆盖声明：每个形态都接上机器检查（2026-10-07 收掉"等下一刀"那笔欠）——
     每个形态的矩阵条目带一个机器可读的 `检查点`（文件 + 可选 job 名），尺子按它去
-    对应位置现读 pip install：container 对整个 Dockerfile，dev/installer 对 ci.yml 里
-    **具名 job 的块**（`_job_block`，纯缩进规则不引 PyYAML）。能力层也从只有容器
-    扩成三列逐格比（`installer`/`dev` 两个布尔从前只是矩阵里的数据，现在各自对着
-    自己形态的实际安装问"有/没有"）。`检查点` 缺失或 job 不在文件里都判红 ——
-    新增形态却不接线，这条路从此走不通。
+    对应位置现读 pip install。能力层逐列逐格比，每一列都对着自己形态的实际安装问
+    "有/没有"。`检查点` 缺失或 job 不在文件里都判红 —— 新增形态却不接线，这条路
+    从此走不通。
+
+    2026-12-23：`container` 形态随 Dockerfile / docker-compose.yml 一起退役（本仓定位
+    改成单机自用、不上公网），矩阵只剩 `installer` / `dev` 两列。容器专属的那半条
+    尺子（`ENV <marker>=container` 形态自报）同轮删除 —— 它唯一的读者是容器。
     """
     path = ROOT / "config" / "capability-matrix.json"
     if not path.exists():
@@ -634,7 +625,7 @@ def check_capability_matrix() -> None:
             problems.append(f"形态 {form} 没写检查点的文件（矩阵声明了却没人机器查）")
 
     # 2) 每个形态按自己的检查点现读**实际**装了什么，与 requires 逐族比。
-    #    container 对整个 Dockerfile；dev / installer 对 ci.yml 里具名 job 的块
+    #    dev / installer 对 ci.yml 里具名 job 的块
     #    （`_job_block`：纯缩进规则，不引 PyYAML —— 理由在矩阵文件头）。
     installed_by_form: dict[str, set[str]] = {}
     for form, spec in sorted(forms.items()):
@@ -669,26 +660,8 @@ def check_capability_matrix() -> None:
                 f"缺的：{sorted(declared - installed)}）"
             )
 
-    # 2b) 形态自报那一行也得在：`rag/ocr.py` 的容器文案照它分岔。删了不会有谁当场炸，
-    # 只会让容器里的人重新拿到"装 .venv-ocr / 重打这一包"这种镜像里做不到的建议 ——
-    # 正是这一格当初"静默"的形状，所以它归这条尺子管。（container 专属，与安装清单无关。）
-    dockerfile = ROOT / "Dockerfile"
-    if dockerfile.exists():
-        text = read_text(dockerfile)
-        marker = _runtime_form_marker()
-        # 值的边界要看死：`=container-MUTATED` 也含 `=container` 这个子串，用 `in` 判会绿 ——
-        # 变异实测第一趟就是这么漏过去的，而值写坏的后果是形态判据运行期根本不成立
-        # （容器里照旧拿到"装 .venv-ocr"那句），正是这一格要防的"静默"。
-        if not re.search(rf"(?m)^\s*ENV\s+.*\b{re.escape(marker)}=container(?=[\s\\]|$)", text):
-            problems.append(
-                f"Dockerfile 里找不到 `ENV {marker}=container`"
-                "（形态自报，值必须正好是 container）；"
-                "没有它，容器里的 OCR 指引会退回开发态/装机版那两句"
-            )
-
-    # 3) 能力层三列全覆盖：一个能力在某形态"有" ⇔ 它依赖的族都在该形态实际装上，
-    #    且矩阵在**这一列**写着的那个布尔必须逐格相等。从前只有 container 列被这样问过，
-    #    installer / dev 两个布尔只是数据 —— 现在它们各自对着自己的检查点。
+    # 3) 能力层逐列全覆盖：一个能力在某形态"有" ⇔ 它依赖的族都在该形态实际装上，
+    #    且矩阵在**这一列**写着的那个布尔必须逐格相等。
     for cap, spec in sorted(caps.items()):
         need = set(spec.get("families") or [])
         unknown = need - set(families)
@@ -716,8 +689,8 @@ def check_capability_matrix() -> None:
         "; ".join(problems[:3])
         if problems
         else (
-            f"{len(forms)} 个形态（各按检查点现读）× {len(caps)} 项能力三列逐格：一致"
-            f"（容器本地 OCR 声明为缺、走云端兜底）"
+            f"{len(forms)} 个形态（各按检查点现读）× {len(caps)} 项能力逐列逐格：一致"
+            f"（本地 OCR 按形态分别声明有/无）"
         ),
     )
     if problems:
@@ -822,7 +795,7 @@ def check_spec_runtime_vs_requirements() -> None:
     `RUNTIME_PACKAGES`（模块名，决定"打进包的是哪些族"）与 `RUNTIME_REQ_FILES`（发行名，
     决定"装的时候装什么"），而**没有任何一处对读它们**。MCP 那半年的形状就是这么来的：
     spec 从 09-29 起要求 `mcp` 这个模块，`pip` 那侧却只写了 `langchain-mcp-adapters`，
-    `mcp` 全靠传递依赖带进来 —— 于是 Dockerfile 少一份 requirements 时，装完照样"成功"，
+    `mcp` 全靠传递依赖带进来 —— 于是某条安装清单少一份 requirements 时，装完照样"成功"，
     而包里的模块数是零（`R28-53`）。这与 `R28-11`（httpx 靠传递依赖兜住）是同一条病，
     只是这次躲在打包侧。
 

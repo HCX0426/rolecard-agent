@@ -3,6 +3,12 @@
 > 状态：**已全部落地（2026-10-13，§六 清单逐项勾完）**。本稿先钉事实与决策，实现分三笔提交。
 > 触发：用户 2026-10-13 三连问（覆盖安装？检查更新按钮？增量/自动更新？）+ 一个
 > 顺带挖出的 P0（装机版根本没有本地 OCR）。**都要做**——都做了。
+>
+> **2026-12-23 起的前提变了**：本仓定位改为**单机自用、不上公网**，`release.yml` 发布链
+> 与 tag 发布一起退役（本稿下文提到的「两条打包臂」现在只剩 `ci.yml` 的手动 `windows-release`）。
+> 更新链的**代码全部保留**（`updater.ts` / `update_check.py` / `electron-builder.yml` 的 publish 段），
+> 但因为没人建 Release，自动更新**恒报「已是最新」**，不报错也不弹窗。要升级就重新打包 +
+> `install_package.ps1` 装一次；`check_update_feed` 仍守着「latest.yml 必须被产出」这条静默失效防线。
 
 ---
 
@@ -14,8 +20,8 @@
    `ocr-worker` 写进了 `shell/electron-builder.yml` 的 `extraResources`，且它是
    v0.3.0 / v0.4.0 / v0.4.1 三个 tag 的共同祖先 —— 配置早就在了。
 2. **CI 从没构建过它**：`scripts/tools/build_ocr_worker.py` 的产物 `build/ocrworker/ocr-worker/`
-   是 `extraResources` 的源，但两条打包臂（release.yml 的 installer job、ci.yml 的
-   windows-package job）里 **`ocr` 零命中** —— 从没跑过那支脚本。
+   是 `extraResources` 的源，但当时的两条打包臂（release.yml 的 installer job、ci.yml 的
+   windows-package job）里 **`ocr` 零命中**（release.yml 那条已于 2026-12-23 删除） —— 从没跑过那支脚本。
 3. **注释里承诺的防线是假的**：`shell/electron-builder.yml` 里那句「少了这一条
    electron-builder 会当场报找不到源」**不成立**。源目录在 CI 上确实不存在，包却打
    成功了（v0.4.1 = 198 MB，不含 OCR），因为产物核对的判据只有 `Length -lt 60MB`，轻松通过。

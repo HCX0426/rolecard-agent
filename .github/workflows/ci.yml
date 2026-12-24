@@ -174,7 +174,7 @@ jobs:
       - name: 装 Python
         uses: actions/setup-python@v6
         with:
-          # 与 Dockerfile 的 `python:3.13-slim` 同一条版本线：CI 绿而镜像里是别的版本，
+          # 本仓单机自用，CI 臂与装机产物跑同一条版本线：CI 绿而产物里是别的版本，
           # 就等于两次实测互相不覆盖。
           python-version: "3.13"
           # 不再挂 `cache: pip`（2026-10-10 换 uv）：缓存的是 pip 的 wheel 缓存，而这一臂
@@ -217,7 +217,7 @@ jobs:
           # 为什么不是 `python -m pip install --upgrade pip` 那句：uv 自带解析器，pip 自己不参与
           # 安装；保留 setup-python 是因为后面所有步骤（门禁 runner / pytest）都直接调 `python`，
           # `--system` 让 uv 装进 setup-python 建的那个解释器里 —— 两条 arm 的 Python 版本线
-          # 仍钉在 3.13（与 Dockerfile 的 python:3.13-slim 同线）。
+          # 仍钉在 3.13。
           #
           # 锁与约束一行没动：`-r requirements/requirements.lock`（运行时五族 + dev，输入面钉在
           # check_consistency 的 LOCK_SURFACES，`lockfile parity` 尺子逐约束比对）+
@@ -653,7 +653,8 @@ jobs:
         # `--publish never`（2026-10-13 dispatch 实测逼出来的）：加了 publish 段之后，
         # electron-builder 在 CI 上会**当场尝试上传 Release**，而这条 job 没有 GH_TOKEN
         # —— 死法：`GitHubPublisher: token is not set`。这里**只产 artifact、不建 Release**：
-        # 安装包是本仓唯一的发布产物，建 Release 由人手动做（tag 触发的发布链已删）。
+        # 安装包是本仓唯一的产物；本仓单机自用、不发版，tag 触发的发布链已删，
+        # 要升级就重新装一次。
         # 读 PublishManager.js 核实过 never 不砍清单：latest.yml（158 行）
         # 与包内 app-update.yml（87 行）的产出都不看 isPublish，只看 publish 配置在不在。
         run: |

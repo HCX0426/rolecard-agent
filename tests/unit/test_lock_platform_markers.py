@@ -227,8 +227,8 @@ def test_约束面兜住uvloop时第四格闭嘴_拿掉就回来() -> None:
     assert len(problems) == 1 and "解析期就崩" in problems[0], problems
 
 
-def test_两个Linux装配面挂约束_两个Windows面不挂() -> None:
-    """结构臂：`-c constraints-linux.txt` 只挂 Linux 装配面（gate / Dockerfile）。
+def test_Linux装配面挂约束_两个Windows面不挂() -> None:
+    """结构臂：`-c constraints-linux.txt` 只挂 Linux 装配面（gate）。
 
     Windows 面（windows-test / windows-release）**刻意不挂**：win32 根本不请求 uvloop，
     挂了是 no-op；不挂是因为文件名与语义都写着 linux —— 这条断言钉的就是"别哪天顺手挂满"。
@@ -240,7 +240,10 @@ def test_两个Linux装配面挂约束_两个Windows面不挂() -> None:
 
     2026-12-25 由 2 改 1：`full-gate` 臂已退役（单机自用，本地全量门禁逐字等价且不用等 CI），
     Linux 面只剩 `gate`。**改的是数字不是口径**——这条钉的仍是"哪些面挂了约束"，
-    `unguarded == 2` 那一半照旧成立，且 Dockerfile 那条断言仍在。
+    `unguarded == 2` 那一半照旧成立。
+
+    2026-12-23：`Dockerfile` 随容器形态退役（本仓单机自用、不上公网），原来钉镜像里
+    `COPY config/constraints-linux.txt` 的那两行同轮删除 —— 装配面从两面收成一面。
     """
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
@@ -260,9 +263,6 @@ def test_两个Linux装配面挂约束_两个Windows面不挂() -> None:
     unguarded = [ln for ln in ci.splitlines() if _body(ln) == "-r requirements/requirements.lock"]
     assert len(guarded) == 1, f"带 -c 的锁安装应为 1 个 ubuntu job，实为 {len(guarded)}"
     assert len(unguarded) == 2, f"不带 -c 的应为 2 个 windows job，实为 {len(unguarded)}"
-    docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert "COPY config/constraints-linux.txt" in docker, "镜像里没有约束文件可 -c"
-    assert "-r requirements/requirements-runtime.lock -c config/constraints-linux.txt" in docker
 
 
 def test_入库的约束文件只有一条uvloop_pin() -> None:
@@ -272,7 +272,7 @@ def test_入库的约束文件只有一条uvloop_pin() -> None:
     形状可被 `lock platform markers` 读"，空文件/被清成注释都会在这里红。
     """
     path = ROOT / "config" / "constraints-linux.txt"
-    assert path.exists(), "约束文件不见了：Linux 装配面的 -c 会把 CI/镜像装红"
+    assert path.exists(), "约束文件不见了：Linux 装配面的 -c 会把 CI 装红"
     pins = parse_lock(path.read_text(encoding="utf-8"))
     assert [p.name for p in pins] == ["uvloop"], [p.name for p in pins]
     assert pins[0].version[0].isdigit(), pins[0].version

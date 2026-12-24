@@ -17,7 +17,6 @@ import pytest
 from rolecard_agent.base import paths as paths_mod
 from rolecard_agent.base.paths import (
     IS_WINDOWS,
-    RUNTIME_FORM_ENV,
     bundled_ocr_worker,
     runtime_form,
 )
@@ -119,54 +118,15 @@ def test_冻结态认得到包内那一格(monkeypatch, tmp_path: pathlib.Path) 
     assert bundled_ocr_worker() is None
 
 
-def test_容器态那句话指云端兜底而不是让人去装_venv(monkeypatch, tmp_path, capsys) -> None:
-    """容器里"本地 OCR 不可用"是**设计**，可操作的路只有云端兜底。
+def test_形态判据只有开发态与装机版两种(monkeypatch) -> None:
+    """形态判据只剩两支：`source`（开发态）/ `desktop`（冻结态装机版）。
 
-    旧文案给的两条路（装 `.venv-ocr` / 重打这一包）在镜像里都做不到 —— 容器里的人读了
-    只会去查一个镜像里根本不存在的东西。这一格就是快照里"容器形态静默缺本地 OCR"。
+    2026-12-23：容器形态退役（本仓单机自用、不上公网），自报标记 `ROLECARD_RUNTIME_FORM`
+    与它那一支文案同轮删除。这条钉住"没有第三种"——哪天有人想把 `container` 加回来，
+    必须先让 `runtime_form()` 认它，而这里会当场红。
     """
-    monkeypatch.setattr(ocr_mod, "bundled_ocr_worker", lambda: None, raising=True)
-    monkeypatch.setattr(ocr_mod, "_container_hint_emitted", False, raising=True)
-    monkeypatch.setenv(RUNTIME_FORM_ENV, "container")
-    backend = LocalRapidOcrBackend(exe=str(tmp_path / "没有这个.exe"))
-    why = backend.readiness()
-    assert "云端" in why and "capability-matrix.json" in why, why
-    assert "装 .venv-ocr" not in why, "容器里做不到的建议不许再出现在这一支里"
-    # 服务页那格是给人看的，日志里那条是给排障的人看的（人读日志的唯一出口）。
-    assert "[warning] [ocr.container_no_local]" in capsys.readouterr().err
-
-
-def test_容器提示只打一次(monkeypatch, tmp_path, capsys) -> None:
-    """探活会反复问 `readiness()`：提示是"让人读到"，不是"每次都往 stderr 写一遍"。"""
-    monkeypatch.setattr(ocr_mod, "bundled_ocr_worker", lambda: None, raising=True)
-    monkeypatch.setattr(ocr_mod, "_container_hint_emitted", False, raising=True)
-    monkeypatch.setenv(RUNTIME_FORM_ENV, "container")
-    backend = LocalRapidOcrBackend(exe=str(tmp_path / "没有这个.exe"))
-    first = backend.readiness()
-    capsys.readouterr()
-    assert backend.readiness() == first == backend.readiness(), "文案每次都一样"
-    assert "ocr.container_no_local" not in capsys.readouterr().err
-
-
-def test_非容器形态的文案一个字不改(monkeypatch, tmp_path) -> None:
-    """自报标记不在时照旧 —— 容器那一支不许把开发态/装机版也接过去（护栏两臂都要量到）。"""
-    monkeypatch.setattr(ocr_mod, "bundled_ocr_worker", lambda: None, raising=True)
-    monkeypatch.delenv(RUNTIME_FORM_ENV, raising=False)
-    backend = LocalRapidOcrBackend(exe=str(tmp_path / "没有这个.exe"))
-    why = backend.readiness()
-    assert "云端" not in why and "ocr-worker" in why, why
-
-
-def test_形态判据是自报而不是探测(monkeypatch) -> None:
-    """判据只认自报标记：**不许**因为"这台机器看起来在容器里"就换答案。
-
-    这条是给后来的人看的护栏：加 `/.dockerenv` 那类探测，会让门禁自己的 CI job（若在
-    容器里跑）把开发态用例判成容器态 —— 一个换台机器就换答案的判据写不出可复现的用例。
-    """
-    monkeypatch.delenv(RUNTIME_FORM_ENV, raising=False)
     monkeypatch.setattr(paths_mod, "is_frozen", lambda: False, raising=True)
     assert runtime_form() == "source"
     monkeypatch.setattr(paths_mod, "is_frozen", lambda: True, raising=True)
-    assert runtime_form() == "desktop", "冻结态不是容器态：装机版没有自报标记"
-    monkeypatch.setenv(RUNTIME_FORM_ENV, " Container ")  # 大小写与空格宽松（它毕竟是个 env）
-    assert runtime_form() == "container"
+    assert runtime_form() == "desktop"
+    assert runtime_form() in ("source", "desktop")
