@@ -157,6 +157,14 @@ def resolve_target(
 #: OpenAI 兼容端点也可能给。原样透传整个对象会把对端内部字段漏进本项目契约、随它升级漂移，
 #: 所以只留选模型时用户真看得懂的：显示名、上下文窗口、最大输出、能不能开推理。
 #: `owned_by` 不收 —— 供应商身份本项目自己的凭据组里就有，透传一份别人的口径只会漂移。
+#:
+#: **推理档位（`reasoning_levels` / `supported_reasoning_levels`）刻意不收**：网关会列
+#: `low` / `high` / `xhigh`，但本仓发请求时不带 `reasoning_effort`（思考开关是
+#: `MODEL_THINKING_MODELS` 里的模型名单 + 布尔），收进来只能显示、用不上，等于多一个
+#: 会说谎的字段。要真开档位，先给那个名单加「档位」维度，再回来加这一格。
+#:
+#: **只拉 chat 是有意的**：网关默认只列 chat 模型，图像/嵌入/语音要 `?kind=image,…`；
+#: 本仓只发 chat 请求，所以不传 `kind`。要扩类别时请求参数与本行形状一起动。
 _MODEL_ROW_TEXT_FIELDS = ("display_name",)
 _MODEL_ROW_INT_FIELDS = ("context_window", "max_output_tokens")
 
