@@ -281,6 +281,34 @@ def test_validate_base_url_accepts_http_and_https_and_none() -> None:
     assert validate_base_url("https://api.openai.com/v1") == "https://api.openai.com/v1"
 
 
+def test_validate_base_url_trims_full_endpoint_to_api_root() -> None:
+    # 用户从文档抄完整接口地址是常态：留着尾巴会让客户端再拼一次路径。
+    assert (
+        validate_base_url("http://127.0.0.1:3425/v1/chat/completions") == "http://127.0.0.1:3425/v1"
+    )
+    assert (
+        validate_base_url("https://api.deepseek.com/v1/responses") == "https://api.deepseek.com/v1"
+    )
+    assert validate_base_url("http://127.0.0.1:3425/v1/completions") == "http://127.0.0.1:3425/v1"
+
+
+def test_validate_base_url_keeps_lookalike_paths() -> None:
+    # 只认精确后缀：自建端点里的相似路径不能被砍。
+    assert (
+        validate_base_url("http://127.0.0.1:3425/v1/completions-v2")
+        == "http://127.0.0.1:3425/v1/completions-v2"
+    )
+    assert validate_base_url("https://api.openai.com/v1/beta") == "https://api.openai.com/v1/beta"
+
+
+def test_provider_catalog_offers_magpie_gateway() -> None:
+    # 目录里缺这条，接本机网关就只能填「OpenAI 兼容」，界面上分不出是谁的调用。
+    entry = next(p for p in provider_catalog() if p["id"] == "magpie")
+    assert entry["style"] == "openai"
+    assert entry["needs_key"] is True
+    assert str(entry["default_base_url"]).endswith(":3425/v1")
+
+
 def test_save_rejects_bad_base_url() -> None:
     svc = ModelSettingsService(_conn())
     with pytest.raises(ModelSettingsError, match="仅支持 http/https"):

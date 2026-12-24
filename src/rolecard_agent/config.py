@@ -97,6 +97,12 @@ NATIVE_PROVIDERS: frozenset[str] = frozenset({"ollama", "local"})
 # 而漏掉一处就是"有的调用走了新端点、有的没有"（架构审计报告 P1-4）。
 DEFAULT_SILICONFLOW_BASE_URL = "https://api.siliconflow.cn/v1"
 
+# magpie 本机网关的 OpenAI 兼容端点。与 SiliconFlow 同理只留这一处字面量：
+# 供应商目录的 `base_url_hint` 与 `default_base_url` 都引用它，换端口只改这里。
+# 端口取自 magpie 的默认值（settings 里没有 port 字段时仍监听 3425），见
+# https://github.com/yetone/magpie/blob/main/docs/integrating.md「端点归一」那节。
+DEFAULT_MAGPIE_BASE_URL = "http://127.0.0.1:3425/v1"
+
 #: **「哪些 Settings 字段是密钥」只在这里答一次**（`R28-14` 的②）。
 #: 从前有两份平行清单：界面侧 `_SECRET_FIELDS` 列 5 项，而可编辑注册表按
 #: `FieldSpec(kind="secret")` 标 2 项 —— 两个口径各自成立就意味着**第三个字段**（比如将来新增的

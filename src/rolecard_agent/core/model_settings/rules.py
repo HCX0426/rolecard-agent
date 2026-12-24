@@ -3,11 +3,21 @@ from __future__ import annotations
 import re
 from urllib.parse import urlparse
 
-from rolecard_agent.config import DEFAULT_LOCAL_BASE_URL, DEFAULT_SILICONFLOW_BASE_URL
+from rolecard_agent.config import (
+    DEFAULT_LOCAL_BASE_URL,
+    DEFAULT_MAGPIE_BASE_URL,
+    DEFAULT_SILICONFLOW_BASE_URL,
+)
 
 
 class ModelSettingsError(Exception):
     """A settings write that would produce an unusable configuration. Message is user-safe."""
+
+
+#: 用户从文档里直接抄来的「完整接口地址」尾巴。base_url 只认到 `/v1` 那一层，带上这些尾巴
+#: 会让客户端再拼一次路径（`…/v1/chat/completions/chat/completions`）。只认**精确后缀**：
+#: 不做模糊匹配，免得把 `/v1/completions-v2` 这种合法自建端点也砍掉。
+_ENDPOINT_SUFFIXES = ("/chat/completions", "/responses", "/completions")
 
 
 def validate_base_url(value: str | None) -> str | None:
@@ -15,6 +25,7 @@ def validate_base_url(value: str | None) -> str | None:
 
     拒绝 file:///gopher 等异常 scheme 与无 scheme 的裸串，避免后续 httpx 把内容当请求发走
     （M8：base_url 此前无校验，错误地址可作内网探测入口）。空值视作"留空/自动"（如 Ollama）。
+    抄成完整接口地址（`…/v1/chat/completions`）时砍到 `/v1`：接本机网关时这条路径天天走到。
     """
     if not value:
         return None
@@ -29,6 +40,9 @@ def validate_base_url(value: str | None) -> str | None:
         raise ModelSettingsError(f"base_url 仅支持 http/https，不支持 {parsed.scheme}://")
     if not parsed.hostname:
         raise ModelSettingsError("base_url 缺少主机名。")
+    for suffix in _ENDPOINT_SUFFIXES:
+        if lowered.endswith(suffix):
+            return text[: -len(suffix)].rstrip("/")
     return text
 
 
@@ -75,6 +89,16 @@ MODEL_PROVIDERS: tuple[dict[str, object], ...] = (
         "base_url_hint": "https://api.deepseek.com/v1",
         "style": "openai",
         "default_base_url": "https://api.deepseek.com/v1",
+    },
+    {
+        "id": "magpie",
+        "label": "magpie 本机网关",
+        "needs_key": True,
+        # 本机网关接受任意 key，写什么都行；官方约定写成 `magpie-<应用名>`，这样 Usage 页
+        # 能按名字把调用记到具体项目上（docs/integrating.md「端点归一」第三条）。
+        "base_url_hint": DEFAULT_MAGPIE_BASE_URL,
+        "style": "openai",
+        "default_base_url": DEFAULT_MAGPIE_BASE_URL,
     },
 )
 
