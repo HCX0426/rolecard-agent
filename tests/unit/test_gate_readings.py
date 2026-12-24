@@ -1,5 +1,10 @@
 """`dev-skills/scripts/gate.py` 那台"读数机"的测试：它安静地少一个键，比它报错更坏。
 
+归属：被测的是 `dev-skills/scripts/gate.py` 的 runner，本文件只在项目的 manifest 与夹具上跑它。
+runner 本体的单测在 dev-skills 的 `tests/`
+（超时、看门狗、临时目录重定向、读数分槽都在那边）；这里只留
+「本项目的清单会不会让它误判」这类用例。
+
 为什么单给这段写用例（与 `test_bundle_parity.py` 同一个理由）：它防的是**读数静默烂掉**
 （审计 `R28-55` 的第二次收口 `R28-64`）。而它已经以两种互不相同的方式失败过一次 ——
 pytest 的 quiet 是累加的，命令行再补一个 `-q` 就是 verbosity −2，那行 `N passed` 连同失败时的
