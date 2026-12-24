@@ -20,12 +20,13 @@
 那里用 `tmp_path` 建真仓库 + `git config core.quotepath true`，把 CI 的形状搬进用例，
 并做过撤 `-z` 的变异实测。最后那一支用真子进程问一遍本机，堵"源码里写了开关而实际没生效"。
 
-**10-09 晚补（全仓 23 个 git 调用点盘完之后）**：`checks_audit._git_ignored` 与 `diff_coverage._git`
+**10-09 晚补（全仓 23 个 git 调用点盘完之后）**：`checks_audit._git_ignored` 与
+通用层 `dev-skills/scripts/coverage_checks.py`
 两处判定受影响的站点也进了本档。`_git_ignored` 那支是**真行为臂**（临时仓 + 仓内
 `git config core.quotepath true` = CI 形状，不赌环境变量）：这条分区的立身之本是"送进去什么、
 回出来什么逐字相等"，quotepath 开着就整体失效 —— 该函数已经栽过一次同款（`text=True` 的 `\r\n`），
-这是第二次。`diff_coverage` 的判据方向是**静默变弱**（`+++ b/` 头认不出 ⇒ 文件从分母消失 ⇒
-改动行覆盖率地板在它身上失效）。
+这是第二次。改动行覆盖率的判据方向也是**静默变弱**（`+++ b/` 头认不出 ⇒ 文件从分母消失 ⇒
+改动行覆盖率地板在它身上失效）；判据已迁到通用层，这条形状锁跟着指向通用层脚本。
 """
 
 from __future__ import annotations
@@ -93,14 +94,15 @@ def test_本机真实仓在当前配置下确实拿得到原名() -> None:
 
 
 def test_diff_coverage的git也锁形状() -> None:
-    """`diff_coverage._git` 是它全部 git 查询的单点；`git diff` 的 `+++ b/` 头在 quotepath
-    开启时整体加引号+转义 ⇒ `parse_changed_lines` 认不出那条头 ⇒ **文件从分母里静默消失**，
-    改动行覆盖率的地板（`diff_coverage_floor`）在它身上失效 —— 判据方向是"变弱"。"""
-    src = _src("scripts/diff_coverage.py")
+    """通用层 `coverage_checks.py` 的 git 查询锁了形状；`git diff` 的 `+++ b/` 头在 quotepath
+    开启时整体加引号+转义 ⇒ `_parse_changed_lines` 认不出那条头 ⇒ **文件从分母里静默消失**，
+    改动行覆盖率的地板（`coverage-checks.json` 的 `diff.min_percent`）在它身上失效 ——
+    判据方向是"变弱"。"""
+    src = _src("dev-skills/scripts/coverage_checks.py")
     total = src.count('["git"')
     guarded = src.count('["git", "-c", "core.quotepath=false"')
     assert total == guarded > 0, (
-        f"diff_coverage 里 {total} 处起 git、{guarded} 处锁了形状："
+        f"coverage_checks 里 {total} 处起 git、{guarded} 处锁了形状："
         "漏网那处的 diff 头会在 Linux 上被转义，改动行静默少算"
     )
 

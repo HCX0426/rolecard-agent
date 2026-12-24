@@ -48,6 +48,10 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 BUILD = ROOT / "build"
+#: 覆盖率档顺带产出的 json 报告。路径**只有一处**（这里），下游 `coverage-checks.json`
+#: 的 `coverage_data` 必须指同一个 —— 两处各写一遍，改路径就有一半在读旧文件。
+COVERAGE_JSON = BUILD / "coverage.json"
+COVERAGE_JSON_LANE = "coverage"
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "forensics"))
 # 签名清单**只有一份出处**，而且**匹配逻辑也只有一份**：conftest 的失败时刻钩子与这里问的是
@@ -84,7 +88,12 @@ LANES: dict[str, tuple[list[str], str, str]] = {
         # `pyproject.toml` 的 `[tool.coverage.*]`（2026-10-04 审查快照「口径硬编码在脚本」
         # 那一格的迁移）。从前这两个数挂在命令上，于是"覆盖率的范围与阈值"住在跑它的那条
         # 命令里 —— CI、夜间臂、人肉重跑各抄一份，漏抄的那份会安静地量出另一个数。
-        COMMON + ["--cov"],
+        # `--cov-report=json:` 是**多产一份报告，不换终端那份**：pytest-cov 收到任何
+        # `--cov-report` 就不再回落默认的 `term`（plugin 里 `if not self.options.cov_report`），
+        # 所以 term 必须显式带上 —— 门禁那格的读数正则 `Total coverage: ([\d.]+)%` 读的就是
+        # term 报告。json 那份给下游的分模块地板与改动行覆盖率读：它们只看报告、不自己跑
+        # coverage（判据与产出分开，才可能拿同一趟的数问两个问题）。
+        COMMON + ["--cov", "--cov-report=term", f"--cov-report=json:{COVERAGE_JSON}"],
         "gate-coverage-run1.log",
         "gate-coverage-run2-retry.log",
     ),
@@ -339,6 +348,17 @@ def main() -> int:
     # 纯属顺序运气（静态组先跑、读数那一步把 build/ 建出来了），这条臂只跑本脚本，就撞上了。
     BUILD.mkdir(parents=True, exist_ok=True)
     run1, run2 = BUILD / run1_name, BUILD / run2_name
+    if lane == COVERAGE_JSON_LANE and COVERAGE_JSON.is_file():
+        # pytest-cov 的 json 报告**只在测试通过时才写**（`_should_report` 里那条
+        # `no_cov_on_fail`），红跑整段跳过。不删旧的，下游分模块地板/改动行覆盖率就会拿
+        # **上一趟**的数判红或判绿 —— 刚修完又红掉的工作区里，那句读数看着完全正常。
+        # 删掉之后下游只能走它自己"没有数据"的分支：失败方式与真正的红跑一致。
+        COVERAGE_JSON.unlink()
+        print(
+            f"[coverage-json] 删掉上一趟留下的 {_rel(COVERAGE_JSON)} —— 本趟通过才重新产出，"
+            "红跑下下游读到的是「没有数据」而不是旧数",
+            flush=True,
+        )
 
     shard = _shard_from_argv(sys.argv[1:])
     subset = _subset_files_from_argv(sys.argv[1:])

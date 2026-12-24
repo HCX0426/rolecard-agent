@@ -27,9 +27,7 @@
 | `scripts/check_import_layers.py` | 依赖方向契约（import-linter）的运行包装 | 2026-10-04（base/ 收口那一刀） | 是 |
 | `scripts/check_bundle_parity.py` | 随包后端 import↔bundle parity + spec 收包清单 | 2026-09-30 打包轮 | 是 |
 | `scripts/check_dist_sync.py` | frontend/dist 入库同步检查（本机与 CI 共用一份实现） | 2026-09-29 前端入库轮 | 是 |
-| `scripts/coverage_floor.py` | 分模块覆盖率地板（全局 `fail_under` 之外的单文件下限，地板值住 pyproject） | 2026-10-07 覆盖率体系第八刀 | 是 |
-| `scripts/diff_coverage.py` | 改动行覆盖率（diff-cover 那半，基线口径住 pyproject） | 2026-10-07 | 是 |
-| `scripts/coverage_json.py` | `coverage json` 的唯一调用实现（上面两个脚本共用，避免各自起一份） | 2026-10-30 壳与脚本审计 #9 | 是 |
+| `coverage-checks.json`（项目根） | 分模块地板与改动行覆盖率的判据；runner 是通用层 `dev-skills/scripts/coverage_checks.py` 的 `floor` / `diff` 子命令，报告由 `pytest_with_evidence.py` 覆盖率档顺带产出 `build/coverage.json` | 2026-12-23 判据迁通用层 | 是 |
 | `scripts/check_root_purity.py` | 真库纯度检查：找出被当成用户数据留下的测试夹具行 | 2026-09-28 数据根轮 | 是 |
 | `scripts/baseline.py` | 产出 build/baseline.json（全项目"当前有多少"的唯一口径）+ 库列漂移 --check | 2026-10-02 基线轮 | 是 |
 | `scripts/init_db.py` | 建 SQLite 库 + 播种（README 快速开始第 2 步） | M4（2026-09 上旬） | 是 |
