@@ -49,7 +49,9 @@ _HTTP_CLIENT: httpx.Client | None = None
 def _http() -> httpx.Client:
     global _HTTP_CLIENT
     if _HTTP_CLIENT is None or _HTTP_CLIENT.is_closed:
-        _HTTP_CLIENT = httpx.Client(timeout=30.0)
+        # 不许经手系统代理（口径同 `base/outbound` 的 trust_env=False）：这个池外发到云端
+        # OCR 兜底，请求里带着用户凭据，被系统代理截走等于把 key 交给中间人。
+        _HTTP_CLIENT = httpx.Client(timeout=30.0, trust_env=False)
     return _HTTP_CLIENT
 
 

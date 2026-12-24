@@ -196,6 +196,9 @@ class SiliconFlowEmbedder(Embedder):
             base_url=base_url.rstrip("/"),
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=30.0,
+            # 带凭据的外发请求不许经手系统代理（口径同 `base/outbound` 的 trust_env=False）：
+            # 系统代理会把 Bearer 明文转给一个我们没选过的中间人。
+            trust_env=False,
         )
         self._model = model
 
@@ -306,6 +309,8 @@ class SiliconFlowReranker:
             base_url=base_url.rstrip("/"),
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=30.0,
+            # 带凭据的外发请求不许经手系统代理（口径同 `base/outbound` 的 trust_env=False）。
+            trust_env=False,
         )
         self._model = model
 

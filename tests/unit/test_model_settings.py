@@ -15,6 +15,7 @@ from __future__ import annotations
 import http.server
 import socketserver
 import threading
+import urllib.request
 
 import pytest
 
@@ -452,23 +453,29 @@ def test_magpie_probe_only_accepts_the_gateway_that_says_it_is_magpie(
     占着同一个端口的可能是任何东西（开发服务器、别的应用的调试端口）。没有这一步，
     用户看到的是"连上了，但模型列表莫名其妙"，而界面上没有任何线索指向"对端不是 magpie"。
     """
-    calls: list[str] = []
+    calls: list[urllib.request.Request] = []
     bodies: list[bytes] = [b'{"name": "magpie", "version": "0.4.1"}']
     statuses: list[int] = [200]
 
     class _Opener:
-        def open(self, url: str, timeout: float = 0) -> _FakeHello:
-            calls.append(url)
+        def open(self, req: urllib.request.Request, timeout: float = 0) -> _FakeHello:
+            calls.append(req)
             assert timeout <= 1.0, f"探活超时必须是 1 秒以内，实际 {timeout}"
             return _FakeHello(bodies[0], statuses[0])
 
     # 换的是**模块级 opener**（`_MAGPIE_PROBE_OPENER`）：它只在导入时构造一次，所以
     # patch `build_opener` 已经不起作用 —— 那条路连真实网络。这里换成整只 opener 替身。
+    # 替身收的是 `Request` 而不是 URL：探活带不带应用 key 只能在这一层问得出来。
     monkeypatch.setattr("rolecard_agent.config._MAGPIE_PROBE_OPENER", _Opener())
     assert magpie_probe("http://127.0.0.1:3425/v1") is True
     # base_url 带不带 `/v1` 都问同一个 `/api/hello`（它挂在根上，不在 OpenAI 兼容层里）。
     assert magpie_probe("http://127.0.0.1:3425") is True
-    assert calls == ["http://127.0.0.1:3425/api/hello", "http://127.0.0.1:3425/api/hello"]
+    assert [r.full_url for r in calls] == ["http://127.0.0.1:3425/api/hello"] * 2
+    # 探活也是本项目打给网关的调用，不带 key 就会被记到 SDK 的 User-Agent 名下。
+    # 网关接受任意 key，所以这条只能靠请求头钉住，行为上验不出来。
+    assert [r.get_header("Authorization") for r in calls] == ["Bearer magpie-rolecard"] * 2
+    # 探活是纯 GET：`Request` 上多带一份 body 会让网关把它当成别的东西。
+    assert [r.data for r in calls] == [None, None]
 
     # 官方形状是 `{name, version}` 两格都要有：只回 name 的占位服务若被当成网关，
     # 故障会推迟到拉目录那一步才炸，界面上看不出"对端不是 magpie"。
@@ -499,7 +506,7 @@ def test_magpie_probe_swallows_every_failure(monkeypatch: pytest.MonkeyPatch) ->
     """
 
     class _Boom:
-        def open(self, url: str, timeout: float = 0) -> _FakeHello:
+        def open(self, req: urllib.request.Request, timeout: float = 0) -> _FakeHello:
             raise OSError("connection refused")
 
     monkeypatch.setattr("rolecard_agent.config._MAGPIE_PROBE_OPENER", _Boom())
@@ -524,9 +531,11 @@ def test_magpie_probe_opener_never_goes_through_a_system_proxy(
     port, serve = _hello_server(b'{"name": "magpie"}')
     try:
         # 走模块级 opener（探活真用的那一只），而不是临时新建 —— 新建的就测不到构造点。
-        with config_module._MAGPIE_PROBE_OPENER.open(
-            f"http://127.0.0.1:{port}/api/hello", timeout=2
-        ) as res:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/hello",
+            headers={"Authorization": f"Bearer {config_module.MAGPIE_APP_KEY}"},
+        )
+        with config_module._MAGPIE_PROBE_OPENER.open(req, timeout=2) as res:
             assert res.read() == b'{"name": "magpie"}'
     finally:
         serve.shutdown()

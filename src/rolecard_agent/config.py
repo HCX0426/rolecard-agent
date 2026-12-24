@@ -102,6 +102,12 @@ DEFAULT_SILICONFLOW_BASE_URL = "https://api.siliconflow.cn/v1"
 # （https://github.com/yetone/magpie/blob/main/docs/integrating.md「Talk to the gateway」）。
 MAGPIE_DEFAULT_PORT = 3425
 
+#: 本应用在网关 Usage 页上的名字（`magpie-<应用名>`）。网关接受任意 key，这一格**不是凭据**，
+#: 只是让每次调用按名字记账；不带 key 时网关按 User-Agent 第一词记账，SDK 自带 UA 会把账
+#: 记到 SDK 名下（官方 integrating.md「The key names your app」）。目录的 `api_key_hint`
+#: 也引用它 —— 名字只在这里写一次。
+MAGPIE_APP_KEY = "magpie-rolecard"
+
 #: 探活的超时（秒）。用户在设置页点「拉取模型列表」时才会跑到这里，网关没起是常态，
 #: 所以这条路径的预算只有 1 秒 —— 拖住界面的代价比"晚 1 秒知道网关没开"大得多。
 MAGPIE_PROBE_TIMEOUT = 1.0
@@ -161,13 +167,19 @@ def magpie_probe(base_url: str | None = None) -> bool:
       * **失败即静默降级**：网关没装/没起/超时/答的不是 JSON/name 不对，一律 False，调用方
         据此退回"手填模型名"，绝不因此报错、卡住或让设置页加载失败。
 
+    请求带 `Authorization: Bearer MAGPIE_APP_KEY`：探活也是这个项目打给网关的一次调用，
+    不带 key 它就会被记到 SDK 的 User-Agent 名下，Usage 页上凭空多一行别人的账。
+
     超时 1 秒（`MAGPIE_PROBE_TIMEOUT`）：这条路径上用户正在等一次点击的回应。
     """
     root = (base_url or DEFAULT_MAGPIE_BASE_URL).rstrip("/")
     if root.endswith("/v1"):  # base_url 是 OpenAI 兼容端点，`/api/hello` 挂在根上
         root = root[: -len("/v1")]
     try:
-        with _MAGPIE_PROBE_OPENER.open(f"{root}/api/hello", timeout=MAGPIE_PROBE_TIMEOUT) as res:
+        req = urllib.request.Request(
+            f"{root}/api/hello", headers={"Authorization": f"Bearer {MAGPIE_APP_KEY}"}
+        )
+        with _MAGPIE_PROBE_OPENER.open(req, timeout=MAGPIE_PROBE_TIMEOUT) as res:
             if res.status != 200:
                 return False
             payload = json.loads(res.read(4096))

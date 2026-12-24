@@ -7,6 +7,7 @@ from rolecard_agent.config import (
     DEFAULT_LOCAL_BASE_URL,
     DEFAULT_MAGPIE_BASE_URL,
     DEFAULT_SILICONFLOW_BASE_URL,
+    MAGPIE_APP_KEY,
 )
 
 
@@ -116,7 +117,7 @@ MODEL_PROVIDERS: tuple[dict[str, object], ...] = (
         # 能按名字把调用记到具体项目上（docs/integrating.md「端点归一」第三条）。
         # 这一格就是那个名字：前端在用户没改过 key 时用它预填，省掉「网关要 key 但我不知道写
         # 什么」这一步。空 key 会让用量记到 SDK 的 User-Agent 名下，账目对不上项目。
-        "api_key_hint": "magpie-rolecard",
+        "api_key_hint": MAGPIE_APP_KEY,
         "base_url_hint": DEFAULT_MAGPIE_BASE_URL,
         "style": "openai",
         "default_base_url": DEFAULT_MAGPIE_BASE_URL,
