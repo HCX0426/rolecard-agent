@@ -189,14 +189,19 @@ def test_empty_thread_id_still_writes_without_a_lock() -> None:
     assert try_thread_write("", timeout=0.0) is True
 
 
-def test_run_turn_rejects_instead_of_forking_when_busy() -> None:
+def test_run_turn_rejects_instead_of_forking_when_busy(monkeypatch) -> None:
     """忙时的轮次必须明确拒绝，绝不无锁分叉（2026-10-04 审查快照、用户拍板）。
 
     旧语义等锁 150s 后"照样往下跑并留痕"——本地 8B 长轮 + 双窗口下就是消息被
     静默覆盖。现在：yield 一条 error 帧（409 的 SSE 形态）、图一次都不跑、锁不占。
+
+    `_TURN_LOCK_WAIT` 压到 0.1：这条验的是"等不到锁就拒绝"，不是 5 秒这个数本身
+    （数由断言里的文案兜着，值改了文案也会跟着变）。用生产值就是每条白等 5s。
     """
+    from rolecard_agent.core.agent import turn as turn_mod
     from rolecard_agent.core.agent.turn import Error as TurnError
 
+    monkeypatch.setattr(turn_mod, "_TURN_LOCK_WAIT", 0.1)
     assert try_thread_write("t-busy", timeout=0.0), "夹具没能占住锁"
     try:
 

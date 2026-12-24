@@ -326,8 +326,15 @@ def test_gateway_loop_identify_dispatch_heartbeat_reconnect() -> None:
     assert "qq_channel_reconnect" in tracer.names()
 
 
-def test_gateway_loop_stop_wakes_a_silent_connection() -> None:
-    """安静的连接（recv 永等）：置旗后 recv 轮询醒来看旗，整个 loop 自己收场。"""
+def test_gateway_loop_stop_wakes_a_silent_connection(monkeypatch) -> None:
+    """安静的连接（recv 永等）：置旗后 recv 轮询醒来看旗，整个 loop 自己收场。
+
+    `RECV_POLL_SECONDS` 压到 0.05（与 test_recv_poll_wakes_on_timeout_before_stop 同款）：
+    这条验的是"轮询醒来会看旗、然后自己收场"，不是 5 秒拍的实时性 —— 用生产值就是白等 5s。
+    """
+    from rolecard_agent.features.channels import qq as qq_mod
+
+    monkeypatch.setattr(qq_mod, "RECV_POLL_SECONDS", 0.05)
     tracer = _RecordingTracer()
     flag = {"stop": False}
 
@@ -347,7 +354,7 @@ def test_gateway_loop_stop_wakes_a_silent_connection() -> None:
         task = asyncio.create_task(
             gateway.run(stopping=lambda: flag["stop"], on_message=lambda m: None)
         )
-        await asyncio.sleep(0.3)  # 进 Identify + recv 轮询（recv 永等）
+        await asyncio.sleep(0.15)  # 进 Identify + recv 轮询（recv 永等），至少空转两拍
         assert task.get_loop() is asyncio.get_running_loop()
         flag["stop"] = True
         await asyncio.wait_for(task, timeout=10)  # 不置旗就收不了场 —— 这就是被钉的行为
@@ -662,8 +669,15 @@ def test_default_connect_uses_websockets(monkeypatch) -> None:
     assert calls == ["wss://fake-gw"]
 
 
-def test_periodic_heartbeat_fires_on_interval() -> None:
-    """心跳任务：到了 interval 就按最后序号发 op=1（20ms 短间隔让它在测试里真跳一次）。"""
+def test_periodic_heartbeat_fires_on_interval(monkeypatch) -> None:
+    """心跳任务：到了 interval 就按最后序号发 op=1（20ms 短间隔让它在测试里真跳一次）。
+
+    `RECV_POLL_SECONDS` 压到 0.05：收场靠的是"置旗 → recv 轮询下一拍看到旗"，
+    用生产值就是每条白等 5s。心跳本身仍按 hello 里的 20ms 真跳，断言不变。
+    """
+    from rolecard_agent.features.channels import qq as qq_mod
+
+    monkeypatch.setattr(qq_mod, "RECV_POLL_SECONDS", 0.05)
     tracer = _RecordingTracer()
     connections: list[FakeWS] = []
 
@@ -685,7 +699,7 @@ def test_periodic_heartbeat_fires_on_interval() -> None:
         task = asyncio.create_task(
             gateway.run(stopping=lambda: flag["stop"], on_message=lambda m: None)
         )
-        await asyncio.sleep(0.3)  # 远超 20ms 间隔：心跳必已发过
+        await asyncio.sleep(0.15)  # 远超 20ms 间隔：心跳必已发过
         flag["stop"] = True
         await asyncio.wait_for(task, timeout=10)
 
