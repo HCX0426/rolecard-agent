@@ -415,6 +415,8 @@ def check_update_feed() -> None:
     # 2026-11-04 收编（见 check_updater_channel_feed_wiring 注）：「文本出现 latest.yml」能被
     # 注释喂绿，所以钉的是产清单那行本身。2026-12-23 起本仓单机自用不发版，ci.yml 是唯一
     # 发布臂（release.yml 已删），闸行退化为「清单仍被产出」——更新链代码保留，只是恒无新版本。
+    # 2026-12-25 起那份 ci.yml 只剩一条手动打包臂：本行仍在，但**只有你点按钮打包时才被真跑一次**，
+    # 所以它是"清单还产得出来"的最后一个哨兵，不是每次提交的闸。
     ci_text = read_text((ROOT / ".github" / "workflows" / "ci.yml"), errors="strict")
     if "latest.yml" not in ci_text:
         problems.append("ci.yml 缺「latest.yml」：feed 清单没人产，检查更新会静默失灵")

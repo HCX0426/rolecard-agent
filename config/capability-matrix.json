@@ -21,12 +21,12 @@
         "dev",
         "ocr"
       ],
-      "来源": ".github/workflows/ci.yml 的 windows-release job（装 requirements.lock；dev 是 2026-10-06 加的 Windows 测试臂；ocr 是 2026-10-13 P0 修复加的随包 worker 构建臂）",
+      "来源": ".github/workflows/ci.yml 的 installer job（手动触发的打包臂，装 requirements.lock；ocr 是 2026-10-13 P0 修复加的随包 worker 构建臂）",
       "检查点": {
         "文件": ".github/workflows/ci.yml",
-        "job": "windows-release"
+        "job": "installer"
       },
-      "说明": "桌面安装包。2026-10-13 P0 起这条臂真的会建 .venv-ocr 并跑 build_ocr_worker.py（从前配置指着那份产物、CI 却从没构建过它 —— v0.3.0~v0.4.1 每个包都没本地 OCR）。OCR 栈只进 .venv-ocr，主 venv 依旧不带。"
+      "说明": "桌面安装包。2026-10-13 P0 起这条臂真的会建 .venv-ocr 并跑 build_ocr_worker.py（从前配置指着那份产物、CI 却从没构建过它 —— v0.3.0~v0.4.1 每个包都没本地 OCR）。OCR 栈只进 .venv-ocr，主 venv 依旧不带。2026-12-25 起这条臂是 ci.yml 里**唯一**的 job（原名 windows-release，随「只剩手动打包臂」改成 installer）。"
     },
     "dev": {
       "requires": [
@@ -37,12 +37,11 @@
         "mcp",
         "dev"
       ],
-      "来源": ".github/workflows/ci.yml 的 gate job",
+      "来源": "README.md「快速开始 · 要完整走一遍」那条锁安装命令",
       "检查点": {
-        "文件": ".github/workflows/ci.yml",
-        "job": "gate"
+        "文件": "README.md"
       },
-      "说明": "开发/CI 态；本地 OCR 另按 requirements-ocr.txt 装独立 .venv-ocr（可选）。"
+      "说明": "开发态（本机门禁、跑 pytest、打桌面包都是这一态）；本地 OCR 另按 requirements-ocr.txt 装独立 .venv-ocr（可选）。2026-12-25 起不再有 CI 的 gate job：门禁统一在 `dev-skills/scripts/gate.py --manifest gate-manifest.json` 本地跑（快档日常、`--full` 提交前），检查点因此落到 README 那条人人照抄的锁安装命令上。"
     }
   },
   "capabilities": {

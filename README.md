@@ -1,6 +1,5 @@
 # rolecard-agent
 
-[![CI](https://github.com/HCX0426/rolecard-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/HCX0426/rolecard-agent/actions/workflows/ci.yml)
 [![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/HCX0426/rolecard-agent/main/docs/coverage-badge.json)](docs/gate-readings.json)
 
 **本地优先的角色卡 Agent 运行时**：人设即配置、工具与知识可插拔、数据不出机器。

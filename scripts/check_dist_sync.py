@@ -1,4 +1,4 @@
-"""`frontend/dist` 入库同步检查：**本机全量门禁与 CI 共用这一份实现**（`R28-31`）。
+"""`frontend/dist` 入库同步检查：**只有这一份实现**（`R28-31`）。
 
 为什么要有这个文件：判据此前**有两份**，而且 CI 那份更弱 —— `ci.yml` 用
 `git diff --quiet -- frontend/dist`，而本文件用 `git status --porcelain`（含未跟踪文件）。
@@ -12,8 +12,8 @@ dist 是**有意入库**的第二份事实（clone 后不装 node 也能起控�
 而是 clone 与安装包静静带着旧界面（09-26 那批六轮 UI 整改之后就是这么漏的）。
 
 只在**构建之后**判：没重建过时"没差异"只说明没人动过文件，判断不了陈旧 —— 因此
-清单里它的 `ci_skip` 名单跳过了门禁 job（那个 job 不装 node），它跑在两处：本机 full 档、
-CI 的 frontend job（`ci.yml` 直调本文件）。
+清单里它挂 `ci_skip`，因为它必须在 `npm run build` 之后跑，而门禁快档不重建 dist。
+**2026-12-25 起它只剩一个入口：本机 full 档**（CI 的 frontend job 已随整份 ci.yml 瘦身删掉）。
 
 拿不到 git、或 git 报错时**返回"没漂移"**（不拦）：这条的价值是"确认漂移过"，
 一次误报就会让人开始忽略它的红（与 `check_consistency` 那族"未知不拦"同一条判据）。

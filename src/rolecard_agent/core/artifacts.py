@@ -3,10 +3,12 @@
 为什么要有这个模块（10-01，打包链台账 `R28-59`）：同一条事实此前写在六处 ——
 `build/sidecar/rolecard-backend` 这条路径由 `build_sidecar.py`、`check_bundle_parity.py`、
 `probe_package_artifact.py`、`install_package.ps1`、
-`shell/electron-builder.yml`、`.github/workflows/ci.yml` 各拼一遍；
+`shell/electron-builder.yml`、`.github/workflows/ci.yml`（当时的 CI 前端臂，已删）各拼一遍；
 装后那条 `_internal\\frontend\\dist` 由 ps1、probe、`scripts/baseline.py` 各拼一遍；
 安装包文件名模式由
 `electron-builder.yml`、`install_package.ps1`、`shell_release.py`、`ci.yml` 各写一遍。
+**今天 `ci.yml` 已不再拼任何路径**（2026-12-25 只剩一条手动打包臂），它的那一格改由
+`checks_runtime.py` 的 `artifact single source` 现读对账。
 漂移不会自己说话：`artifactName` 改了只有 ps1 那条会红（它按名字找安装包），而下载卡那一格
 按 glob 找 —— 它会安静地把新包当"没有包"，界面上那个下载入口直接消失，
 而"入口只在真有产物时渲染"本来是设计意图（不造死按钮），于是缺陷长得像正常行为。

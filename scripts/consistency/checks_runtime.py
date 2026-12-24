@@ -1820,8 +1820,9 @@ def check_gate_step_lists_aligned() -> None:
     `ci_skip` 这一格**刻意不再单列判据**：它从前是"另一处点名名单"，拼错的名字在那一步
     其实没跳过 CI；现在它是步骤自己身上的布尔位，写错只可能是 `"true"` 字符串这种
     **类型错** —— 那正是 `_load_manifest` 每次跑门禁都会拒掉的一类，尺子再钉一遍只是
-    同一句断言换个主人。数量的"有没有真进 CI"另由 `test_ci_deadline_layers.py` 按 ci.yml
-    实读（步骤名不在跳过集里 = 这一步必须真的出现在 CI 的 run 行里）。
+    同一句断言换个主人。数量的"有没有真进 CI"从前另由 `test_ci_deadline_layers.py`
+    按 ci.yml 实读；那份 ci.yml 已于 2026-12-25 瘦成一条手动打包臂、那个测试同批删除，
+    所以**这里只剩"清单自身完整"这一半**。
     """
     manifest = ROOT / "gate-manifest.json"
     offenders: list[str] = []

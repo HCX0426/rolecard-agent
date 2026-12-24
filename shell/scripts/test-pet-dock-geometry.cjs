@@ -14,7 +14,8 @@
 // 用户拍的「底下和上都不需要隐藏」。判它不产出边的两条 `dockEdgeFor` 读数在下面。
 //
 // 跑法（cwd=shell）：npm run test:dock   （先 npm run build 再跑这里）
-// 门禁：gate-manifest.json 的「壳桌宠趴边几何判据」步骤（full 档）+ ci.yml 的那一步。
+// 门禁：gate-manifest.json 的「壳桌宠趴边几何判据」步骤（full 档）—— 唯一入口；ci.yml 那条臂已于
+// 2026-12-25 删（打包臂不跑壳判据，它们在本机 full 档里逐字覆盖）。
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
