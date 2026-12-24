@@ -319,20 +319,62 @@ def list_roles() -> str:
 # --------------------------------------------------------------------------- fixtures
 
 
-@pytest.fixture
-def conn(tmp_path: Any) -> Iterator[sqlite3.Connection]:
-    """A bootstrapped in-temp-dir database, including one tenant, user and thread."""
-    connection = connect(tmp_path / "app.db")
-    bootstrap(connection, enabled_domains=())
-    connection.executescript(
-        """
-        INSERT INTO tenant (tenant_id, display_name) VALUES ('t1', 'demo');
-        INSERT INTO app_user (user_id, tenant_id, display_name) VALUES ('u1', 't1', 'demo user');
-        INSERT INTO session_thread (thread_id, user_id, current_role_id)
-            VALUES ('thread-1', 'u1', 'note_keeper');
-        """
+def _seed_template_db(path: pathlib.Path) -> None:
+    """把"一条刚建好的库"该有的东西一次写全：全套 DDL + 一个租户/用户/会话。"""
+    connection = connect(path)
+    try:
+        bootstrap(connection, enabled_domains=())
+        connection.executescript(
+            """
+            INSERT INTO tenant (tenant_id, display_name) VALUES ('t1', 'demo');
+            INSERT INTO app_user (user_id, tenant_id, display_name)
+                VALUES ('u1', 't1', 'demo user');
+            INSERT INTO session_thread (thread_id, user_id, current_role_id)
+                VALUES ('thread-1', 'u1', 'note_keeper');
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+@pytest.fixture(scope="session")
+def template_db(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
+    """会话级模板库：`bootstrap` 全套 DDL 只跑这一次，各用例复制文件（2026-12-24，P1-6）。
+
+    为什么值得：一次「connect + bootstrap + 三行种子」实测中位数 **22.3ms**（p90 26.3），
+    全档 `bootstrap` 被调用 256 次、合计 **2.41 秒**；而「复制模板 + connect」中位数
+    **5.9ms**（p90 6.6）。差值就是纯赚，且用例拿到的仍是"自己的、可随意写坏的"库 ——
+    与逐例建库的语义完全相同（不存在共享态）。
+
+    **WAL 怎么处理（报告点名的风险）**：`connect()` 钉的是 `journal_mode = WAL`，所以
+    写入会先落 `-wal`。模板建成后 `PRAGMA wal_checkpoint(TRUNCATE)` 把 WAL 整个并回主库
+    并截断，再 `close()` —— 实测收尾后目录里只剩 `.db`，没有 `-wal` / `-shm` 残留。
+    因此**只复制 `.db` 一个文件**：主库此时已自足，而新连接开在同一条 `journal_mode = WAL`
+    上会自己建一份空 `-wal`。漏掉 `-wal` 的旧数据风险由下面那条断言兜着 —— 不是"相信它
+    已经 checkpoint 了"，而是每次会话都验一遍。
+    """
+    root = tmp_path_factory.mktemp("db-template")
+    template = root / "app.db"
+    _seed_template_db(template)
+    probe = connect(template)
+    try:
+        probe.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+    finally:
+        probe.close()
+    leftovers = [p.name for p in root.iterdir() if p.suffix in {".db", "-wal", "-shm"}]
+    assert sorted(leftovers) == ["app.db"], (
+        "模板库收尾后不该留下 WAL/SHM（只复制 .db 的前提）：实际 " + repr(sorted(leftovers))
     )
-    connection.commit()
+    return template
+
+
+@pytest.fixture
+def conn(tmp_path: Any, template_db: pathlib.Path) -> Iterator[sqlite3.Connection]:
+    """A bootstrapped in-temp-dir database, including one tenant, user and thread."""
+    db_path = tmp_path / "app.db"
+    shutil.copyfile(template_db, db_path)
+    connection = connect(db_path)
     # 当前角色 ContextVar 是进程级的，`execute_tools` 会 `set` 而不复原（生产里每个请求
     # 自带一份上下文副本，测试里所有用例共用同一条）。不清零，`test_nodes` 里注入的角色
     # 会漏到后面的 `test_run_command`：那边同一个 DB 连接上，审批按角色作用域存，
