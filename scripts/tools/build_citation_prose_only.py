@@ -25,13 +25,19 @@ from consistency import checks_audit as ruler  # noqa: E402
 
 OUT = ROOT / "config" / "citation-prose-only.json"
 
+#: 与尺子（`checks_audit.check_citation_reachability`）**同一份扫描面**。
+#: 两边曾经不一致：尺子在 2026-12-24 补上 `.yml` / `.yaml`（工作流注释里的死指针），
+#: 本脚本没跟着扩，于是工作流里悬空的号永远进不了名单 —— 名单与尺子各说各话，
+#: `--check` 看着绿、`consistency` 步却红。加新后缀时两处一起改。
+SUFFIXES = (".py", ".ts", ".tsx", ".js", ".yml", ".yaml")
+
 
 def dangling_numbers() -> list[str]:
     """当前所有"代码里引用、却无家可归"的编号（豁免名单自身不算）。"""
     index = ruler._audit_index()
     _numbers, homes, _per_doc = index.scanned_citations()
     found: set[str] = set()
-    for path in ruler.iter_files(".py", ".ts", ".tsx", ".js"):
+    for path in ruler.iter_files(*SUFFIXES):
         text = path.read_text(encoding="utf-8", errors="ignore")
         for line in text.splitlines():
             for match in ruler._SECTION_RE.finditer(line):

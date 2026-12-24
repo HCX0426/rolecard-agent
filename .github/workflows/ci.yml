@@ -230,13 +230,13 @@ jobs:
           uv pip install --system -r requirements/requirements.lock -c config/constraints-linux.txt
 
       - name: 门禁 --ci（单趟 pytest）
-        # 用户 09-29 拍的（R28-24）："覆盖率与 baseline 比对不留在手动档，每次 push/PR 设防"
+        # 用户 09-29 拍的："覆盖率与 baseline 比对不留在手动档，每次 push/PR 设防"
         # —— 其中**覆盖率那一半被 2026-10-04 的拍板修订**（审查快照的 CI 门禁条目）：
         # --ci 从前把 fast 与 coverage 两趟 pytest 全跑，同一套 1490 条用例每次 push 重复一遍，
         # 是门禁臂两次顶穿 20 分钟的直接构成；现在 CI 只留单趟（无覆盖率），覆盖率档回到
         # 本机全量档（90%，`pyproject.toml` 的 `fail_under`，由本地 `--full` 与发布闸设防）。
         # GATE_READINGS_SCRATCH：runner 的读数写进 gitignore 的 build/，**不覆盖入库那份**
-        # （R28-74）。覆盖率是按平台的数 —— 本机 win32 91.92% / runner Linux 91.77%，
+        # —— 覆盖率是按平台的数，本机 win32 91.92% / runner Linux 91.77%，
         # 让 runner 回写就等于两份都对的数互相把对方判成漂移。
         env:
           GATE_READINGS_SCRATCH: "1"
@@ -665,7 +665,7 @@ jobs:
           npm ci --prefix shell
 
       - name: 通用门禁全量（覆盖率 + 前端 + 壳 + 离线冒烟）
-        # 同 `--ci` 那一步：runner 的读数不落进入库那份（R28-74，理由写在那儿）
+        # 同 `--ci` 那一步：runner 的读数不落进入库那份（理由写在那儿）
         env:
           GATE_READINGS_SCRATCH: "1"
         # 同 `--ci` 那一步的三层（③ 存在的理由与那句"没实测过 runner 有没有 timeout"都在那儿，

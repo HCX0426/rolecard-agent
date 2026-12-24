@@ -37,7 +37,7 @@
     {"name": "壳导航护栏与后端地址归一判据", "command": "npm run test:navigation", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
     {"name": "pytest(-x, 无覆盖率)", "command": "python scripts/pytest_with_evidence.py --lane fast --affected-subset {affected}", "mode": "fast", "timeout": 360, "affected": true,
       "readings": [{"pattern": "(\\d+) passed", "key": "backend_tests", "slot": "scratch", "head": true}]},
-    {"name": "consistency", "command": "python scripts/check_consistency.py", "mode": "both", "timeout": 120},
+    {"name": "consistency", "command": "python scripts/check_consistency.py && python scripts/tools/build_citation_prose_only.py --check", "mode": "both", "timeout": 150},
     {"name": "baseline --check", "command": "python scripts/baseline.py --check", "mode": "full", "timeout": 120},
     {"name": "pytest(覆盖率)", "command": "python scripts/pytest_with_evidence.py --lane coverage", "mode": "full", "timeout": 900, "ci_skip": true, "coverage_skip": true,
       "readings": [{"pattern": "Total coverage:\\s*([\\d.]+)%", "key": "coverage_percent", "slot": "canon", "badge": true, "platform": true, "platform_key": "coverage_platform"}]},
