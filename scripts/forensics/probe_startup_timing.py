@@ -95,7 +95,10 @@ TARGETS: list[tuple[Any, str, str]] = [
     # core.bootstrap 侧的独立绑定：apply_schema 是 from-import 的别名
     (core_bootstrap, "apply_schema", "④ apply_schema（含 ①②③ 与 DDL 脚本执行）"),
     (core_bootstrap, "seed_plugin_rows", "⑤ 插件播种"),
-    (core_bootstrap, "prune_retention_tables", "⑥ retention 清理"),
+    # retention 搬去了 `core/retention.py`（P1-6 的 split-brain 收口），bootstrap 以
+    # `from ... import run_retention` 拿到独立绑定 ⇒ 补丁打在 bootstrap 那一份上
+    # （这正是本模块 docstring 说的接线段）。
+    (core_bootstrap, "run_retention", "⑥ retention 清理"),
     # core.assembler 侧：build_knowledge / assemble_registry 搬去了 assembler（P2-1 Assembler
     # 刀，2026-10-09），build_runtime 以 `assembler.xxx(...)` 模块限定调用 ⇒ 打定义处即生效。
     (core_assembler, "build_knowledge", "⑦ 知识库装配"),
