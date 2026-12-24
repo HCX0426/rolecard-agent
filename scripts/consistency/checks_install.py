@@ -14,7 +14,7 @@ import tomllib
 
 from packaging.requirements import InvalidRequirement, Requirement
 
-from .core import ROOT, fails, out, warns
+from .core import ROOT, fails, out, read_text, warns
 from .platform_pins import CRASHES_ELSEWHERE, installed_edges, lock_findings, parse_lock
 
 RUNTIME_REQ_FILES = (
@@ -68,13 +68,13 @@ def _runtime_declared_names() -> set[str]:
         path = ROOT / name
         if not path.exists():
             continue
-        declared |= _package_names(path.read_text(encoding="utf-8", errors="ignore").splitlines())
+        declared |= _package_names(read_text(path).splitlines())
     return declared
 
 
 def check_pyproject() -> None:
     try:
-        pp = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        pp = tomllib.loads(read_text((ROOT / "pyproject.toml"), errors="strict"))
     except Exception as exc:  # noqa: BLE001
         out("pyproject.toml", False, str(exc))
         fails.append(f"pyproject.toml unreadable: {exc}")
@@ -95,12 +95,8 @@ def check_pyproject() -> None:
 
 def check_requirements_scope() -> None:
     """requirements/requirements.txt is the v1 kernel set. v2 deps must stay out of it."""
-    lines = [
-        line.split("#", 1)[0]
-        for line in (ROOT / "requirements" / "requirements.txt")
-        .read_text(encoding="utf-8")
-        .splitlines()
-    ]
+    req_text = read_text(ROOT / "requirements" / "requirements.txt", errors="strict")
+    lines = [line.split("#", 1)[0] for line in req_text.splitlines()]
     body = "\n".join(lines)
     leaked = [d for d in ("rapidocr", "opencv", "chromadb", "fastapi", "uvicorn") if d in body]
     out("requirements.txt scope", not leaked, f"leaked: {leaked}" if leaked else "v1 core only")
@@ -260,7 +256,7 @@ def check_installer_scope() -> None:
         if not path.exists():
             missing.append(f"{label} 这个入口文件不见了（{rel}）")
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         unrecognized = _unrecognized(text)
         if unrecognized:
             missing.append(
@@ -402,7 +398,7 @@ def check_lockfile_parity() -> None:
         if not lock_path.exists():
             problems.append(f"{lock_name} 不见了（入库产物，pip-compile 重新生成）")
             continue
-        lock_text = lock_path.read_text(encoding="utf-8", errors="ignore")
+        lock_text = read_text(lock_path)
         # 锁不钉镜像源（CONTRIBUTING 8.2）：本机 pip.ini 的 `--index-url/--trusted-host`
         # 漏进锁后，CI/镜像全被拖去清华源 —— 2026-10-27 GitHub 侧对镜像 403/空响应，
         # 镜像臂与 Windows 分片同根红两回。锁刷新脚本会剥这两行，手动提交的漏网由这把尺子拦。
@@ -431,7 +427,7 @@ def check_lockfile_parity() -> None:
                     "不符 —— 覆盖面被手改过？重新 pip-compile）"
                 )
                 continue
-            mirror_text = mirror_path.read_text(encoding="utf-8", errors="ignore")
+            mirror_text = read_text(mirror_path)
             for raw in mirror_text.splitlines():
                 text = raw.split("#", 1)[0].strip()
                 if not text or text.startswith("-"):
@@ -502,10 +498,7 @@ def check_lock_platform_markers() -> None:
     constraints_path = ROOT / "config" / "constraints-linux.txt"
     covered: set[str] = set()
     if constraints_path.exists():
-        covered = {
-            p.name
-            for p in parse_lock(constraints_path.read_text(encoding="utf-8", errors="ignore"))
-        }
+        covered = {p.name for p in parse_lock(read_text(constraints_path))}
     else:
         problems.append(
             "constraints-linux.txt 不见了 —— Linux 装配面的 `-c` 还引用着它"
@@ -517,7 +510,7 @@ def check_lock_platform_markers() -> None:
             problems.append(f"{lock_name} 不见了")
             continue
         p, n = lock_findings(
-            path.read_text(encoding="utf-8", errors="ignore"),
+            read_text(path),
             edges,
             lock_name,
             extra_pins=covered,
@@ -529,7 +522,7 @@ def check_lock_platform_markers() -> None:
         pin.name
         for lock_name in LOCK_SURFACES
         if (ROOT / lock_name).exists()
-        for pin in parse_lock((ROOT / lock_name).read_text(encoding="utf-8", errors="ignore"))
+        for pin in parse_lock(read_text(ROOT / lock_name))
         if pin.marker
     ]
     detail = (
@@ -614,7 +607,7 @@ def check_capability_matrix() -> None:
         fails.append("capability-matrix.json is missing")
         return
     try:
-        matrix = json.loads(path.read_text(encoding="utf-8"))
+        matrix = json.loads(read_text(path, errors="strict"))
     except (json.JSONDecodeError, OSError) as exc:
         out("capability matrix", False, f"矩阵读不出来：{exc}")
         fails.append(f"capability-matrix.json is unreadable: {exc}")
@@ -653,7 +646,7 @@ def check_capability_matrix() -> None:
         if not path.exists():
             problems.append(f"形态 {form} 的检查点 {rel} 不见了")
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         job = (spot.get("job") or "").strip()
         where = f"{form} 的检查点 {rel}" + (f" 的 {job} job" if job else "")
         if job:
@@ -681,7 +674,7 @@ def check_capability_matrix() -> None:
     # 正是这一格当初"静默"的形状，所以它归这条尺子管。（container 专属，与安装清单无关。）
     dockerfile = ROOT / "Dockerfile"
     if dockerfile.exists():
-        text = dockerfile.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(dockerfile)
         marker = _runtime_form_marker()
         # 值的边界要看死：`=container-MUTATED` 也含 `=container` 这个子串，用 `in` 判会绿 ——
         # 变异实测第一趟就是这么漏过去的，而值写坏的后果是形态判据运行期根本不成立
@@ -760,11 +753,11 @@ def check_dependency_parity() -> None:
     2026-10-04（审查快照）：比对从"包名集合"升级为"包名 → 约束"全字典 ——
     名字集合相等而约束漂移（`==3.1.1` vs 裸名）从此必红。
     """
-    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    pyproject = tomllib.loads(read_text((ROOT / "pyproject.toml"), errors="strict"))
 
     def _diff(label: str, py_lines: list[str], req_file: str) -> None:
         py_pins = _package_constraints(py_lines)
-        req_pins = _package_constraints((ROOT / req_file).read_text(encoding="utf-8").splitlines())
+        req_pins = _package_constraints(read_text((ROOT / req_file), errors="strict").splitlines())
         drift = {
             name: {"pyproject": py_pins.get(name), "requirements": req_pins.get(name)}
             for name in sorted(set(py_pins) | set(req_pins))

@@ -16,7 +16,7 @@ from .checks_audit import (  # noqa: F401 - 共享助手，定义在那边
     _TARGET_ROW_RE,
     _git_ignored,
 )
-from .core import ROOT, fails, iter_files, out
+from .core import ROOT, fails, iter_files, out, read_text
 
 _HEADLINE_ZONE_LINES = 35
 
@@ -47,7 +47,7 @@ def check_readme_headline_numbers() -> None:
     等于让这把尺子去起诉历史。
     """
     readme = ROOT / "README.md"
-    lines = readme.read_text(encoding="utf-8", errors="ignore").splitlines()
+    lines = read_text(readme).splitlines()
     zone = "\n".join(lines[:_HEADLINE_ZONE_LINES])
     problems: list[str] = []
     for pattern, label in (
@@ -128,7 +128,7 @@ def check_readme_quickstart() -> None:
     Regression guard: this section was lost once during a rewrite, while both docs/实施计划.md and
     docs/需求与验收标准.md still claimed the criterion was met (C21).
     """
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = read_text((ROOT / "README.md"), errors="strict")
     required = [
         "## 快速开始",
         "scripts/init_db.py",
@@ -157,7 +157,7 @@ def check_doc_references() -> None:
             continue
         if path == ROOT / "scripts" / "check_consistency.py":
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         for lineno, line in enumerate(text.splitlines(), 1):
             if pattern.search(line):
                 offenders.append(f"{path.relative_to(ROOT)}:{lineno}")
@@ -236,7 +236,7 @@ def check_doc_links() -> None:
         rel = path.relative_to(ROOT)
         if out_of_scope(rel):
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         for lineno, line in enumerate(text.splitlines(), 1):
             for ref in pattern.findall(line) + link_pattern.findall(line):
                 if "*" in ref or ref in not_yet:
@@ -302,7 +302,7 @@ def check_markdown_table_shape() -> None:
     offenders: list[str] = []
     for path in iter_files(".md"):
         rel = path.relative_to(ROOT)
-        lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        lines = read_text(path).splitlines()
         i = 0
         while i < len(lines):
             if not lines[i].lstrip().startswith("|") or i + 1 >= len(lines):
@@ -357,7 +357,7 @@ def _citation_targets(path: pathlib.Path) -> set[str]:
     # 与表格行那条纪律同一边。
     prose_head = re.compile(r"^\*\*(P[0-3]-\d+|ENGI-\d+)(?:[（(][^）)]*[)）])?")
     found: set[str] = set()
-    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+    for line in read_text(path).splitlines():
         for regex in (_TARGET_HEAD_RE, _TARGET_ROW_RE, prose_head):
             hit = regex.match(line)
             if hit:
@@ -412,7 +412,7 @@ def check_doc_freshness() -> None:
         rel = path.relative_to(ROOT)
         if "archive" in rel.parts:
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         header = _HEADER_DATE.search(text)
         if not header:
             continue
@@ -498,7 +498,7 @@ def check_doc_header_matches_last_touch() -> None:
         rel = path.relative_to(ROOT)
         if "archive" in rel.parts:
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         header = _HEADER_DATE.search(text)
         if not header:
             continue

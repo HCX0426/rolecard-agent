@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import ast
 import os
 import pathlib
 from typing import Any
@@ -52,7 +53,7 @@ IGNORED_DIRS = {
 }
 
 
-_file_walk_cache: dict[tuple[str, ...], list[pathlib.Path]] = {}
+_file_walk_cache: dict[tuple[Any, ...], list[pathlib.Path]] = {}
 
 
 #: 目录名的**前缀**规则：与 `.gitignore` 的 `.venv*/` 同一条纪律，逐名点名不行（见下面注释）。
@@ -71,7 +72,10 @@ def iter_files(*suffixes: str) -> list[pathlib.Path]:
     每次全量 rglob（frontend/node_modules 几万文件照走，只是最后被过滤）曾把整份脚本
     拖到 17s（门禁耗时盘点）。目录在单次运行内不会变，缓存 + 剪枝都是纯收益。
     """
-    key = tuple(sorted(suffixes))
+    # 键带 ROOT：测试会 `core.ROOT = tmp_path` 换世界，只按后缀缓存会把上一个世界的
+    # 路径列表交给新世界（`tests/unit/test_consistency_walk_pruning.py` 手工 clear，
+    # 其余换世界的测试没有 —— 与其要求每个调用方记得清，不如让键自己分得开）。
+    key = (ROOT, tuple(sorted(suffixes)))
     cached = _file_walk_cache.get(key)
     if cached is not None:
         return cached
@@ -85,6 +89,110 @@ def iter_files(*suffixes: str) -> list[pathlib.Path]:
             found.append(pathlib.Path(dirpath) / name)
     _file_walk_cache[key] = found
     return found
+
+
+# ------------------------------------------------------- 会话级读盘缓存
+#
+# 为什么有这一层：8 个判据模块各扫各的，同一份 `src/**` 被反复 rglob + `read_text` +
+# `ast.parse`（2026-12-24 实测一次跑完 8460 次 read_text / 3057 次 ast.parse / 350 万次
+# `ast.walk`，12.2s）。它们问的是**同一个世界的同一个文件**，答案在单次运行内不会变 ——
+# 每次重读只是把同一句话再说一遍。
+#
+# 三个不许省的设计：
+#   * **键是绝对路径**（不是相对 `ROOT` 的路径）：`tests/unit/test_consistency_walk_pruning.py`
+#     等直接 `core.ROOT = tmp_path` 换世界，而换世界之后 `ROOT / "src"` 已经是另一个
+#     **绝对路径** ⇒ 键自然不同，不需要额外"检测 ROOT 变了就清缓存"的机关
+#     （`iter_files` 的键里也补了 `ROOT`，同理）。
+#   * **键里带 mtime+size**：同一路径在**同一进程**里被改写（生成器写索引、测试写夹具）
+#     时自动失效。所以 `parse_ast_cached` 返回的树**不是**"本次运行的唯一真相"，跨调用
+#     只读、不许改节点属性 —— 全仓没有改 AST 的写法（`rg '\.lineno ='` 零命中），
+#     但下一个人要改就先读这段。
+#   * **解析失败与"文件不存在"也缓存**：`checks_*` 里 `try: ast.parse(...) except
+#     SyntaxError: continue` 的形状有二十多处，失败同样是确定答案，重算它只是把同一份
+#     SyntaxError 再抛一遍。
+
+_read_cache: dict[tuple[Any, ...], str] = {}
+_ast_cache: dict[tuple[Any, ...], ast.Module | None] = {}
+
+
+def _stamp(path: pathlib.Path) -> tuple[Any, ...]:
+    """(绝对路径, mtime_ns, size) —— 缓存键里"这是什么文件、哪一版"。"""
+    try:
+        stat = path.stat()
+    except OSError:
+        # 不存在：只按路径缓存（`None` 结果），下次真出现时 mtime 变了自然会重算。
+        return (path, 0, -1)
+    return (path, stat.st_mtime_ns, stat.st_size)
+
+
+def read_text(path: pathlib.Path, *, errors: str = "ignore") -> str:
+    """`path.read_text(encoding="utf-8", errors=...)`，按 (path, mtime, size) 会话缓存。
+
+    只支持判据实际用的那一种编码 —— 想读别的编码就先扩展这里，别在调用点各写一份
+    `encoding=`（那会把缓存切成两半，还会让人以为"缓存没生效"）。
+    """
+    key = (*_stamp(path), errors)
+    cached = _read_cache.get(key)
+    if cached is not None:
+        return cached
+    text = path.read_text(encoding="utf-8", errors=errors)
+    _read_cache[key] = text
+    return text
+
+
+def parse_ast(path: pathlib.Path, *, errors: str = "ignore") -> ast.Module | None:
+    """`ast.parse(read_text(path))`，会话缓存；解析不了返回 `None`（调用方 `continue`）。
+
+    返回 `None` 而不是抛异常，是为了让二十多处 `try/except SyntaxError: continue` 退化成
+    `if tree is None: continue` —— 判据语义不变（坏文件照样跳过），但同一个坏文件只解析
+    一次，也不再制造一层异常开销。
+    """
+    return _parse_cached(path, errors)[0]
+
+
+def parse_ast_ex(
+    path: pathlib.Path, *, errors: str = "ignore"
+) -> tuple[ast.Module | None, Exception | None]:
+    """同 `parse_ast`，但把解析异常一并交回。
+
+    只有**失败要报出来**的那几格用它（`eval harness api paths` 把 SyntaxError 的原文写进
+    `fails`）。返回 `None` 让它们自己编一句"解析失败"会丢掉 `exc` 里那句具体的语法错
+    位置 —— 文案是判据输出的一部分，提速不该顺手改掉它。
+    """
+    return _parse_cached(path, errors)
+
+
+def _parse_cached(path: pathlib.Path, errors: str) -> tuple[ast.Module | None, Exception | None]:
+    key = (*_stamp(path), errors)
+    if key in _ast_cache:
+        return _ast_cache[key]
+    try:
+        tree: ast.Module | None = ast.parse(read_text(path, errors=errors))
+        exc: Exception | None = None
+    except (SyntaxError, ValueError) as err:
+        tree = None
+        exc = err
+    _ast_cache[key] = (tree, exc)
+    return tree, exc
+
+
+def parse_ast_strict(path: pathlib.Path, *, errors: str = "ignore") -> ast.Module:
+    """同 `parse_ast`，但解析失败**照旧抛**（那几格原本就没有 `except`）。
+
+    只给"必须解析出来，否则这条判据没法给出结论"的调用点用（`base/paths.py` 的数据根、
+    `config.py` 的默认值这类）。把它们的异常吞成 `None` 是**判据语义变更**：原来解析
+    不出来会当场炸，改成跳过就是"读不到 ⇒ 判绿"，正是本仓反复踩的那族恒绿形状。
+    """
+    tree, exc = _parse_cached(path, errors)
+    if tree is None:
+        raise exc  # type: ignore[misc]  # 走到这里 exc 必非 None（tree/exc 同时赋值）
+    return tree
+
+
+#: 任务口径里的两个名字（`read_text_cached` / `parse_ast_cached`）。留成别名而不是另写一份：
+#: 两个名字指同一个函数，调用点写哪个都不会把缓存切成两半。
+read_text_cached = read_text
+parse_ast_cached = parse_ast
 
 
 def strip_comments(text: str) -> str:

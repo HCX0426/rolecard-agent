@@ -12,7 +12,7 @@ import re
 
 # 跨族共享助手：唯一定义在别的族模块，按「谁在用谁 import」接线（不复制定义）。
 from .checks_domain import _sql_table_names  # noqa: F401
-from .core import ROOT, fails, iter_files, out
+from .core import ROOT, fails, iter_files, out, parse_ast, parse_ast_strict, read_text
 
 
 def _declared_table_names() -> set[str]:
@@ -32,7 +32,7 @@ def _declared_table_names() -> set[str]:
 
 def _code_strings(path: pathlib.Path) -> list[tuple[int, str]]:
     """文件里的字符串常量（**扣掉 docstring**，注释本来就不是常量）。"""
-    tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
+    tree = parse_ast_strict(path)
     docstring_lines: set[int] = set()
     for node in ast.walk(tree):
         body = getattr(node, "body", None)
@@ -131,9 +131,8 @@ def check_api_holds_no_sql() -> None:
     for path in sorted((ROOT / "src" / "rolecard_agent" / "api").rglob("*.py")):
         rel = path.relative_to(ROOT).as_posix()
         scanned += 1
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except SyntaxError:
+        tree = parse_ast(path)
+        if tree is None:
             continue
         # 裸字符串语句 = docstring 的位置。它不是代码（与 `write txn ownership inventory`
         # 把协议声明排除掉是同一条道理）。
@@ -216,9 +215,8 @@ def check_log_channels_unified() -> None:
     for path in sorted(src.rglob("*.py")):
         rel = path.relative_to(ROOT).as_posix()
         scanned += 1
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except (SyntaxError, ValueError):
+        tree = parse_ast(path)
+        if tree is None:
             continue
         prints = 0
         for node in ast.walk(tree):
@@ -304,9 +302,8 @@ def check_sync_write_ownership() -> None:
 
     def insert_literals(path: pathlib.Path) -> list[str]:
         found: list[str] = []
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except SyntaxError:
+        tree = parse_ast(path)
+        if tree is None:
             return found
         for node in ast.walk(tree):
             if (
@@ -354,6 +351,10 @@ def check_sync_write_ownership() -> None:
 #: 判据只数**代码里的字符串常量**（注释/docstring 里提到表名不算），并跳过协议声明
 #: （函数体只有 `...` 或 `pass` —— 那是契约，不是写点：`DomainQueryService.create_report`
 #: 就是被这样误收过一次）。
+#: 写语句的字面形状。原来这个模式写在 `check_write_txn_ownership_inventory` 的列表推导里,
+#: 每个字符串常量都现编一次 —— 同一棵树走一遍要编上千次正则。
+_WRITE_SQL_RE = re.compile(r"\b(INSERT INTO|UPDATE\s+\w+|DELETE FROM)\b")
+
 WRITE_TXN_HELPERS = frozenset(
     {
         "src/rolecard_agent/core/storage/checkpointer.py::_set_flag",
@@ -425,29 +426,34 @@ def check_write_txn_ownership_inventory() -> None:
     found: set[str] = set()
     for path in sorted(src.rglob("*.py")):
         rel = path.relative_to(ROOT).as_posix()
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except SyntaxError:
+        tree = parse_ast(path)
+        if tree is None:
             continue
         for fn in ast.walk(tree):
             if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
                 continue
-            writes = [
-                n
-                for n in ast.walk(fn)
-                if isinstance(n, ast.Constant)
-                and isinstance(n.value, str)
-                and re.search(r"\b(INSERT INTO|UPDATE\s+\w+|DELETE FROM)\b", n.value)
-            ]
-            if not writes:
-                continue
-            ends = any(
-                isinstance(n, ast.Call)
-                and isinstance(n.func, ast.Attribute)
-                and n.func.attr in {"commit", "rollback"}
-                for n in ast.walk(fn)
-            )
-            if ends:
+            # 一次 `ast.walk(fn)` 同时问"有没有写语句"和"有没有收口" —— 分开走两遍是
+            # 同一棵树走两次（2026-12-24 实测：本判据全仓 1678 次 walk，其中一半是第二遍）。
+            # 顺序无关：只要见到 commit/rollback 就整支放过，见到写语句就记账，
+            # 最后再一起判。短路条件（`ends` 优先）与原两遍写法等价。
+            has_write = False
+            ends = False
+            for n in ast.walk(fn):
+                if not has_write and (
+                    isinstance(n, ast.Constant)
+                    and isinstance(n.value, str)
+                    and _WRITE_SQL_RE.search(n.value)
+                ):
+                    has_write = True
+                elif (
+                    isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Attribute)
+                    and n.func.attr in {"commit", "rollback"}
+                ):
+                    ends = True
+                if has_write and ends:
+                    break
+            if not has_write or ends:
                 continue
             real_body = [
                 n
@@ -496,9 +502,7 @@ def check_single_text_extractor() -> None:
         rel = path.relative_to(ROOT).as_posix()
         if rel == "src/rolecard_agent/base/text.py":
             continue  # 唯一实现本尊
-        for lineno, line in enumerate(
-            path.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1
-        ):
+        for lineno, line in enumerate(read_text(path).splitlines(), start=1):
             redefined = re.search(r"^\s*def _(?:text_of|serialize_text|content_text)\b", line)
             stringified = re.search(r"\bstr\(\s*getattr\([^()]*,\s*[\"']content[\"']", line)
             empty_defaulted = re.search(r"\.content\s+or\s+[\"'][\"']", line)
@@ -527,9 +531,8 @@ def find_dangling_write_txns(root: pathlib.Path | None = None) -> list[str]:
     base = root if root is not None else ROOT / "src" / "rolecard_agent"
     offenders: list[str] = []
     for path in sorted(base.rglob("*.py")):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except (SyntaxError, ValueError):
+        tree = parse_ast(path)
+        if tree is None:
             continue
         rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
         for node in ast.walk(tree):
@@ -590,12 +593,13 @@ def check_shape_migration_ddl() -> None:
     读侧 `no such column`（`repeat_penalty` 那一发的教训，文件注释自己记着）。
     这把尺子就是那句"逐列相等"的兑现：分叉当场红，不再等老库升上来才炸。
     """
-    schema_text = (ROOT / "src" / "rolecard_agent" / "core" / "schema.sql").read_text(
-        encoding="utf-8"
+    schema_text = read_text(
+        ROOT / "src" / "rolecard_agent" / "core" / "schema.sql", errors="strict"
     )
-    ms_text = (
-        ROOT / "src" / "rolecard_agent" / "core" / "model_settings" / "migration.py"
-    ).read_text(encoding="utf-8")
+    ms_text = read_text(
+        ROOT / "src" / "rolecard_agent" / "core" / "model_settings" / "migration.py",
+        errors="strict",
+    )
 
     def declared_columns(create_block: str) -> set[str]:
         """从 CREATE TABLE 的列定义区抓列名（跳过约束行、SQL `--` 注释、python 串的引号）。"""
@@ -654,7 +658,7 @@ def check_checkpoint_clock_upgrade_test() -> None:
         )
         out("checkpoint clock upgrade", False, "test file missing")
         return
-    src = path.read_text(encoding="utf-8")
+    src = read_text(path, errors="strict")
     required = {
         "fixture 自证（setup 建出的表不带 created_at）": '"created_at" not in _cols(conn)',
         "生产入口 ensure_checkpoint_clock（不许测试另起炉灶）": "ensure_checkpoint_clock(conn)",

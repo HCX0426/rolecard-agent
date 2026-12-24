@@ -16,7 +16,18 @@ import sys
 # 跨族共享助手：唯一定义在别的族模块，按「谁在用谁 import」接线（不复制定义）。
 from .checks_audit import _BANNED_USER_VISIBLE  # noqa: F401
 from .checks_config import config_env_contract
-from .core import ROOT, fails, iter_files, out, simple_yaml, warns
+from .core import (
+    ROOT,
+    fails,
+    iter_files,
+    out,
+    parse_ast,
+    parse_ast_ex,
+    parse_ast_strict,
+    read_text,
+    simple_yaml,
+    warns,
+)
 
 
 def _div_chain_parts(node: ast.AST) -> list[str]:
@@ -70,9 +81,8 @@ def check_artifact_single_source() -> None:
             rel = path.relative_to(ROOT).as_posix()
             if rel in exempt:
                 continue
-            try:
-                tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-            except SyntaxError:
+            tree = parse_ast(path)
+            if tree is None:
                 continue
             for node in ast.walk(tree):
                 haystack: list[str] = []
@@ -96,7 +106,7 @@ def check_artifact_single_source() -> None:
     problems: list[str] = []
     builder = ROOT / "shell" / "electron-builder.yml"
     if builder.exists():
-        text = builder.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(builder)
         name_line = re.search(r"^\s*artifactName:\s*(\S+)\s*$", text, flags=re.M)
         if not name_line or not name_line.group(1).startswith(f"{artifacts.APP_NAME}-"):
             problems.append(
@@ -110,7 +120,7 @@ def check_artifact_single_source() -> None:
                 f" ≠ {artifacts.BACKEND_NAME}"
             )
     ps1_path = ROOT / "scripts" / "install_package.ps1"
-    ps1_raw = ps1_path.read_text(encoding="utf-8", errors="ignore")
+    ps1_raw = read_text(ps1_path)
 
     def ps1_shape(variable: str) -> str | None:
         """`$X = Join-Path … "一段路径"` 里引号内那段的**归一形状**（反斜杠折叠、小写）。"""
@@ -137,7 +147,7 @@ def check_artifact_single_source() -> None:
     )
     if got_backend is not None and got_backend != want_backend:
         problems.append(f"ps1 里「刚构建那份」= {got_backend} 与出处不同形（应为 {want_backend}）")
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8", errors="ignore")
+    ci = read_text(ROOT / ".github" / "workflows" / "ci.yml")
     globs = set(re.findall(rf"{artifacts.APP_NAME}-[^\s'\"]*\.exe", ci))
     if globs and not all(re.match(rf"^{artifacts.APP_NAME}-[\w.*-]+\.exe$", g) for g in globs):
         problems.append(f"ci.yml 里的安装包模式与出处不同形：{sorted(globs)}")
@@ -182,7 +192,7 @@ def _data_root_write_dirs() -> dict[str, str]:
     """从**代码**里数出数据根下会写字的目录名（不看文件系统：文件系统里躺着的全是被忽略的运行时件）。"""
     dirs: dict[str, str] = {}
     paths_py = ROOT / "src" / "rolecard_agent" / "base" / "paths.py"
-    tree = ast.parse(paths_py.read_text(encoding="utf-8"))
+    tree = parse_ast_strict(paths_py, errors="strict")
     fn = next(
         (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "data_paths"),
         None,
@@ -199,7 +209,7 @@ def _data_root_write_dirs() -> dict[str, str]:
             if parts:
                 dirs[parts[0]] = f"base/paths.py::data_paths[{key.value}]"
     db_py = ROOT / "src" / "rolecard_agent" / "storage" / "db.py"
-    for node in ast.walk(ast.parse(db_py.read_text(encoding="utf-8"))):
+    for node in ast.walk(parse_ast_strict(db_py, errors="strict")):
         if not isinstance(node, ast.Assign):
             continue
         names = [t.id for t in node.targets if isinstance(t, ast.Name)]
@@ -211,7 +221,7 @@ def _data_root_write_dirs() -> dict[str, str]:
     # P2 错误签名的落盘目录（base/error_signatures.py）：目录名同样以常量存在，
     # 尺子按同款形状数到它 —— 运行时往数据根写的每一个目录都必须被 gitignore 管住。
     es_py = ROOT / "src" / "rolecard_agent" / "base" / "error_signatures.py"
-    for node in ast.walk(ast.parse(es_py.read_text(encoding="utf-8"))):
+    for node in ast.walk(parse_ast_strict(es_py, errors="strict")):
         if not isinstance(node, ast.Assign):
             continue
         names = [t.id for t in node.targets if isinstance(t, ast.Name)]
@@ -239,7 +249,7 @@ def check_data_root_dirs_gitignored() -> None:
         return
     lines = [
         ln.strip()
-        for ln in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        for ln in read_text((ROOT / ".gitignore"), errors="strict").splitlines()
         if ln.strip() and not ln.strip().startswith("#")
     ]
     ungoverned = [
@@ -420,7 +430,7 @@ def check_safety_prompt() -> None:
     delegated (CONTRIBUTING section 1).
     """
     path = ROOT / "src" / "rolecard_agent" / "core" / "agent" / "prompts.py"
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    text = read_text(path, errors="strict") if path.exists() else ""
     has_const = bool(re.search(r"^GLOBAL_SAFETY_PROMPT\s*=", text, flags=re.M))
     has_builder = "def build_system_prompt" in text
     has_rules = "禁止输出任何疾病诊断" in text
@@ -444,8 +454,8 @@ def check_milestone_alignment() -> None:
     混进来会让这把尺子永远红 —— 所以只认"基座（M…–M…）"这一句。
     两边必须同形，且**不许为空**（空 = 两边都把里程碑表删了 = 这把尺子失效）。
     """
-    readme_text = (ROOT / "README.md").read_text(encoding="utf-8")
-    overview_text = (ROOT / "docs" / "架构总览.md").read_text(encoding="utf-8")
+    readme_text = read_text((ROOT / "README.md"), errors="strict")
+    overview_text = read_text((ROOT / "docs" / "架构总览.md"), errors="strict")
     readme_ids = set(re.findall(r"\|\s*\*\*M(\d)\*\*", readme_text))
     overview_ids: set[str] = set()
     for lo, hi in re.findall(r"基座（M(\d)\s*[–\-~]\s*M(\d)", overview_text):
@@ -470,7 +480,7 @@ def check_v1_v2_boundary() -> None:
         path = ROOT / name
         if not path.exists():
             continue
-        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for lineno, line in enumerate(read_text(path, errors="strict").splitlines(), 1):
             if "v2." not in line:
                 continue
             if "接入层" in line or "单页" in line or "工程化前端" in line:
@@ -497,7 +507,7 @@ def _crlf_exempt_globs() -> set[str]:
     if not attr.exists():
         return set()
     globs: set[str] = set()
-    for line in attr.read_text(encoding="utf-8").splitlines():
+    for line in read_text(attr, errors="strict").splitlines():
         text = line.strip()
         if not text or text.startswith("#") or "eol=crlf" not in text:
             continue
@@ -599,7 +609,7 @@ def check_console_encoding() -> None:
     offenders: list[str] = []
     scripts = sorted((ROOT / "scripts").rglob("*.py"))
     for path in scripts:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = parse_ast_strict(path, errors="strict")
         literals = _printed_literals(tree)
         if not literals:
             continue
@@ -608,7 +618,7 @@ def check_console_encoding() -> None:
             continue  # 打出来的东西全在 GBK 里：这个脚本在任何 codepage 下都不会因 print 而崩
         except UnicodeEncodeError:
             pass
-        if "reconfigure" not in path.read_text(encoding="utf-8"):
+        if "reconfigure" not in read_text(path, errors="strict"):
             offenders.append(path.name)
     detail = (
         f"会 print GBK 装不下的字符而没重配编码：{offenders}"
@@ -689,17 +699,21 @@ def check_single_source_literals() -> None:
         )
         if is_test:
             continue
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except (SyntaxError, ValueError):
+        # 一次 parse、一次读盘（2026-12-24 提速）：原来同一份文本先无条件 parse 一遍、
+        # 再读一遍、`.py` 又 parse 一遍 —— 本条是全仓最贵的一格，实测 3.11s。
+        #
+        # **解析失败照旧跳过，包括非 Python 的 yml/ts/toml**：原文那道无条件 parse 排在
+        # `path.suffix == ".py"` 分支**之前**，所以 `.github/workflows/ci.yml` 这类文本件
+        # 几乎必然在上面就 `continue` 了，下面 `else` 那半边（按原文找）是**取不到输入的死
+        # 分支**。今天实测本仓这条分支命中 0 次。这里保留同样的口径：`parse_ast` 返回
+        # `None` 就跳过。放开它会让那些文本件当场被算成"抄写者"—— 那是判据口径变更，
+        # 不是提速，得单独决定（见交接说明）。
+        tree = parse_ast(path)
+        if tree is None:
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         hits: set[str] = set()
         if path.suffix == ".py":
-            try:
-                tree = ast.parse(text)
-            except (SyntaxError, ValueError):
-                continue
             docstrings = {
                 id(node.value)
                 for node in ast.walk(tree)
@@ -777,7 +791,7 @@ def check_appearance_single_source() -> None:
         if not p.exists():
             offenders.append(f"{rel} 不存在（尺子的输入丢了）")
             return None
-        return p.read_text(encoding="utf-8", errors="ignore")
+        return read_text(p)
 
     ts = _read(ts_rel)
     css = _read(css_rel)
@@ -930,7 +944,7 @@ def check_pet_geometry_single_source() -> None:
         if not p.exists():
             offenders.append(f"{rel} 不存在（尺子的输入丢了）")
             continue
-        texts[rel] = p.read_text(encoding="utf-8", errors="ignore")
+        texts[rel] = read_text(p)
 
     # 每个子串都必须带边界（= / 空格 / 引号），否则 `LEGACY_SIDE_TUCK_MOVED` 这种
     # 保留前缀的改名会包含原串 —— 2026-11-04 M5 变异就是这么骗过第一版尺子的。
@@ -1000,7 +1014,7 @@ def check_pet_hit_pad_single_source() -> None:
         if not p.exists():
             offenders.append(f"{rel} 不存在（尺子的输入丢了）")
             continue
-        texts[rel] = p.read_text(encoding="utf-8", errors="ignore")
+        texts[rel] = read_text(p)
 
     if owner_rel in texts and "export const PET_HOT_PAD = 6" not in texts[owner_rel]:
         offenders.append(
@@ -1060,7 +1074,7 @@ def check_clamp_single_source() -> None:
         if not p.exists():
             offenders.append(f"{rel} 不存在（尺子的输入丢了）")
             continue
-        texts[rel] = p.read_text(encoding="utf-8", errors="ignore")
+        texts[rel] = read_text(p)
 
     if pet_rel in texts:
         pet = texts[pet_rel]
@@ -1140,7 +1154,7 @@ def check_pet_reload_state_replay() -> None:
         if not p.exists():
             offenders.append(f"{rel} 不存在（尺子的输入丢了）")
             continue
-        texts[rel] = p.read_text(encoding="utf-8", errors="ignore")
+        texts[rel] = read_text(p)
 
     if win_rel in texts:
         win = texts[win_rel]
@@ -1196,7 +1210,7 @@ def check_window_open_wiring() -> None:
         if not p.exists():
             offenders.append(f"{rel} 不存在（尺子的输入丢了）")
             continue
-        texts[rel] = p.read_text(encoding="utf-8", errors="ignore")
+        texts[rel] = read_text(p)
 
     if nav_rel in texts and "export function windowOpenVerdict(" not in texts[nav_rel]:
         offenders.append(f"{nav_rel} 缺 windowOpenVerdict 判据本体")
@@ -1245,7 +1259,7 @@ def check_ipc_sender_guard() -> None:
         fails.append("ipc sender guard: [输入文件丢失]")
         return
 
-    src = p.read_text(encoding="utf-8", errors="ignore")
+    src = read_text(p)
     offenders: list[str] = []
 
     if "function fromOwnWindow(" not in src:
@@ -1306,7 +1320,7 @@ def check_health_data_root() -> None:
         fails.append("health data root: [输入文件丢失]")
         return
 
-    src = p.read_text(encoding="utf-8", errors="ignore")
+    src = read_text(p)
     offenders: list[str] = []
 
     if "from rolecard_agent.base.paths import console_dist_dir, user_data_root" not in src:
@@ -1330,7 +1344,7 @@ def check_health_data_root() -> None:
     if not t.exists():
         offenders.append(f"{test_rel} 缺失（行为半边没人测）")
     else:
-        tsrc = t.read_text(encoding="utf-8", errors="ignore")
+        tsrc = read_text(t)
         if 'body["data_root"]' not in tsrc or "user_data_root()" not in tsrc:
             offenders.append(f"{test_rel} 没钉 data_root == user_data_root()")
 
@@ -1365,7 +1379,7 @@ def check_quit_smoke_restore() -> None:
         fails.append("quit smoke restore: [输入文件丢失]")
         return
 
-    src = p.read_text(encoding="utf-8", errors="ignore")
+    src = read_text(p)
     offenders: list[str] = []
 
     try_i = src.find("let killed = false;")
@@ -1471,7 +1485,7 @@ def check_zero_status_apierror_has_kind() -> None:
         rel = path.relative_to(ROOT).as_posix()
         if ".test." in rel or "dist" in path.parts:
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         pos = 0
         while True:
             i = text.find("new ApiError(", pos)
@@ -1551,9 +1565,8 @@ def check_error_message_paths_resolve() -> None:
     )
     for file in sorted((ROOT / "src").rglob("*.py")):
         rel = file.relative_to(ROOT).as_posix()
-        try:
-            tree = ast.parse(file.read_text(encoding="utf-8", errors="ignore"))
-        except (SyntaxError, ValueError) as exc:
+        tree, exc = parse_ast_ex(file)
+        if tree is None:
             offenders.append(f"{rel} 解析失败（{type(exc).__name__}），这条尺子看不见它")
             continue
         for node in ast.walk(tree):
@@ -1665,8 +1678,8 @@ def check_updater_failure_readout_has_one_owner() -> None:
         fails.append(f"updater readout inputs missing: {offenders}")
         return
 
-    text = updater.read_text(encoding="utf-8", errors="ignore")
-    fb_text = feedback.read_text(encoding="utf-8", errors="ignore")
+    text = read_text(updater)
+    fb_text = read_text(feedback)
 
     checked = 0
     for call in _UPDATER_CATCH_SITES:
@@ -1755,7 +1768,7 @@ def check_updater_channel_feed_wiring() -> None:
         fails.append(f"updater channel inputs missing: {offenders}")
         return
 
-    src = updater.read_text(encoding="utf-8", errors="ignore")
+    src = read_text(updater)
     map_line = 'autoUpdater.channel = prefs.channel === "beta" ? "beta" : "latest";'
     allow_line = 'autoUpdater.allowPrerelease = prefs.channel === "beta";'
     if map_line not in src:
@@ -1819,7 +1832,7 @@ def check_gate_step_lists_aligned() -> None:
         fails.append("gate-manifest.json missing for step-list check")
         return
     try:
-        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data = json.loads(read_text(manifest, errors="strict"))
     except (OSError, json.JSONDecodeError) as exc:
         out("gate step lists aligned", False, f"gate-manifest.json 读不动：{exc}")
         fails.append(f"gate-manifest.json unreadable: {exc}")
@@ -1881,7 +1894,7 @@ def check_local_service_port_single_source() -> None:
             if rel == self_rel:
                 continue  # 本文件的表里必然写着这个端口（自指，同 single-source 的豁免）
             try:
-                text = path.read_text(encoding="utf-8", errors="ignore")
+                text = read_text(path)
             except OSError:
                 continue
             if "11434" not in text:
@@ -1932,7 +1945,7 @@ def check_dependency_layering() -> None:
     for req in sorted(ROOT.glob("requirements/requirements*.txt")):
         if req.name in non_runtime:
             continue
-        for line in req.read_text(encoding="utf-8").splitlines():
+        for line in read_text(req, errors="strict").splitlines():
             name = line.split("#", 1)[0].strip()
             if not name:
                 continue
@@ -1944,9 +1957,8 @@ def check_dependency_layering() -> None:
     first_seen: dict[str, str] = {}
     for path in sorted((ROOT / "src").rglob("*.py")):
         rel = path.relative_to(ROOT).as_posix()
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except SyntaxError:
+        tree = parse_ast(path)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -1991,7 +2003,7 @@ def check_bundled_copy() -> None:
         return
     hits: list[str] = []
     for path in assets:
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         for token in _BUNDLED_GENDERED:
             if token in _BUNDLED_COPY_ALLOWED:
                 continue
@@ -2020,7 +2032,7 @@ def check_vocabulary() -> None:
 
     assets = sorted((ROOT / "frontend" / "dist" / "assets").glob("*.js"))
     for path in assets:
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         for token in _BANNED_USER_VISIBLE:
             at = text.find(token)
             if at >= 0:
@@ -2029,9 +2041,8 @@ def check_vocabulary() -> None:
             soft += text.count("后端")
 
     for path in sorted((ROOT / "src").rglob("*.py")):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except (SyntaxError, ValueError):
+        tree = parse_ast(path)
+        if tree is None:
             continue
         docs = {
             id(node.value)
@@ -2187,11 +2198,9 @@ def check_deploy_env_parity() -> None:
         out("deploy env parity", False, "docker-compose.yml 不见了（公网那一档的部署面就是它）")
         fails.append("docker-compose.yml missing")
         return
-    compose = compose_path.read_text(encoding="utf-8", errors="ignore")
-    cfg_text = (ROOT / "src" / "rolecard_agent" / "config.py").read_text(
-        encoding="utf-8", errors="ignore"
-    )
-    env_text = (ROOT / ".env.example").read_text(encoding="utf-8", errors="ignore")
+    compose = read_text(compose_path)
+    cfg_text = read_text(ROOT / "src" / "rolecard_agent" / "config.py")
+    env_text = read_text(ROOT / ".env.example")
     # 已知旋钮 = config 认的**全部**键（映射表 + `src.get` 独立分支，AST 一份读法，
     # P3-9 第五格：从前这里自己再抄一条 `\("KEY", "field"\)` 正则 —— 同一结构两条读法、
     # 改一边漏一边，且它只认表、认不出 MODEL_BACKENDS 那族分支键）∪ `.env.example`
@@ -2218,11 +2227,11 @@ def check_deploy_env_parity() -> None:
         problems.append(f"AUTH_MODE={mode}：反代之后 auto 把所有人都当回环，等于没鉴权")
 
     caddy = ROOT / "deploy" / "Caddyfile"
-    caddy_text = caddy.read_text(encoding="utf-8", errors="ignore") if caddy.exists() else ""
+    caddy_text = read_text(caddy) if caddy.exists() else ""
     # 端口这两问按结构问（旧两条正则有**实测的三发漏检**，见 `_deploy_port_findings`）。
     problems.extend(_deploy_port_findings(compose, caddy_text))
 
-    readme = (ROOT / "README.md").read_text(encoding="utf-8", errors="ignore")
+    readme = read_text(ROOT / "README.md")
     required_vars = set(re.findall(r"\$\{([A-Z][A-Z0-9_]+):\?", compose))
     must_teach = sorted(v for v in required_vars if v not in readme)
     if must_teach:
@@ -2248,7 +2257,7 @@ def check_deploy_env_parity() -> None:
         # 读不出来就静默跳过，于是 D-b 那发变异（把豁免路径改掉）当场绿：尺子瞎了却报告正常。
         # 改成把 HEALTHCHECK 那条 CMD 里**所有**引号串挑出来，取以 `/` 开头的那一个。
         probe_line = ""
-        for line in dockerfile.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for line in read_text(dockerfile).splitlines():
             if "urlopen" in line:
                 probe_line = line
                 break
@@ -2273,7 +2282,7 @@ def check_deploy_env_parity() -> None:
     if caddy_file.exists() and caddy_env is not None:
         caddy_lines = [
             line
-            for line in caddy_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+            for line in read_text(caddy_file).splitlines()
             if not line.lstrip().startswith("#")  # 注释里的 `{$VAR}` 是解释，不是真的插值
         ]
         wanted = set(re.findall(r"\{\$([A-Z][A-Z0-9_]+)", "\n".join(caddy_lines)))
@@ -2284,7 +2293,7 @@ def check_deploy_env_parity() -> None:
     # (d) 同一个旋钮在两处有默认值时必须**说出为什么不同**（限流：镜像 30 / 自用 0 是两档形态
     #     的真实差别，不是漂移 —— 但"不是漂移"这件事得写在行上，否则下一次没人分得清）。
     #     example 里空值 = "默认不设"，那不是"另一个默认值"，不参与比对。
-    example_text = (ROOT / ".env.example").read_text(encoding="utf-8", errors="ignore")
+    example_text = read_text(ROOT / ".env.example")
     example_defaults = {
         key: value
         for key, value in re.findall(r"^([A-Z][A-Z0-9_]+)=(.*)$", example_text, flags=re.M)
@@ -2360,9 +2369,7 @@ def check_role_whitelists_resolve() -> None:
             continue
         if path.relative_to(ROOT).as_posix() == self_rel:
             continue  # 本文件 docstring 里的 `@tool("name")` 是讲解，不是声明（`R102-37` 幻影）
-        declared |= set(
-            re.findall(r'@tool\("(\w+)"\)', path.read_text(encoding="utf-8", errors="ignore"))
-        )
+        declared |= set(re.findall(r'@tool\("(\w+)"\)', read_text(path)))
 
     # 域种子角色（各域 `DomainSpec.seed_roles` 聚合，2026-10-04 起住在域自己包里）与
     # 内置角色同样随代码出厂：白名单写错名字要在这里大声失败，反向覆盖（声明了却没人

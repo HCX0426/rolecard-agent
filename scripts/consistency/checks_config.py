@@ -12,8 +12,9 @@ import pathlib
 import re
 import sys
 from collections import Counter
+from typing import Any
 
-from .core import ROOT, fails, iter_files, out
+from .core import ROOT, _stamp, fails, iter_files, out, parse_ast, read_text
 
 
 def check_config_contract() -> None:
@@ -33,7 +34,7 @@ def check_config_contract() -> None:
     来过"）：MAX_UPLOAD_BYTES 这族出厂默认与代码一致、以注释行给抄写形状。
     值漂移那一问仍然只看活键 —— 注释行没有"出厂默认"可比，两问口径不同是故意的。
     """
-    env_text = (ROOT / ".env.example").read_text(encoding="utf-8")
+    env_text = read_text(ROOT / ".env.example", errors="strict")
     env_keys = set(
         re.findall(
             r"^([A-Z][A-Z0-9_]+)=",
@@ -41,7 +42,7 @@ def check_config_contract() -> None:
             flags=re.M,
         )
     )
-    cfg_text = (ROOT / "src" / "rolecard_agent" / "config.py").read_text(encoding="utf-8")
+    cfg_text = read_text(ROOT / "src" / "rolecard_agent" / "config.py", errors="strict")
     table, cfg_keys = config_env_contract(cfg_text)
     # 读法金丝雀：现网表 51 对、下限 40。config.py 一旦换形状（把表挪出 `for … in (…)` 的
     # 元组字面量、改成别的构造），这里会塌 —— 而"键变少"的契约**只会变绿**（要问的键变
@@ -264,6 +265,39 @@ _ENV_BRANCH_PAIRS: list[tuple[str, str]] = [
 _JSON_BLOB_EXEMPT = {"MODEL_BACKENDS"}
 
 
+def _dotted(node: ast.AST) -> str:
+    """`Name` / `Attribute` 链的 `a.b.c` 形式；别的节点给 `""`（认不出就不是它）。
+
+    替代原来的 `ast.unparse(node.func).endswith("environ.get")`（2026-12-24 提速）：
+    `ast.unparse` 要把整棵子树渲染成字符串，而这里只问"是不是以 environ 结尾"，
+    两个栈就够。语义**逐字等价** —— 原来问的就是渲染结果的**后缀**，所以 `os.environ`
+    与 `environ` 都算（本仓两种写法并存），而 `x.environ` 这种名字被 shadow 的写法
+    在原文里也算数，这里同样算数（不收紧口径）。
+    """
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        inner = _dotted(node.value)
+        return f"{inner}.{node.attr}" if inner else node.attr
+    return ""
+
+
+def _is_environ(node: ast.AST) -> bool:
+    """渲染结果以 `environ` 结尾 —— 与原来 `ast.unparse(...).endswith("environ")` 同义。"""
+    dotted = _dotted(node)
+    return bool(dotted) and (dotted == "environ" or dotted.endswith(".environ"))
+
+
+#: `src/**` 的 env 读取结果（2026-12-24）。本函数被 4 处调用，其中 2 处问的是同一个
+#: `src/rolecard_agent` 目录 —— 每次重走 rglob + 全量 parse，实测 2.28s。
+#:
+#: 键里**必须**带每个文件的 mtime+size：只带 `(ROOT, src)` 时，同一个 `tmp_path` 里
+#: 先写一份绿的 `run_api.py`、再改写成语法坏的一份，第二问会拿到第一份的缓存 ——
+#: `test_冒烟参数豁免_但读不到名字时必须红` 的红臂当场变绿，正好是本仓最怕的恒绿形状。
+#: 带签章后"同一个世界被改过"自然失效，不需要清缓存的机关。
+_ENV_READ_CACHE: dict[tuple[Any, ...], dict[str, str]] = {}
+
+
 def _env_names_read_in_src(src: pathlib.Path) -> dict[str, str]:
     """通过 `os.environ` 读到的变量名 → 第一处 `文件:行`。
 
@@ -276,22 +310,26 @@ def _env_names_read_in_src(src: pathlib.Path) -> dict[str, str]:
     把文件当目录传，得到的是"没读到"而不是报错，而"没读到"在断言里就是恒绿。
     """
     paths = [src] if src.is_file() else sorted(src.rglob("*.py"))
+    # 键 = 参与统计的那批文件各自签章的指纹（见 `_ENV_READ_CACHE` 的注释）。
+    key = (ROOT, src, tuple(_stamp(p) for p in paths))
+    cached = _ENV_READ_CACHE.get(key)
+    if cached is not None:
+        return dict(cached)
     found: dict[str, str] = {}
     for path in paths:
         rel = path.relative_to(ROOT).as_posix()
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except SyntaxError:
+        tree = parse_ast(path)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             name = None
-            if isinstance(node, ast.Call) and ast.unparse(node.func).endswith("environ.get"):
+            if isinstance(node, ast.Call) and _dotted(node.func).endswith("environ.get"):
                 if node.args and isinstance(node.args[0], ast.Constant):
                     name = node.args[0].value
-            elif isinstance(node, ast.Subscript) and ast.unparse(node.value).endswith("environ"):
+            elif isinstance(node, ast.Subscript) and _is_environ(node.value):
                 if isinstance(node.slice, ast.Constant):
                     name = node.slice.value
-            elif isinstance(node, ast.Compare) and ast.unparse(node.left).endswith("environ"):
+            elif isinstance(node, ast.Compare) and _is_environ(node.left):
                 for comp in [node.left, *node.comparators]:
                     if isinstance(comp, ast.Constant):
                         name = comp.value
@@ -301,7 +339,8 @@ def _env_names_read_in_src(src: pathlib.Path) -> dict[str, str]:
                 and name not in found
             ):
                 found[name] = f"{rel}:{getattr(node, 'lineno', 0)}"
-    return found
+    _ENV_READ_CACHE[key] = found
+    return dict(found)
 
 
 #: example 里教了、代码**刻意**不读的键。进这张表必须写理由 —— 与 `_ENV_DEFAULT_EXEMPT`
@@ -334,10 +373,8 @@ def check_env_keys_have_readers() -> None:
       * 读不到输入判红，不判通过：config 表读出 0 对、或 src 解析出 0 个 env 名，
         都是尺子自己坏了（空集合会让下面算成全绿 —— 恒绿尺子，先掐掉）。
     """
-    env_text = (ROOT / ".env.example").read_text(encoding="utf-8", errors="ignore")
-    cfg_text = (ROOT / "src" / "rolecard_agent" / "config.py").read_text(
-        encoding="utf-8", errors="ignore"
-    )
+    env_text = read_text(ROOT / ".env.example")
+    cfg_text = read_text(ROOT / "src" / "rolecard_agent" / "config.py")
     taught = set(re.findall(r"^[ \t]*#?[ \t]*([A-Z][A-Z0-9_]{2,})[ \t]*=", env_text, re.M))
     if not taught:
         out("env keys have readers", False, ".env.example 读不出任何抄写形状的键 —— 不许静默绿")
@@ -383,9 +420,9 @@ def check_startup_env_documented() -> None:
     开关，不是部署契约，写进 example 只会让人以为设了它就能改变应用行为。
     """
     sys.path.insert(0, str(ROOT / "src"))
-    env_text = (ROOT / ".env.example").read_text(encoding="utf-8", errors="ignore")
+    env_text = read_text(ROOT / ".env.example")
     cfg_path = ROOT / "src" / "rolecard_agent" / "config.py"
-    cfg_text = cfg_path.read_text(encoding="utf-8", errors="ignore")
+    cfg_text = read_text(cfg_path)
     documented = _env_example_documented(env_text, cfg_text)
 
     read = _env_names_read_in_src(ROOT / "src" / "rolecard_agent")
@@ -423,10 +460,8 @@ def check_entrypoint_env_documented() -> None:
     随宿主消失：搬到真正的主人名下，这一条就是那个宿主。
     """
     entrypoint = ROOT / "scripts" / "run_api.py"
-    env_text = (ROOT / ".env.example").read_text(encoding="utf-8", errors="ignore")
-    cfg_text = (ROOT / "src" / "rolecard_agent" / "config.py").read_text(
-        encoding="utf-8", errors="ignore"
-    )
+    env_text = read_text(ROOT / ".env.example")
+    cfg_text = read_text(ROOT / "src" / "rolecard_agent" / "config.py")
     documented = _env_example_documented(env_text, cfg_text)
     read = _env_names_read_in_src(entrypoint) if entrypoint.exists() else {}
     # 读不到 ≠ 没人读：文件在却一个 env 名都解析不出来（路径错/语法错被跳过）时，
@@ -489,18 +524,14 @@ def check_dead_config() -> None:
     是"配了没用"，少盖一类没有道理。
     """
     cfg_path = ROOT / "src" / "rolecard_agent" / "config.py"
-    fields = _settings_field_names(cfg_path.read_text(encoding="utf-8"))
+    fields = _settings_field_names(read_text(cfg_path, errors="strict"))
     # 一个字段都没读出来 = 解析没跟上（文件没了/结构换了），而空字段集对这条断言恒绿 ——
     # 与 entrypoint 那条"读不到就红"同一条纪律：先掐掉恒绿的形状。
     if not fields:
         out("dead config", False, "config.py 一个注解字段都没读出来 —— 结构变了？不许恒绿")
         fails.append(f"settings fields unreadable: {cfg_path.name}")
         return
-    others = "\n".join(
-        p.read_text(encoding="utf-8", errors="ignore")
-        for p in iter_files(".py")
-        if "tests" not in p.parts
-    )
+    others = "\n".join(read_text(p) for p in iter_files(".py") if "tests" not in p.parts)
     # Count across production code INCLUDING config.py, and require more than the declaration
     # line itself. Excluding config.py looked right but produced a false positive:
     # `model_backends` is read by `backend()` and `resolve_fallbacks()` in that same file.
@@ -539,7 +570,7 @@ def check_env_example_models() -> None:
     sys.path.insert(0, str(ROOT / "src"))
     from rolecard_agent.config import DEFAULT_LOCAL_BACKEND, RETIRED_LOCAL_MODELS  # noqa: PLC0415
 
-    text = (ROOT / ".env.example").read_text(encoding="utf-8")
+    text = read_text(ROOT / ".env.example", errors="strict")
     offenders: list[str] = []
 
     # 1) 生效的 MODEL_BACKENDS 行（注释掉的示例行不算：那是"按需添加"的写法示范）
@@ -565,7 +596,7 @@ def check_env_example_models() -> None:
     bat = ROOT / "start.bat"
     if bat.exists():
         expected_think = ",".join(_CfgSettings().model_thinking_models)
-        for line in bat.read_text(encoding="utf-8", errors="ignore").splitlines():
+        for line in read_text(bat).splitlines():
             m = re.match(r"\s*set\s+MODEL_THINKING_MODELS=(.*)", line, flags=re.I)
             if not m:
                 continue

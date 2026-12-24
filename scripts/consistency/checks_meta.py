@@ -13,7 +13,19 @@ import re
 import sys
 import tomllib
 
-from .core import ROOT, YamlSubsetError, fails, iter_files, out, simple_yaml, warns
+from .core import (
+    ROOT,
+    YamlSubsetError,
+    fails,
+    iter_files,
+    out,
+    parse_ast,
+    parse_ast_ex,
+    parse_ast_strict,
+    read_text,
+    simple_yaml,
+    warns,
+)
 
 
 def check_stale_identifiers() -> None:
@@ -38,7 +50,7 @@ def check_stale_identifiers() -> None:
     for path in candidates:
         if not path.exists() or path in allowed or archive in path.parents:
             continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         for token in stale:
             if token in text:
                 warns.append(f"{path.relative_to(ROOT)} still mentions {token!r}")
@@ -120,9 +132,7 @@ def check_ci_host_python_stdlib_only(
     if not ci.exists():
         problems.append("找不到 .github/workflows/ci.yml，这条没法判")
     else:
-        for lineno, line in enumerate(
-            ci.read_text(encoding="utf-8", errors="replace").splitlines(), 1
-        ):
+        for lineno, line in enumerate(read_text(ci).splitlines(), 1):
             if line.lstrip().startswith("#"):
                 # 注释里可以**谈**这个写法（这条尺子自己的由来就写在 ci.yml 的注释里），
                 # 它不是要执行的命令。第一版没跳过注释 ⇒ 把那句注释读成一次真 import，
@@ -191,22 +201,22 @@ def check_version_parity() -> None:
         return found.group(1) if found else None
 
     py = grep_version(
-        (ROOT / "pyproject.toml").read_text(encoding="utf-8"),
+        read_text((ROOT / "pyproject.toml"), errors="strict"),
         r'^version = "([^"]+)"',
     )
     api = grep_version(
-        (ROOT / "src/rolecard_agent/api/main.py").read_text(encoding="utf-8"),
+        read_text((ROOT / "src/rolecard_agent/api/main.py"), errors="strict"),
         # 读的是 `API_VERSION` 那个常量（`R28-26`）：这里是 `version="x.y.z"`，
         # 恰好只盖住 FastAPI 那一处，而 `/api/health` 里还有一份手写副本在正则外面。
         # 两处现在合成一份，检查也跟着读那一份。
         r'^API_VERSION = "([^"]+)"',
     )
     shell = grep_version(
-        (ROOT / "shell/package.json").read_text(encoding="utf-8"),
+        read_text((ROOT / "shell/package.json"), errors="strict"),
         r'"version":\s*"([^"]+)"',
     )
     front = grep_version(
-        (ROOT / "frontend/package.json").read_text(encoding="utf-8"),
+        read_text((ROOT / "frontend/package.json"), errors="strict"),
         r'"version":\s*"([^"]+)"',
     )
     bad: list[str] = []
@@ -230,7 +240,7 @@ def check_version_parity() -> None:
     # `0.1.0`，其中"installer 进程退干净没有"那条匹配的是 `rolecard-agent-0.1.0*` ——
     # 升版本后它匹配不到任何东西，于是那个检查**永远通过**（而不是永远失败）。
     # 结构上盖不住的检查就要求文件里没有副本可漂，这比对齐两份更稳。
-    ps1_raw = (ROOT / "scripts/install_package.ps1").read_text(encoding="utf-8", errors="ignore")
+    ps1_raw = read_text(ROOT / "scripts/install_package.ps1")
     # 只查**代码行**：PowerShell 的 `#` 注释里写"从前这里是 0.1.0"是这件东西存在的理由，
     # 不是可漂的副本。剥注释这件事本身就是这条检查的一半价值。
     ps1 = "\n".join(line for line in ps1_raw.splitlines() if not line.lstrip().startswith("#"))
@@ -280,7 +290,7 @@ def check_update_feed() -> None:
         # 只切 `publish:` 那一段喂 simple_yaml —— 整份 yml 它读不动（extraResources 的
         # `- from:` / 更深缩进的 `to:` 是它子集之外的混合形状）。切法：从 `publish:` 那行起，
         # 收到下一个**顶格**（缩进 0）非注释行为止，整段去掉公共缩进后解析。
-        raw = yml_path.read_text(encoding="utf-8").splitlines()
+        raw = read_text(yml_path, errors="strict").splitlines()
         block: list[str] = []
         inside = False
         for line in raw:
@@ -322,7 +332,7 @@ def check_update_feed() -> None:
     cfg_repo = None
     cfg_path = ROOT / "src" / "rolecard_agent" / "config.py"
     if cfg_path.exists():
-        tree = ast.parse(cfg_path.read_text(encoding="utf-8"))
+        tree = parse_ast_strict(cfg_path, errors="strict")
         for node in ast.walk(tree):
             if (
                 isinstance(node, ast.AnnAssign)
@@ -338,7 +348,7 @@ def check_update_feed() -> None:
     example_repo = None
     example = ROOT / ".env.example"
     if example.exists():
-        for line in example.read_text(encoding="utf-8").splitlines():
+        for line in read_text(example, errors="strict").splitlines():
             if line.startswith("UPDATE_REPO="):
                 example_repo = line.split("=", 1)[1].strip()
     if example_repo is None:
@@ -355,14 +365,14 @@ def check_update_feed() -> None:
 
     # 发布链：latest.yml 要产出来（yml 不许关掉差量清单）、要传进 Release（两条 workflow）。
     if yml_path.exists():
-        yml_text = yml_path.read_text(encoding="utf-8")
+        yml_text = read_text(yml_path, errors="strict")
         if re.search(r"(?m)^\s*differentialPackage:\s*false", yml_text):
             problems.append("electron-builder.yml 写了 differentialPackage:false，会停掉清单")
     # 2026-11-04 收编（见 check_updater_channel_feed_wiring 注）：release.yml 钉闸行本身
     # ——「文本出现 latest.yml」能被注释喂绿，删闸留注释照样绿；且发布走 artifact/*.yml
     # glob 上传不点名，这份文件里 latest.yml 的特异行就是闸行。ci.yml 没这道闸，维持点名级。
     for wf, anchor in (("release.yml", "ls artifact/latest.yml"), ("ci.yml", "latest.yml")):
-        text = (ROOT / ".github" / "workflows" / wf).read_text(encoding="utf-8")
+        text = read_text((ROOT / ".github" / "workflows" / wf), errors="strict")
         if anchor not in text:
             problems.append(f"{wf} 缺「{anchor}」：feed 清单没人产/没人传，检查更新会静默失灵")
 
@@ -370,7 +380,7 @@ def check_update_feed() -> None:
     # —— 它是运行期 require 的，打进 asar 的那份靠它）。
     pkg_path = ROOT / "shell" / "package.json"
     if pkg_path.exists():
-        pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+        pkg = json.loads(read_text(pkg_path, errors="strict"))
         if "electron-updater" not in (pkg.get("dependencies") or {}):
             problems.append("electron-updater 不在 shell 的 dependencies（运行期 require 不到）")
 
@@ -409,14 +419,14 @@ def check_changelog() -> None:
         # 与 `_imported_modules` AST 化那次是同一个坑）。按 TOML 结构读 `[project].version`
         # 才是在问"这一格的值"，而不是在文本里找一个长得像的行。
         try:
-            parsed = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+            parsed = tomllib.loads(read_text(pyproject, errors="strict"))
             version = parsed.get("project", {}).get("version")
         except (tomllib.TOMLDecodeError, OSError):
             version = None
     if not path.exists():
         problems.append("CHANGELOG.md 不见了（版本改了却没有变更史）")
     else:
-        text = path.read_text(encoding="utf-8")
+        text = read_text(path, errors="strict")
         if not re.search(r"(?m)^## \[Unreleased\]", text):
             problems.append("`## [Unreleased]` 那一节不见了（新条目没有落点）")
         released = re.findall(r"(?m)^## \[([^\]]+)\]", text)
@@ -466,7 +476,7 @@ def check_coverage_threshold() -> None:
     threshold: int | None = None
     pyproject = ROOT / "pyproject.toml"
     if pyproject.exists():
-        cfg = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        cfg = tomllib.loads(read_text(pyproject, errors="strict"))
         threshold = cfg.get("tool", {}).get("coverage", {}).get("report", {}).get("fail_under")
     if threshold is None:
         # 配置里没有这一格是确认的负面：coverage.py 缺 fail_under 等于不设防，而命令行里
@@ -479,10 +489,7 @@ def check_coverage_threshold() -> None:
             if not path.exists():
                 problems.append(f"{rel} 不见了（里面抄着覆盖率阈值）")
                 continue
-            hits = [
-                g1 or g2
-                for g1, g2 in pattern.findall(path.read_text(encoding="utf-8", errors="ignore"))
-            ]
+            hits = [g1 or g2 for g1, g2 in pattern.findall(read_text(path))]
             if not hits:
                 problems.append(f"{rel} 里找不到阈值短语（尺子失去主体 —— 是短语变了形吗）")
             bad = sorted({h for h in hits if int(h) != int(threshold)})
@@ -493,7 +500,7 @@ def check_coverage_threshold() -> None:
         readings_path = ROOT / "docs" / "gate-readings.json"
         if readings_path.exists():
             try:
-                readings = json.loads(readings_path.read_text(encoding="utf-8"))
+                readings = json.loads(read_text(readings_path, errors="strict"))
             except ValueError:
                 problems.append("gate-readings.json 读不出 JSON（产物坏了，另说）")
             else:
@@ -555,20 +562,28 @@ def _enclosing_func(tree: ast.Module) -> dict[int, str]:
 
     从节点往上走 parent 链，遇到函数就收名字，最后倒序拼接：嵌套函数（工具闭包、
     节点闭包）会带上外层，`make_memory_tool.memory_save` 这种就是靠它认出来的。
+
+    两遍 `ast.walk` 改成一遍（2026-12-24）：原来先 walk 一遍建 parent 表、再 walk 一遍
+    对**每个节点**沿 parent 链往上走 —— 单条树实测 2.02s / 155 次调用，而 `src/**` 的树
+    动辄几千节点，每条链都要重走一遍外层。这里改成一个 DFS：进节点时把"当前所在的函数名"
+    压栈，`id(node)` 直接记成 `".".join(stack)`。结果与原来**逐节点等价**（同样的链、
+    同样的 `<module>` 兜底），但每个节点只被访问一次、每个名字只被拼一次。
     """
-    parents: dict[ast.AST, ast.AST] = {}
-    for node in ast.walk(tree):
+    # 显式栈（不用递归）：`a + a + a + …` 这种左深链能有几千层，递归版会在长表达式上
+    # 撞 RecursionError —— 那是"提速把判据跑挂"的典型翻车法。
+    out_map: dict[int, str] = {id(tree): "<module>"}
+    stack: list[tuple[ast.AST, str]] = [(tree, "")]
+    while stack:
+        node, chain = stack.pop()
         for child in ast.iter_child_nodes(node):
-            parents[child] = node
-    out_map: dict[int, str] = {}
-    for node in ast.walk(tree):
-        chain: list[str] = []
-        cur: ast.AST = node
-        while cur in parents:
-            cur = parents[cur]
-            if isinstance(cur, ast.FunctionDef | ast.AsyncFunctionDef):
-                chain.append(cur.name)
-        out_map[id(node)] = ".".join(reversed(chain)) or "<module>"
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+                # 函数**自己**那个节点算外层（原来的 parent 链是从它往上走，不数它自己），
+                # 只有它的孩子（参数、默认值、函数体）才把它的名字算进链里。
+                out_map[id(child)] = chain or "<module>"
+                stack.append((child, f"{chain}.{child.name}" if chain else child.name))
+            else:
+                out_map[id(child)] = chain or "<module>"
+                stack.append((child, chain))
     return out_map
 
 
@@ -596,9 +611,8 @@ def check_identity_implicit_reads_are_registered() -> None:
         # 定义那一侧自己不算（`base/identity.py` 里的 def 与被包住的实现不是"读"）。
         if rel.endswith("base/identity.py"):
             continue
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except (SyntaxError, ValueError):
+        tree = parse_ast(path)
+        if tree is None:
             continue
         funcs = _enclosing_func(tree)
         for node in ast.walk(tree):
@@ -666,9 +680,8 @@ def check_session_thread_write_seam() -> None:
     in_seam = 0
     for path in sorted((ROOT / "src" / "rolecard_agent").rglob("*.py")):
         rel = path.relative_to(ROOT).as_posix()
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except SyntaxError:
+        tree = parse_ast(path)
+        if tree is None:
             continue
         found = [
             node.lineno
@@ -761,9 +774,8 @@ def check_eval_harness_api_paths() -> None:
     api_dir = ROOT / "src" / "rolecard_agent" / "api"
     known: set[str] = set()
     for path in sorted(api_dir.rglob("*.py")):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except (SyntaxError, ValueError):
+        tree = parse_ast(path)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -783,9 +795,9 @@ def check_eval_harness_api_paths() -> None:
     if not harness.exists():
         out("eval harness api paths", True, f"{_EVAL_HARNESS} 不存在（跳过）")
         return
-    try:
-        tree = ast.parse(harness.read_text(encoding="utf-8", errors="ignore"))
-    except (SyntaxError, ValueError) as exc:
+    tree, exc = parse_ast_ex(harness)
+    if tree is None:
+        # 文案照旧：`exc` 里那句带行列号的语法错是这条判据输出的一部分。
         out("eval harness api paths", False, f"{_EVAL_HARNESS} 解析失败：{exc}")
         fails.append(f"eval harness api paths: {_EVAL_HARNESS} 解析失败：{exc}")
         return

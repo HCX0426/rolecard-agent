@@ -10,7 +10,7 @@ import ast
 import pathlib
 import re
 
-from .core import ROOT, fails, out, strip_comments
+from .core import ROOT, fails, out, parse_ast, read_text, strip_comments
 
 
 def _sql_table_names(path: pathlib.Path) -> set[str]:
@@ -21,7 +21,7 @@ def _sql_table_names(path: pathlib.Path) -> set[str]:
         m.lower()
         for m in re.findall(
             r"CREATE TABLE IF NOT EXISTS (\w+)",
-            path.read_text(encoding="utf-8", errors="ignore"),
+            read_text(path),
             flags=re.I,
         )
     }
@@ -77,9 +77,7 @@ def check_core_no_domain_token() -> None:
     for path in sorted(core_dir.rglob("*")):
         if path.suffix not in (".py", ".sql") or not path.is_file():
             continue
-        for lineno, line in enumerate(
-            path.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1
-        ):
+        for lineno, line in enumerate(read_text(path).splitlines(), start=1):
             lowered = line.lower()
             hit = [t for t in tokens if t in lowered]
             if hit:
@@ -129,9 +127,8 @@ def check_api_domain_seams() -> None:
     hits: dict[str, set[str]] = {}
     for path in sorted(api_dir.rglob("*.py")):
         rel = path.relative_to(ROOT).as_posix()
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except (SyntaxError, ValueError):
+        tree = parse_ast(path)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             if (
@@ -169,7 +166,7 @@ def check_domain_isolation() -> None:
     """
     text = strip_comments(
         "\n".join(
-            p.read_text(encoding="utf-8", errors="ignore")
+            read_text(p)
             for p in (ROOT / "src" / "rolecard_agent" / "domains").rglob("*")
             if p.is_file()
         )

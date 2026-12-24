@@ -12,7 +12,7 @@ import json
 import re
 import subprocess
 
-from .core import ROOT, fails, iter_files, out, warns
+from .core import ROOT, fails, iter_files, out, parse_ast, read_text, warns
 
 
 def check_audit_action_vocabulary() -> None:
@@ -39,9 +39,8 @@ def check_audit_action_vocabulary() -> None:
     def stmt_copies() -> list[str]:
         copies: list[str] = []
         for path in sorted(src.rglob("*.py")):
-            try:
-                tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-            except SyntaxError:
+            tree = parse_ast(path)
+            if tree is None:
                 continue
             n = sum(
                 1
@@ -98,9 +97,8 @@ def check_audit_action_vocabulary() -> None:
             take(node.args[1])
 
     for path in src.rglob("*.py"):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
-        except SyntaxError:
+        tree = parse_ast(path)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -215,7 +213,7 @@ def _required_user_stories() -> set[str]:
     Parsing it from the doc - rather than hard-coding - means a renamed or added story fails
     the check instead of silently drifting from what the tests claim to cover.
     """
-    doc = (ROOT / "docs" / "需求与验收标准.md").read_text(encoding="utf-8")
+    doc = read_text((ROOT / "docs" / "需求与验收标准.md"), errors="strict")
     return set(re.findall(r"^###\s+(US-\d+)", doc, flags=re.M))
 
 
@@ -225,7 +223,7 @@ def _covered_user_stories() -> set[str]:
     for path in iter_files(".py", ".json"):
         if "tests" not in path.parts:
             continue
-        found |= set(re.findall(r"US-\d+", path.read_text(encoding="utf-8", errors="ignore")))
+        found |= set(re.findall(r"US-\d+", read_text(path)))
     return found
 
 
@@ -324,7 +322,7 @@ _CITATION_PROSE_ONLY = frozenset({"R28-44", "ENGI-4", "ENGI-10"})
 #: 名单在 `config/citation-prose-only.json`（生成物：查当前还悬空的号，按号列出）。
 _CITATION_DELETED_LEDGER = frozenset(
     json.loads(
-        (ROOT / "config" / "citation-prose-only.json").read_text(encoding="utf-8")
+        read_text((ROOT / "config" / "citation-prose-only.json"), errors="strict")
         if (ROOT / "config" / "citation-prose-only.json").exists()
         else '{"numbers": []}'
     )["numbers"]
@@ -379,7 +377,7 @@ def check_citation_reachability() -> None:
     total = 0
     for path in iter_files(".py", ".ts", ".tsx", ".js", ".yml", ".yaml"):
         rel_file = path.relative_to(ROOT).as_posix()
-        text = path.read_text(encoding="utf-8", errors="ignore")
+        text = read_text(path)
         for lineno, line in enumerate(text.splitlines(), 1):
             for match in _SECTION_RE.finditer(line):
                 total += 1
@@ -443,7 +441,7 @@ def check_audit_index_in_sync() -> None:
         fails.append("audit index missing")
         return
     expected = index.render()
-    current = target.read_text(encoding="utf-8")
+    current = read_text(target, errors="strict")
     if current == expected:
         rows = sum(
             1 for line in expected.splitlines() if line.startswith("| ") and " | " in line[2:]
