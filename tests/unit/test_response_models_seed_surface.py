@@ -51,17 +51,32 @@ def seeded(tmp_path_factory: pytest.TempPathFactory):
     from fastapi.testclient import TestClient
 
     from rolecard_agent.api.main import create_app
+    from rolecard_agent.core.models import services as _services
 
-    app = create_app(sqlite_path=tmp_path_factory.mktemp("seed-anchor") / "seed-anchor.db")
-    grm._seed_minimal_data(app)
-    client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
-    yield grm, app, client
-    runtime = getattr(app.state, "ctx", None)
-    if runtime is not None:
-        runtime.runtime.shutdown()
-    # 种子期改的是 settings.upload_dir 与采样器的环境钉子，两样都得还：本夹具在 pytest
-    # 进程里跑（不是一次性脚本），不还就漏给同进程后面的用例。
-    grm.close_sample_client()
+    # 种子的两条本地视觉引用行 base_url 都指向 `127.0.0.1:1`，`GET /api/services` 的
+    # `endpoint_available` 与 `service_status_view` 都会真去探 Ollama `/api/tags`（OCR 类别
+    # 一次、chat 回退链一次）。本机对未监听的回环端口固定等满超时（裸 socket 也 ~2s，安全
+    # 软件 hook），两条行就是 4s 白等；CI 上同样是 3s×2 的网络超时。判据只看
+    # `base_url`/`ref_backend`（引用解析），**不看 `reason`**，探活钉成"不可达"不影响它 ——
+    # 那本来就是真探活会得到的结果。
+    # 打桩必须打 `services` 模块的属性：它在模块顶层 `from ...probes import vision_model_ready`，
+    # 改 `probes` 模块的属性不会影响这里已绑定的名字。
+    _orig_probe = _services.vision_model_ready
+    _services.vision_model_ready = lambda *a, **k: False
+    app = None
+    try:
+        app = create_app(sqlite_path=tmp_path_factory.mktemp("seed-anchor") / "seed-anchor.db")
+        grm._seed_minimal_data(app)
+        client = TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
+        yield grm, app, client
+    finally:
+        _services.vision_model_ready = _orig_probe
+        runtime = getattr(app.state, "ctx", None) if app is not None else None
+        if runtime is not None:
+            runtime.runtime.shutdown()
+        # 种子期改的是 settings.upload_dir 与采样器的环境钉子，两样都得还：本夹具在 pytest
+        # 进程里跑（不是一次性脚本），不还就漏给同进程后面的用例。
+        grm.close_sample_client()
 
 
 #: 采样但不接线的端点：`/api/health` 的端点函数住在 `api/main.py`（不在 routers/ 下），
