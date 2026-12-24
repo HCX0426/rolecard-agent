@@ -84,8 +84,15 @@ _XDIST = ["-n", "4"]
 #: 快档的标记过滤。**必须把 `not live` 一起写上**：命令行上的 `-m` 会**覆盖** `pyproject`
 #: 的 `addopts`，不是追加 —— 只写 `not slow` 会把 `live`（真模型，单条 8B 抽取比其余全部
 #: 还贵）整条放回快档里。2026-12-23 实测：`-m "not slow"` 单给时 live 用例确实被收集。
-#: 覆盖率档不挂这条（它是"提交前/发布前"那一趟，贵的用例要一起量进分母）。
-_FAST_MARK_EXPR = ["-m", "not live and not slow"]
+#: 覆盖率档不挂 `not slow`（它是"提交前/发布前"那一趟，贵的用例要一起量进分母），但
+#: `not duplicated` 两档都要（理由见下）。
+_FAST_MARK_EXPR = ["-m", "not live and not slow and not duplicated"]
+#: 覆盖率档只摘掉**被判据重复**的那一族：`duplicated` 标记的用例跑的是别处已经有的那道尺子
+#: （`test_端到端探针绿` 与 `gate-manifest.json` 的「文档命令可跑性」步是同一个
+#: `scripts/probe_docs_commands.py`），留在分母里等于把同一条 11s 用例收两遍。
+#: 只摘 `slow` 不行 —— 覆盖率档要量"贵的用例"，但它不该量**重复**的用例。
+#: `not live` 同样必须带上，理由见上一段。
+_COVERAGE_MARK_EXPR = ["-m", "not live and not duplicated"]
 LANES: dict[str, tuple[list[str], str, str]] = {
     "fast": (
         COMMON + _XDIST + _FAST_MARK_EXPR + ["-x"],
@@ -102,7 +109,9 @@ LANES: dict[str, tuple[list[str], str, str]] = {
         # 所以 term 必须显式带上 —— 门禁那格的读数正则 `Total coverage: ([\d.]+)%` 读的就是
         # term 报告。json 那份给下游的分模块地板与改动行覆盖率读：它们只看报告、不自己跑
         # coverage（判据与产出分开，才可能拿同一趟的数问两个问题）。
-        COMMON + ["--cov", "--cov-report=term", f"--cov-report=json:{COVERAGE_JSON}"],
+        COMMON
+        + _COVERAGE_MARK_EXPR
+        + ["--cov", "--cov-report=term", f"--cov-report=json:{COVERAGE_JSON}"],
         "gate-coverage-run1.log",
         "gate-coverage-run2-retry.log",
     ),

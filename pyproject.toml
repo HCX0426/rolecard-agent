@@ -121,6 +121,7 @@ timeout_method = "thread"
 markers = [
     "live: 真机/真模型用例，默认不跑（pytest -m live 显式执行）",
     "slow: 单条 ~10s 以上、且已有专属门禁步兜着的用例（快档默认跳过，full/覆盖率档照跑）",
+    "duplicated: 跑的是 gate-manifest.json 里已有专属步的同一道尺子（各档都跳过，别把同一条用例收两遍）",
 ]
 
 [tool.coverage.run]

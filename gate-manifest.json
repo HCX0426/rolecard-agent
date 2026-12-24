@@ -8,7 +8,7 @@
     "fast_full_pytest_note": "改了 scripts/、docs/ 等内容根之外的文件（pytest 跑全量）。同机两次 full 档墙钟：257.9s（一个 xdist worker 崩溃后重跑）与 256.5s，**都是 `-n 4` 之前的读数**；这一档还含 21 个顺序步，单趟 4 分钟以上，尚未按今天的 pytest 重测。旧的分项列举（和 = 266.0s ≠ 256.5s）同样是不同趟拼的，已删。引用总量时请连这条注一起引用，别把旧数字当成今天的读数",
     "fast_rule": "两个档位都要标：只写一个，读的人会拿另一个场景的读数去对，对不上（报告 P1-1）",
     "pytest_xdist_note": "pytest-xdist 在本机是**净收益**（2026-12-23 实测：串行 135.87s vs `-n 4` 60.80s，提速 55%），`scripts/pytest_with_evidence.py` 已固定 `-n 4`。worker 数扫描：n=4 50.0s / n=8 49.5s / n=12 48.1s / n=16 65.1s —— 加 worker 收益很小，**维持 -n 4**（16 线程机器上再加反而回退）。旧的「-n auto 56.6s vs 46.9s、别再试」是 `-n auto` 在另一台机器上的读数，已作废",
-    "pytest_cost_note": "剩下的 pytest 时间里最大的几块（2026-12-23 `--durations=30`）：`test_probe_docs_commands.py::test_端到端探针绿` 14.1s（已挂 `slow`，快档默认跳过，full 档的「文档命令可跑性」步兜着）、`test_flake_evidence_lane.py::test_the_enumeration_matches_pytest_own_discovery` 6.8s（本进程收集 + 会话缓存后已比原先的 9.2s 子进程便宜）、`test_channel_qq.py` 两条与 `test_thread_locks.py` 一条各 5.01s（都是同一形状：`asyncio.wait_for` 的超时分支在等满 5s 上限）。其余是 ~640 个用例各自的建库/装配开销。更快的迭代方式是只跑相关测试文件（单文件 ≈2s）",
+    "pytest_cost_note": "剩下的 pytest 时间里最大的几块（2026-12-23 `--durations=30`）：`test_probe_docs_commands.py::test_端到端探针绿` 11.1s（已挂 `duplicated`，三档都跳过 —— full 档的「文档命令可跑性」步跑同一个脚本）、`test_flake_evidence_lane.py::test_the_enumeration_matches_pytest_own_discovery` 6.8s（本进程收集 + 会话缓存后已比原先的 9.2s 子进程便宜）、`test_channel_qq.py` 两条与 `test_thread_locks.py` 一条（同形：`asyncio.wait_for` 超时分支等满 5s 上限）已改成可注入小超时，各 5.01s → <0.2s。其余是 ~640 个用例各自的建库/装配开销。更快的迭代方式是只跑相关测试文件（单文件 ≈2s）",
     "history": "2026-09-19 测得 fast 层 83.8s（ruff 1.0 / mypy 6.2 / pytest 73.7 / consistency 3.0）；提速前同一套 pytest 是 199s —— 最慢的 test_records_api 一条用例（真 8B 抽取）独占 117s，现在它离线跑（模型后端指向死端口 + 断言收紧到确定的 502），离线冒烟 13 项 98s → 10s"
   },
   "coverage_inputs": {
