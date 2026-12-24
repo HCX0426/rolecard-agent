@@ -13,7 +13,7 @@
 设置页保存后的**热重建**也拿不到真后端），抽取链路没有模型注入口（它按配置自建调用器），
 所以把 `MODEL_BACKENDS` 指到一个必然拒绝连接的端口，让"模型不可用"成为确定的前提。
 RAG 用 hash 嵌入器（无 key 时的默认，离线确定）。真模型路径不在这里，见
-`pytest -m live` 与 scripts/run_eval.py。最后一项是真机 UI 冒烟（依赖外部服务，可跳过）。
+`pytest -m live` 与 scripts/run_eval.py。最后两项是真机 UI / 桌面壳退出（可跳过）。
 """
 
 from __future__ import annotations
@@ -160,8 +160,9 @@ def check(name: str) -> Callable[[_F], _F]:  # 装饰器：把函数的 docstrin
     """就地跑一次检查，并把原函数原样返回（被装饰的 `_console()` 等仍然是可调用的）。
 
     原先签名写的是 `-> None` —— 那是个**撒谎的注解**：它其实返回一个装饰器。mypy 一旦
-    覆盖 scripts/ 就在 13 个 `@check(...)` 处报 `func-returns-value`，症状长得像"有人把
-    装饰器的返回值当函数用"，而真正错的是这一行签名（09-26 轮 S-6 把 mypy 推进门禁后现形）。
+    覆盖 scripts/ 就在每个 `@check(...)` 处报 `func-returns-value`（现 13 处 `@check`，
+    另有 `main()` 末尾两处 `run_check` 显式调用），症状长得像"有人把装饰器的返回值当
+    函数用"，而真正错的是这一行签名（09-26 轮 S-6 把 mypy 推进门禁后现形）。
     """
 
     def wrap(fn: _F) -> _F:

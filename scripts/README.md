@@ -15,10 +15,10 @@
 
 | 脚本 | 用途 | 出处轮次 | 长期 |
 |---|---|---|---|
-| `gate-manifest.json`（项目根） | 分层门禁的**步骤表**：29 步的 command/cwd/timeout/ci_skip 与耗时读数。runner 是通用集 `dev-skills/scripts/gate.py`：默认档日常迭代，全量加 `--full` | 2026-09-18，用户拍"别每次都跑全量"；2026-12-22 迁到声明式 | 是 |
+| `gate-manifest.json`（项目根） | 分层门禁的**步骤表**：command/cwd/timeout/ci_skip 与耗时读数（步数以清单为准，本页不抄数字）。runner 是通用集 `dev-skills/scripts/gate.py`：默认档日常迭代，全量加 `--full` | 2026-09-18，用户拍"别每次都跑全量"；2026-12-22 迁到声明式 | 是 |
 | `scripts/gate_affected.py` | 门禁的受影响路由选择器（改动路径 → 跑哪些步 / 交哪些 pytest 文件） | 同上 | 是 |
 | `scripts/pytest_with_evidence.py` | pytest 红跑取证包装层，快档与覆盖率档共用 | 2026-10-02 轮（chroma 偶发在册修法） | 是 |
-| `scripts/check_consistency.py` | 60+ 条一致性断言（账本哈希、写事务、豁免表、分层…） | 2026-09-22 起，逐轮增补 | 是 |
+| `scripts/check_consistency.py` | 一致性断言（账本哈希、写事务、豁免表、分层…），数量以运行时 `assertions:` 行为准 | 2026-09-22 起，逐轮增补 | 是 |
 | `scripts/consistency/` | 上面的判据本体包（core 状态 / checks 正文 / registry 顺序表）；2026-10-07 拆包第一刀，按主题细分是后续刀 | 2026-10-07 拆包刀 | 是 |
 | `scripts/check_import_layers.py` | 依赖方向契约（import-linter）的运行包装 | 2026-10-04（base/ 收口那一刀） | 是 |
 | `scripts/check_bundle_parity.py` | 随包后端 import↔bundle parity + spec 收包清单 | 2026-09-30 打包轮 | 是 |
@@ -27,7 +27,7 @@
 | `scripts/baseline.py` | 产出 build/baseline.json（全项目"当前有多少"的唯一口径）+ 库列漂移 --check | 2026-10-02 基线轮 | 是 |
 | `scripts/init_db.py` | 建 SQLite 库 + 播种（README 快速开始第 1 条） | M4（2026-09 上旬） | 是 |
 | `scripts/run_api.py` | 启动管理控制台 + 流式对话服务（README 快速开始第 3 条） | M4（2026-09 上旬） | 是 |
-| `scripts/smoke_check.py` | 全功能冒烟 14 项 = 离线 12 + 真机 2（UI 冒烟 / 桌面壳退出；`SMOKE_SKIP_UI=1` 或没装 node 时跳过），全量门禁末步 | 2026-09-19 门禁提速轮 | 是 |
+| `scripts/smoke_check.py` | 全功能冒烟（离线项 + 末尾两项真机：UI 冒烟 / 桌面壳退出，`SMOKE_SKIP_UI=1` 或没装 node 时跳过；项数以脚本自报为准），全量门禁末步 | 2026-09-19 门禁提速轮 | 是 |
 | `scripts/probe_readme_quickstart.py` | 把 README 快速开始原样执行一次（文档可跑性门禁） | 2026-09-28（裸 uvicorn 那发） | 是 |
 | `scripts/build_sidecar.py` | 打随包后端（PyInstaller onedir → build/sidecar/） | 2026-09-26 壳选型轮 | 是 |
 | `scripts/ocr_worker.py` | OCR 子进程 worker，**必须**在独立 .venv-ocr 里跑 | 2026-09-22 OCR 栈引入 | 是 |
