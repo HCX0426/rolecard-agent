@@ -52,6 +52,8 @@ from rolecard_agent.core.model_settings.rules import (
     mask_key,
     normalize_provider,
     provider_catalog,
+    provider_default_base_url,
+    provider_key_hint,
     provider_label,
     validate_base_url,
 )
@@ -88,6 +90,8 @@ __all__ = [
     "migrate_to_provider_layers",
     "normalize_provider",
     "provider_catalog",
+    "provider_default_base_url",
+    "provider_key_hint",
     "provider_label",
     "unmanaged_backend_columns",
     "validate_base_url",

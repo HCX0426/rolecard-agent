@@ -21,6 +21,12 @@ class ModelSettingsError(Exception):
 #: 长后缀在前：`/messages/count_tokens` 必须先于 `/messages` 命中，否则会留下半截 `count_tokens`。
 #: Anthropic / Gemini 两族在这里只做**裁尾巴**，不推断 base 该带不带 `/v1`（那由用户在 URL 里写）。
 #: 表里一律小写 —— 下面拿它比的是 `text.lower()`，写 `:generateContent` 永远匹配不上。
+#:
+#: `/models` 不在表里，是**刻意**的：文档把 `GET /v1/models` 写成「目录接口」，不是一个协议的
+#: 请求路径 —— 网关本身对它的描述是 base + `/v1` + `/models`。`/v1beta/models/{m}:generateContent`
+#: 同样以它开头，裁掉 `:generatecontent` 后的合法 base 正是 `…/v1beta/models`（见下面那条单测），
+#: 再加一条 `/models` 就会把它误裁成 `…/v1beta`。真有人把整条 `/v1/models` 粘进来，症状是
+#: 请求打到 `…/v1/models/chat/completions` 报 404，一眼看得见；为它冒误裁的风险不值。
 _ENDPOINT_SUFFIXES = (
     "/chat/completions",
     "/responses",
@@ -182,6 +188,30 @@ def client_style(provider: str) -> str:
 def is_keyless_provider(provider: str) -> bool:
     """本地类 provider（Ollama 及其别名 local）不需要 api_key。"""
     return _canonical(provider) in KEYLESS_PROVIDERS
+
+
+def provider_default_base_url(provider: str) -> str | None:
+    """目录里这一档的默认端点；目录外（自定义网关）为 None。
+
+    消费点是 `rows._backend_from_row`：那一行存的是 NULL（用户没填端点）时，运行时得用
+    **这个档的**默认端点。不填的话 langchain-openai 落到它自己的 `api.openai.com` ——
+    同一个端点，界面与用量账按 `endpoint_key` 认作网关，请求却出网去了 OpenAI。
+    """
+    return _DEFAULT_BASE_URLS.get(_canonical(provider))
+
+
+def provider_key_hint(provider: str) -> str | None:
+    """目录里这一档「可直接用的 key」；没有这一格（= 要用户自己的凭据）为 None。
+
+    目前只有本机网关有：网关在本机接受任意 key，`magpie-<应用名>` 只是让它按应用名记账。
+    这不是凭据回读（那个只有掩码），是公开常量 —— 所以能进目录、能在没填 key 时兜底。
+    """
+    p = _canonical(provider)
+    for entry in MODEL_PROVIDERS:
+        if entry["id"] == p:
+            hint = entry.get("api_key_hint")
+            return str(hint) if hint else None
+    return None
 
 
 def provider_catalog() -> list[dict[str, object]]:

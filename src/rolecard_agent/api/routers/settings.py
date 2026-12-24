@@ -312,11 +312,19 @@ def post_model_catalog(body: CatalogBody, ctx: AppContext = Depends(get_context)
     if target.provider == "magpie":
         # 探活排在拉列表**之后**：列表通了就已经证明有东西在那儿，`online` 只用来回答
         # "是不是 magpie"，失败时补一句人话，不覆盖 HTTP 层给的原因。
-        online = magpie_probe(target.base_url)
+        # 列表**连不上**（不是 HTTP 拒绝，是异常）时不再问 `/api/hello`：两发都是同一个
+        # 回环连接超时，叠成两倍，而结论一个字都不会多（2026-12-25 实测 Windows 连死端口
+        # 2 秒/发，`MAGPIE_PROBE_TIMEOUT` 压不下去这个数，它是 TCP 栈的）。
+        answered = not error or error.startswith(("HTTP ", "返回"))
+        online = magpie_probe(target.base_url) if answered else False
         result["catalog"] = rows
         result["online"] = online
         if not online:
-            note = "magpie 网关未运行（/api/hello 没答 magpie）"
+            note = (
+                "magpie 网关未运行（/api/hello 没答 magpie）"
+                if answered
+                else "这个端点连不上，没再问 /api/hello"
+            )
             result["detail"] = f"{error}；{note}" if error else note
     return result
 

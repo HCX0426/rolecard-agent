@@ -12,6 +12,7 @@ from rolecard_agent.core.model_settings.rules import (
     client_style,
     is_keyless_provider,
     normalize_provider,
+    provider_key_hint,
     validate_base_url,
 )
 
@@ -293,7 +294,12 @@ class _WriteMixin(_ReadMixin):
                         user_id,
                         catalog,
                         base_url,
-                        None if is_keyless_provider(catalog) else backend.api_key,
+                        None
+                        if is_keyless_provider(catalog)
+                        # env 里没给 key 就落「可直接用的 key」（本机网关）：落 NULL 会在
+                        # 第一次对话时抛 SDK 的英文 Missing credentials，而那把 key 本来
+                        # 就不需要用户知道。
+                        else (backend.api_key or provider_key_hint(catalog)),
                         len(taken) - 1,
                     ),
                 )

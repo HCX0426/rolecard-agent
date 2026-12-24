@@ -10,6 +10,8 @@ from rolecard_agent.core.model_settings.rules import (
     USAGE_DISPLAY_ORDER,
     ModelSettingsError,
     client_style,
+    provider_default_base_url,
+    provider_key_hint,
 )
 from rolecard_agent.storage.db import SqlConnection
 
@@ -232,11 +234,17 @@ def _backend_from_row(row: Mapping[str, object]) -> ModelBackend:
     这里自动跟上。从前这段手写十个字段，漏一个的症状是"设了但跑起来看不见"，而且不会红
     （`_value_columns` 只管 SELECT 那一侧，管不到这个构造）。
     """
+    provider = str(row["provider"])
     fields: dict[str, object] = {
         "model": str(row["model"]),
-        "base_url": row.get("base_url"),
-        "api_key": row.get("api_key"),
-        "provider": str(row["provider"]),
+        # 端点留空 = 用**这一档的**默认端点（目录里那一格），不是 SDK 自己的默认主机。
+        # `endpoint_key` 早就这么算了（同端点归并成一把 key），这里跟着它走，两张事实面
+        # 才是同一个答案；从前只有它这么算，于是"界面认作网关、请求发给 OpenAI"。
+        "base_url": row.get("base_url") or provider_default_base_url(provider),
+        # key 留空 = 这一档有「可直接用的 key」时用它（目前只有本机网关）。没有这一格，
+        # 网关的调用会落到 SDK 的 User-Agent 名下记账，项目账目对不上（integrating.md）。
+        "api_key": row.get("api_key") or provider_key_hint(provider),
+        "provider": provider,
         "usage": str(row["usage"]),
     }
     for column, read in _COLUMN_READERS.items():

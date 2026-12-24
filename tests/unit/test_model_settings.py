@@ -34,6 +34,8 @@ from rolecard_agent.core.model_settings import (
     ModelSettingsService,
     migrate_to_provider_layers,
     provider_catalog,
+    provider_default_base_url,
+    provider_key_hint,
     unmanaged_backend_columns,
     validate_base_url,
 )
@@ -1066,3 +1068,83 @@ def test_effective_settings_carries_every_value_column_from_the_row(conn: object
         0.1,
         0.2,
     )
+
+
+# --------------------------------------------------------------------------- #
+# P3-11: 端点/key 留空 = 用**这一档**的默认值，不是 SDK 自己的默认值
+# --------------------------------------------------------------------------- #
+
+
+def test_provider_default_base_url_only_knows_the_catalog() -> None:
+    """目录里的档有默认端点；目录外的自定义网关没有（返回 None，不替用户编一个）。"""
+    assert provider_default_base_url("magpie") == DEFAULT_MAGPIE_BASE_URL
+    assert provider_default_base_url("openai") == "https://api.openai.com/v1"
+    assert provider_default_base_url("my-own-gateway") is None
+
+
+def test_provider_key_hint_is_the_public_gateway_name_only() -> None:
+    """「可直接用的 key」只有本机网关有；别的档一律 None（要用户自己的凭据）。"""
+    assert provider_key_hint("magpie") == "magpie-rolecard"
+    assert provider_key_hint("openai") is None
+    assert provider_key_hint("ollama") is None
+
+
+def test_blank_endpoint_and_key_fall_back_to_the_catalog_row() -> None:
+    """审计实测的那条：库里存 NULL/NULL 的网关行，运行时必须仍打到网关、仍按应用名记账。
+
+    从前 `endpoint_key` 把 NULL 当目录默认端点算（界面与用量账认作网关），`_backend_from_row`
+    却原样透传 None —— langchain-openai 于是落到它自己的 `api.openai.com` 并抛
+    `Missing credentials`。两张事实面必须给同一个答案。
+    """
+    svc = ModelSettingsService(_conn())
+    svc.save(
+        default="gw",
+        backends=[
+            {"name": "gw", "provider": "magpie", "model": "group/cheap-first", "usage": "chat"}
+        ],
+        user_id=OWNER,
+    )
+    backend = svc.effective_settings(Settings(), user_id=OWNER).backend("gw")
+    assert backend.base_url == DEFAULT_MAGPIE_BASE_URL
+    assert backend.api_key == "magpie-rolecard"
+
+
+def test_explicit_endpoint_and_key_win_over_the_catalog_row() -> None:
+    """用户自己填了就照用户的：兜底只补空位，不覆盖已存的值。"""
+    svc = ModelSettingsService(_conn())
+    svc.save(
+        default="gw",
+        backends=[
+            {
+                "name": "gw",
+                "provider": "magpie",
+                "model": "m",
+                "base_url": "http://192.168.1.9:3425/v1",
+                "api_key": "magpie-other-box",
+                "usage": "chat",
+            }
+        ],
+        user_id=OWNER,
+    )
+    backend = svc.effective_settings(Settings(), user_id=OWNER).backend("gw")
+    assert backend.base_url == "http://192.168.1.9:3425/v1"
+    assert backend.api_key == "magpie-other-box"
+
+
+def test_seed_from_env_writes_the_gateway_name_instead_of_a_null_key() -> None:
+    """env 播种同理：env 里没写 key 的网关行要落 `magpie-rolecard`，落 NULL 会 401 在第一次对话。"""
+    env = Settings(
+        model_backends={
+            "gw": ModelBackend(provider="magpie", model="group/cheap-first", base_url=None),
+        },
+        model_default="gw",
+        model_fallbacks=[],
+    )
+    svc = ModelSettingsService(_conn())
+    assert svc.seed_from_env(env, user_id=OWNER) == 1
+    # key 存在凭据组上（同一端点的多个模型共用一把），所以读的是组那一行。
+    group = svc.list_providers(user_id=OWNER)[0]
+    assert group["provider"] == "magpie" and group["has_key"] is True
+    assert group["key_masked"] and group["key_masked"].endswith("card")
+    runtime = svc.effective_settings(Settings(), user_id=OWNER).backend("gw")
+    assert runtime.api_key == "magpie-rolecard"

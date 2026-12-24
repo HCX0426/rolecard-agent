@@ -37,6 +37,16 @@ class _Response:
         return self._payload
 
 
+class _Raise:
+    """让假客户端**抛异常**：`/models` 连接被拒与「HTTP 404」在界面上是两件事。"""
+
+    def __init__(self, exc: BaseException) -> None:
+        self.exc = exc
+
+    def raise_here(self) -> None:
+        raise self.exc
+
+
 class _FakeHttp:
     def __init__(self) -> None:
         self.replies: dict[str, Any] = {}
@@ -45,8 +55,11 @@ class _FakeHttp:
 
     def _reply(self, url: str) -> _Response:
         for key, value in self.replies.items():
-            if key in url:
-                return value if isinstance(value, _Response) else _Response(value)
+            if key not in url:
+                continue
+            if isinstance(value, _Raise):
+                value.raise_here()
+            return value if isinstance(value, _Response) else _Response(value)
         return _Response({"error": "unexpected"}, status_code=404)
 
     # `**_` 收下真 httpx 的其余 kwargs（例如 `trust_env=False`，台账 R26-43）：
@@ -219,6 +232,29 @@ def test_catalog_keeps_other_providers_as_they_were(
     body = client.post("/api/settings/models/catalog", json={"provider_id": "siliconflow"}).json()
     assert body == {"models": ["a"], "reachable": True, "detail": ""}
     assert called == []
+
+
+def test_catalog_skips_the_probe_when_the_list_already_failed(
+    client: TestClient, fake_http: _FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """列表都连不上时不再问 `/api/hello`：同一台机器上两发回环连接超时要叠成 4 秒。
+
+    2026-12-25 实测（Windows）：裸 socket 连死端口 2022 ms —— 这个数不是 httpx 的，
+    是机器的 TCP 栈，`_LIST_TIMEOUT` 压不下去；探活再来一发就是第二份 2 秒。列表已经
+    答了「连不上」，探活再答一遍同一个结论没有新信息，`online` 直接给 False。
+    """
+    called: list[object] = []
+    monkeypatch.setattr(
+        "rolecard_agent.config.magpie_probe", lambda base: called.append(base) or True
+    )
+    fake_http.replies = {"/models": _Raise(ConnectionRefusedError("refused"))}
+    body = client.post(
+        "/api/settings/models/catalog",
+        json={"provider": "magpie", "base_url": "http://127.0.0.1:9/v1"},
+    ).json()
+    assert body["reachable"] is False and body["online"] is False
+    assert called == []
+    assert "没再问 /api/hello" in body["detail"]
 
 
 def test_catalog_rejects_non_http_base_url(client: TestClient) -> None:
