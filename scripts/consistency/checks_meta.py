@@ -27,6 +27,10 @@ from .core import (
     warns,
 )
 
+#: 一行里出现 python 调用的形状。**分母**用它（容器内的 `python -c` 也要算一个面）。
+#: 判"是不是宿主机面"另见函数内的 job 上下文判断。
+_PY_INVOCATION = re.compile(r"\bpython3?(?:\.exe)?\b")
+
 
 def check_stale_identifiers() -> None:
     """Renamed keys / old project names must not survive outside the archive."""
@@ -107,9 +111,11 @@ def _imported_modules(code: str) -> list[str]:
 
 
 def check_ci_host_python_stdlib_only(
-    ci_path: pathlib.Path | None = None, report: bool = True
+    ci_path: pathlib.Path | None = None,
+    report: bool = True,
+    root: pathlib.Path | None = None,
 ) -> list[str]:
-    """CI 里在 **runner 宿主机**上跑的 `python3 -c` 只许 import 标准库。
+    """CI 里在 **runner 宿主机**上跑的 `python3` 只许碰标准库。
 
     为什么有这条（10-03 我自己写出来的红）：`R102-39` 把"别在 ci.yml 里抄第二份
     `DEFAULT_SILICONFLOW_BASE_URL`"改成"从 `config.py` 现读"，方向是对的，但落地写成了
@@ -122,13 +128,40 @@ def check_ci_host_python_stdlib_only(
     判据的形状：**"唯一事实面"不许带"只有装了依赖的机器才成立"的前提** —— 要读项目的东西就在
     被测的那个容器里读（`docker exec`）。分母一并上屏（宿主 N 处 / 容器内 M 处），因为
     "一条都没扫到"与"扫到了都干净"长得一模一样（`R102` 轮那条分母为 0 的教训）。
+
+    **2026-12-25 扩面**：容器臂退役后 `python3 -c` 在 ci.yml 里一处不剩，分母归零——这条尺子
+    按原形状会变成"扫不到任何东西"的恒红（不是恒绿，但同样没在量东西）。而宿主机上**仍有三处**
+    裸 `python3` 直接跑脚本（门禁 runner 与两条审计脚本），那才是今天真正的宿主机面。
+    于是判据从"只看 `-c` 的那段串"改成"**看宿主机跑了什么**"：`-c` 走 AST 解析串，
+    `python3 xxx.py` 则读那个脚本的模块级 import，只放行标准库与**同目录兄弟模块**。
+    裸 `python3` 是唯一口径——本仓所有装过依赖的臂都写 `python` 或 `.venv*/Scripts/python.exe`
+    （ci.yml 的注释里已把这条约定写明），所以不需要逐 job 判断有没有 setup-python。
+
+    `root` 只是让「脚本形态」那一半可测：夹具里的脚本不在仓库根下，路径解不开就等于没测到。
     """
     problems: list[str] = []
     stdlib = set(sys.stdlib_module_names)
+    base = root if root is not None else ROOT
     ci = ci_path if ci_path is not None else ROOT / ".github" / "workflows" / "ci.yml"
     host_hits: list[tuple[int, str]] = []
     host_lines = 0
     container = 0
+
+    def _script_imports(script: pathlib.Path) -> list[str]:
+        """读脚本的模块级 import；同目录兄弟模块（无包结构）不算外部依赖。"""
+        try:
+            tree = ast.parse(read_text(script))
+        except SyntaxError:
+            return []
+        siblings = {p.stem for p in script.parent.glob("*.py")}
+        mods: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                mods.append(node.module)
+            elif isinstance(node, ast.Import):
+                mods.extend(a.name for a in node.names)
+        return [m for m in mods if m.split(".")[0] not in siblings]
+
     if not ci.exists():
         problems.append("找不到 .github/workflows/ci.yml，这条没法判")
     else:
@@ -138,14 +171,22 @@ def check_ci_host_python_stdlib_only(
                 # 它不是要执行的命令。第一版没跳过注释 ⇒ 把那句注释读成一次真 import，
                 # 当场假阳 —— 判据读错方向比不读更坏。
                 continue
-            if "python -c" not in line and "python3 -c" not in line:
+            # 宿主机口径是裸 `python3`；但**分母**要认所有形态，否则容器里那句
+            # `docker exec rc python -c …` 会连"这里有个 python 面"都不算，分母凭空缩水。
+            if not _PY_INVOCATION.search(line):
                 continue
             if "docker exec" in line:
                 container += 1
                 continue
             host_lines += 1
-            code = line.split("-c", 1)[1]
-            for mod in _imported_modules(code):
+            if " -c" in line:
+                mods = _imported_modules(line.split("-c", 1)[1])
+            else:
+                # `python3 <脚本>`：读脚本自己的 import。路径解析不出（占位符、变量）就只记分母。
+                found = re.search(r"python3\s+(\S+\.py)", line)
+                script = base / found.group(1) if found else None
+                mods = _script_imports(script) if script and script.exists() else []
+            for mod in mods:
                 top = mod.split(".")[0]
                 if top not in stdlib:
                     host_hits.append((lineno, top))
@@ -154,9 +195,9 @@ def check_ci_host_python_stdlib_only(
                 f"ci.yml:{ln} 在宿主机上 import 了非标准库 `{mod}`" for ln, mod in host_hits
             )
         elif host_lines == 0 and container == 0:
-            # 分母为 0：一个 `python -c` 都没扫到。这与"扫到了、都干净"长得一模一样，所以它自己出声
+            # 分母为 0：一处宿主机 python 都没扫到。这与"扫到了、都干净"长得一模一样，所以它自己出声
             # （`R102` 轮那条"恒绿尺子的分母是 0"的教训）。
-            problems.append("ci.yml 里一个 python -c 都没扫到 ⇒ 这条没在量任何东西")
+            problems.append("ci.yml 里一处宿主机 python 都没扫到 ⇒ 这条没在量任何东西")
 
     if not report:
         return problems

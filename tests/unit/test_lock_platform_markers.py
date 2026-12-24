@@ -227,8 +227,8 @@ def test_约束面兜住uvloop时第四格闭嘴_拿掉就回来() -> None:
     assert len(problems) == 1 and "解析期就崩" in problems[0], problems
 
 
-def test_三个Linux装配面挂约束_两个Windows面不挂() -> None:
-    """结构臂：`-c constraints-linux.txt` 只挂 Linux 装配面（gate / full-gate / Dockerfile）。
+def test_两个Linux装配面挂约束_两个Windows面不挂() -> None:
+    """结构臂：`-c constraints-linux.txt` 只挂 Linux 装配面（gate / Dockerfile）。
 
     Windows 面（windows-test / windows-release）**刻意不挂**：win32 根本不请求 uvloop，
     挂了是 no-op；不挂是因为文件名与语义都写着 linux —— 这条断言钉的就是"别哪天顺手挂满"。
@@ -237,6 +237,10 @@ def test_三个Linux装配面挂约束_两个Windows面不挂() -> None:
     （冷装 303.9s → 27.8s，本机实测），这条断言原来逐字匹配 `pip install …`，当场红在
     "带 -c 的应为 2，实为 0"——**它红得对**（形状确实变了），改的是判据不是现实：现在按
     "哪一种安装器"都算，钉的仍是"哪几个面挂了约束"这个结构事实。
+
+    2026-12-25 由 2 改 1：`full-gate` 臂已退役（单机自用，本地全量门禁逐字等价且不用等 CI），
+    Linux 面只剩 `gate`。**改的是数字不是口径**——这条钉的仍是"哪些面挂了约束"，
+    `unguarded == 2` 那一半照旧成立，且 Dockerfile 那条断言仍在。
     """
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
@@ -254,7 +258,7 @@ def test_三个Linux装配面挂约束_两个Windows面不挂() -> None:
         if _body(ln) == "-r requirements/requirements.lock -c config/constraints-linux.txt"
     ]
     unguarded = [ln for ln in ci.splitlines() if _body(ln) == "-r requirements/requirements.lock"]
-    assert len(guarded) == 2, f"带 -c 的锁安装应为 2 个 ubuntu job，实为 {len(guarded)}"
+    assert len(guarded) == 1, f"带 -c 的锁安装应为 1 个 ubuntu job，实为 {len(guarded)}"
     assert len(unguarded) == 2, f"不带 -c 的应为 2 个 windows job，实为 {len(unguarded)}"
     docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY config/constraints-linux.txt" in docker, "镜像里没有约束文件可 -c"

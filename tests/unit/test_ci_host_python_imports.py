@@ -73,6 +73,12 @@ def test_一个都没扫到时不许假装干净(tmp_path: pathlib.Path) -> None
     assert got and "没扫到" in got[0], got
 
 
+def test_脚本路径解不开时仍记分母(tmp_path: pathlib.Path) -> None:
+    """路径是变量或占位符时读不到 import，但那一处**确实**是宿主机面 —— 分母不能跟着丢。"""
+    p = _write(tmp_path, "steps:\n  - run: python3 $PLAN_DIR/plan.py\n")
+    assert cc.check_ci_host_python_stdlib_only(p, report=False, root=tmp_path) == []
+
+
 def test_注释里的写法不算一次真执行(tmp_path: pathlib.Path) -> None:
     """第一版的假阳：把「解释这条尺子由来的那句注释」读成了一次宿主机 import。"""
     p = _write(
@@ -97,3 +103,21 @@ def test_from导入只取模块不取符号名() -> None:
 def test_仓库里那份ciyml此刻是绿的() -> None:
     """正向那一半：真文件必须过 —— 否则这条断言只是在测夹具。"""
     assert cc.check_ci_host_python_stdlib_only(report=False) == []
+
+
+def test_宿主机裸python3跑脚本_只许标准库(tmp_path: pathlib.Path) -> None:
+    """2026-12-25 扩面：容器臂退役后 `-c` 一处不剩，宿主机面改由「裸 python3 跑脚本」承担。
+
+    真文件里的三处（门禁 runner + 两条审计脚本）都只 import 标准库，所以脚本形态必须
+    也能判红 —— 否则扩面只是把分母凑回来，尺子照样量不到东西。
+    """
+    (tmp_path / "deps.py").write_text("import pydantic\n", encoding="utf-8")
+    (tmp_path / "clean.py").write_text("import json\nimport sibling\n", encoding="utf-8")
+    (tmp_path / "sibling.py").write_text("import pydantic\n", encoding="utf-8")
+    p = _write(tmp_path, "steps:\n  - run: python3 deps.py\n")
+    got = cc.check_ci_host_python_stdlib_only(p, report=False, root=tmp_path)
+    assert got and any("pydantic" in g for g in got), got
+
+    # 同目录兄弟模块不算外部依赖：它们随脚本一起在宿主机上，装了才有得跑。
+    p = _write(tmp_path, "steps:\n  - run: python3 clean.py\n")
+    assert cc.check_ci_host_python_stdlib_only(p, report=False, root=tmp_path) == []

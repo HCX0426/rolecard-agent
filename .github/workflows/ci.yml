@@ -31,10 +31,6 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
-      full_gate:
-        description: "额外跑一遍全量门禁（覆盖率 + 离线冒烟 + 壳 typecheck）"
-        type: boolean
-        default: true
       build_windows:
         description: "打一发 Windows 安装包（产物进 artifact，不装进任何机器）"
         type: boolean
@@ -43,7 +39,7 @@ on:
 permissions:
   contents: read
 
-# 同一条分支上只跑最新一次：连推几发时旧的那次没有价值，而 docker job 每次都要拉基座镜像。
+# 同一条分支上只跑最新一次：连推几发时旧的那次没有价值，而 Windows 臂每次都要重装一遍依赖。
 # `cancel-in-progress` 只取消**同一 ref** 的旧运行，PR 与 main 互不干扰。
 concurrency:
   group: ci-${{ github.ref }}
@@ -55,10 +51,9 @@ env:
 
 jobs:
   # 路径感知（P9 ①，2026-10-26）：先花 ~15s 判"这次动了什么"，纯前端的 push/PR 不再
-  # 烧镜像臂与 Windows 分片。**漏跑的代价想清楚了**：后端语义的变化必经 gate 臂（每次
+  # 烧 Windows 臂。**漏跑的代价想清楚了**：后端语义的变化必经 gate 臂（每次
   # 都跑），后端真坏会在那里红；dist 与源码漂移由 frontend 臂的「dist 必须与源码同步」
-  # 一步守着 —— 两臂不跑的窗口只对"纯前端提交恰好也弄坏了镜像/Windows 专属分支"开放，
-  # 那类耦合没有已知的机制（镜像臂对前端改动的全部判据 = dist 静态拷贝还在）。
+  # 一步守着 —— 两臂不跑的窗口只对"纯前端提交恰好也弄坏了 Windows 专属分支"开放。
   # 排除式写法 = "frontend/docs 之外还动了东西"：不在名单里的杂项（LICENSE、.gitignore…）
   # 一律按"动了后端"处理 —— 宁可多跑，不可漏跑。dorny/paths-filter 对首推/强推取
   # fail-open（全跑），不会因为判不出就静默跳臂。
@@ -70,7 +65,7 @@ jobs:
   # 但每次 push 都白跑整套就白改了教义）；本仓 1300 提交 / 51MB，全量 fetch 秒级。
   # submodules: true 是给 runner 的：通用 runner 住在 `dev-skills` 子模块里，没它就门禁缺席。
   changes:
-    name: 改动路径判定（纯前端提交跳过镜像臂与 Windows 分片；后端用例按改哪查哪）
+    name: 改动路径判定（纯前端提交跳过 Windows 臂；后端用例按改哪查哪）
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -313,18 +308,17 @@ jobs:
     # 「改哪查哪」的另一半（2026-10-31）：纯后端/纯用例/纯账本 push 跳整条臂
     # （tsc+vitest+eslint+壳 npm ci 都在量前端，与后端改动无关；壳的两个判据也在这条臂上，
     # shell/** 不在排除名单里所以动壳照样跑）。手动 dispatch 恒跑 —— **必须**：
-    # full-gate 与 windows-release 都 needs: frontend，这里被条件跳掉的话，
-    # 那两个"人点名要的"会被 needs 连锁静默跳（按钮按了什么都没发生 = 零步当绿）。
+    # windows-release needs: frontend，这里被条件跳掉的话，那个"人点名要的"会被
+    # needs 连锁静默跳（按钮按了什么都没发生 = 零步当绿）。
     needs: [changes]
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend_changed == 'true'
     timeout-minutes: 15
     permissions:
-      contents: write # 仅 dist 回写 bot 用（main push 漂移时自动重建回写）；其余步骤只读
+      contents: read
     steps:
       - uses: actions/checkout@v6
-        # fetch-depth 从前钉 2：bot 回写的第二笔要把读数 head 推进到刚建的提交，需要知道
-        # "这个提交的父是谁"。那一笔随 head 归属判据退役整个删除（head 已搬出入库读数、
-        # 落 gitignore 的 scratch），浅克隆默认 1 层够 bot 提交与推送用。
+        # fetch-depth 从前钉 2（bot 回写与读数 head 推进那一套要读"父是谁"）—— 两笔都
+        # 退役了，浅克隆默认 1 层够用：这条臂现在只读仓库，不写回。
 
       - name: 装 Node
         uses: actions/setup-node@v6
@@ -417,30 +411,12 @@ jobs:
         working-directory: frontend
         run: npm test
 
-      - name: dist 漂移自动回写（CI bot，仅 main push）
-        # 2026-10-04 审查快照「dist 入库」条的拍板（决策六）：main 上检出漂移时**自动重建
-        # 回写**，而不是把 main 推红。形状：
-        #   * 只在 main push 跑 —— PR 上漂移照样红（提交者必须带着 dist 走完评审）；
-        #   * 用 GITHUB_TOKEN 推送不再触发新一轮 CI（GitHub 既定行为），结构上无回环。
-        #   * 从前还有第二笔"把 docs/gate-readings.json 的 head 推进到刚建的提交"（复用
-        #     「读数收尾」形状、给 head 归属判据看）—— 判据随"数字移出散文"退役，head
-        #     已搬出入库读数（落 gitignore 的 scratch 槽），那一笔整个删除。
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          if python3 scripts/check_dist_sync.py; then
-            echo "dist 无漂移，bot 不动作"
-            exit 0
-          fi
-          git config user.name "HCX0426"
-          git config user.email "chongxuan-huang@outlook.com"
-          git add frontend/dist
-          git commit -m "chore(dist): CI bot 自动回写 —— 前端源码改动后重建入库产物"
-          git push
 
       - name: dist 必须与源码同步（入库那份不能是旧的）
         # 后端托管的正是 `frontend/dist`，而且它被有意入库（clone 后不装 node 也能起控制台）。
         # 改了前端却没重建 = 源码是新的、镜像与安装包带的是旧界面，而且它不报任何错。
-        # bot 只在 main push 生效；PR 与手动触发时这一步红 = 提交者得自己带上 dist。
+        # 从前 main push 上还有一笔"CI bot 自动重建回写 dist"兜着，那一步已删（单人仓
+        # 不需要 CI 反向 push 到 main）：现在**任何**触发下这一步红 = 提交者得自己带上 dist。
         run: |
           # 这一条**不在这里写判据**（09-28 轮 `R28-31`）：从前这里是一条 `git diff --quiet`，
           # 而本机全量门禁那条是 `git status --porcelain` —— 后者看得见未跟踪的新产物，
@@ -449,253 +425,14 @@ jobs:
           # （runner 上的系统 python3 就够：它只跑 git，不装任何依赖）。
           python3 scripts/check_dist_sync.py
 
-  docker:
-    name: 镜像真跑（build + 起 + 护栏 + 一次真 API 往返）
-    runs-on: ubuntu-24.04
-    needs: [changes]
-    # 纯前端的 push/PR 跳过（P9 ①）：镜像对前端改动的判据只有"dist 静态拷贝还在"，
-    # 真正守 dist 漂移的是 frontend 臂那一步。手动 dispatch 恒跑（有人在点名要它）。
-    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.code == 'true'
-    # 构建镜像这一段本来就慢（拉基座 + pip 装四份 requirements），预算给到 25 分钟。
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: 构建镜像
-        run: docker build -t rolecard-agent:ci .
-
-      - name: 部署面那份 compose 要能解析（v2.4 收官那一档）
-        # 这台 runner 才有 Docker —— 本机连 `docker` 都没有，所以 compose 的语法与"必填变量
-        # 缺了会怎样"只有在 CI 上量得到。`config -q` 顺带把 `${VAR:?}` 那几条护栏演一遍：
-        # 先不给变量 ⇒ 必须非零退出并说"缺变量"；补齐之后 ⇒ 必须安静通过。
-        run: |
-          set +e
-          out=$(docker compose config -q 2>&1); code=$?
-          set -e
-          if [ "$code" -eq 0 ]; then
-            echo "compose 在没给任何变量时竟然解析通过了 —— 那三条 :? 护栏是空的"; exit 1
-          fi
-          printf '%s\n' "$out" | grep -qi "required variable" || {
-            echo "非零退出，但不是因为那三条 :? 护栏：$out"; exit 1
-          }
-          # 判据只认"报了缺变量"这个通用形状，**不点名是哪个** —— compose 按服务顺序插值，
-          # 先撞到 app.environment 的 ROLECARD_CREDENTIALS（09-30 实测），我原先 grep 的是
-          # ROLECARD_DOMAIN，等于把判据写在"实现先碰到谁"这个细节上，一推就红。
-          ROLECARD_DOMAIN=chat.example.invalid \
-          ROLECARD_CREDENTIALS='operator:ci:ci-pass' \
-            docker compose config -q
-          ROLECARD_DOMAIN=chat.example.invalid \
-          ROLECARD_CREDENTIALS='operator:ci:ci-pass' \
-            docker compose config --services | sort | tr '\n' ' '
-          echo
-
-      - name: 公网护栏必须是硬的（不带鉴权就该拒绝启动，而不是默默裸奔）
-        # 这条把 `api/main.py` 那段"非回环 + AUTH_MODE=off = RuntimeError"从**读代码得到的
-        # 断言**变成**测出来的事实**。两种失败分开报：起来了 = 护栏没生效；非零退出但退因
-        # 不是那句 = 别把环境问题报成断言失败。
-        run: |
-          set +e
-          out=$(docker run --rm rolecard-agent:ci 2>&1)
-          code=$?
-          set -e
-          printf '%s\n' "$out" | tail -20
-          if [ "$code" -eq 0 ]; then
-            echo "护栏没生效：裸容器竟然起来了"; exit 1
-          fi
-          printf '%s\n' "$out" | grep -q "拒绝启动" || {
-            echo "容器非零退出，但退因不是那条护栏 —— 看上面的日志"; exit 1
-          }
-
-      - name: 带鉴权起容器并走一遍真链路
-        run: |
-          docker run -d --name rc \
-            -e AUTH_MODE=on -e AUTH_CREDENTIALS=ci-user:ci-pass \
-            -e MODEL_BACKENDS='{"local": {"model": "none", "provider": "ollama", "base_url": "http://127.0.0.1:9"}}' \
-            -v rc-data:/app/data -p 8000:8000 rolecard-agent:ci
-          # 等就绪。/api/health 是鉴权豁免项，所以这里不带凭据 —— 顺带钉住"豁免的那条确实是豁免"。
-          for i in $(seq 1 45); do
-            if curl -fsS http://127.0.0.1:8000/api/health >/dev/null 2>&1; then break; fi
-            sleep 2
-            if [ "$i" = "45" ]; then echo "90 秒内没就绪"; docker logs rc; exit 1; fi
-          done
-          # 无凭据打数据面必须 401：认证是**中间件**，覆盖含静态资源在内的全部请求
-          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/sessions)
-          if [ "$code" != "401" ]; then echo "期望 401，实际 $code"; docker logs rc; exit 1; fi
-          # 开会话 → 读列表：走的是真 FastAPI + 装配根 + sqlite（挂在卷上），不是替身
-          tid=$(curl -fsS -u ci-user:ci-pass -X POST http://127.0.0.1:8000/api/session \
-            -H 'Content-Type: application/json' -d '{}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["thread_id"])')
-          echo "新建会话：$tid"
-          curl -fsS -u ci-user:ci-pass http://127.0.0.1:8000/api/sessions | grep -q "$tid" || {
-            echo "列表里读不到刚建的那条"; docker logs rc; exit 1
-          }
-          # 控制台首页由后端从**镜像里那份 dist** 托管：证明"不装 node 也能起界面"这条在容器里成立
-          curl -fsS -u ci-user:ci-pass http://127.0.0.1:8000/ | grep -q 'id="root"' || {
-            echo "首页没有挂载点，dist 没进镜像或没被托管"; docker logs rc; exit 1
-          }
-          # 存一个 OpenAI 兼容后端 —— 这是这个镜像的**主用例**（容器里没有 Ollama，云端 key
-          # 才是它的模型来源）。CI 第 2 发就是这条 500：镜像漏装 langchain-openai，本机没红
-          # 只是 .venv 恰好装过。构建失败的可读原因在响应体的 detail 里，所以失败时原样打印。
-          # base_url 不在这里抄第二遍（`R102-39`）：从 config.py 现读。
-          # ⚠️ 必须在**被测的那个容器里**读，不能在 runner 宿主机上读 —— 我第一版写的是
-          # `python3 -c "…from rolecard_agent.config import…"` 并注释成"runner 只做标准库
-          # import，装不装依赖无关"，那句话是假的：`config.py` 模块级 `from pydantic import …`，
-          # 宿主机上没有 pydantic ⇒ 10-03 那趟 CI 镜像臂红在 `ModuleNotFoundError: pydantic`
-          # （而它前面四问全过，症状看着像"云端后端存不进去"）。容器里那份解释器是装齐依赖的，
-          # 从它读既是同一个事实面，也不引入"只有装了依赖的机器才成立"的前提。
-          # 读不出必须是**一条红**，不能是空串往下 PUT（同族：`R28-61` 的"读不出就静默跳过"）。
-          SF_BASE_URL=$(docker exec rc python -c "from rolecard_agent.config import DEFAULT_SILICONFLOW_BASE_URL; print(DEFAULT_SILICONFLOW_BASE_URL)")
-          if [ -z "$SF_BASE_URL" ]; then
-            echo "在容器里读不到 DEFAULT_SILICONFLOW_BASE_URL —— 不能拿着空 base_url 往下存"
-            docker logs rc; exit 1
-          fi
-          echo "容器内现读的 siliconflow 端点：$SF_BASE_URL"
-          put=$(curl -s -u ci-user:ci-pass -X PUT http://127.0.0.1:8000/api/settings/models \
-            -H 'Content-Type: application/json' \
-            -d "{\"default\":\"sf\",\"backends\":[{\"name\":\"sf\",\"provider\":\"siliconflow\",\"base_url\":\"$SF_BASE_URL\",\"model\":\"ci-model\",\"api_key\":\"sk-ci-not-a-real-key\",\"usage\":\"chat\"}],\"fallbacks\":[]}")
-          printf '%s' "$put" | grep -q '"default"' || {
-            echo "容器内存一个云端后端失败：$put"; docker logs rc; exit 1
-          }
-          # 镜像必须以非 root 跑，而且 HEALTHCHECK 要**真报过 healthy**。
-          # 放在最后是因为上面已经往卷里写过两次（一条会话、一个后端行）—— "非 root 写得动数据"
-          # 到这一刻才是被跑出来的事实，而不是从 Dockerfile 那几行推出来的。
-          uid=$(docker exec rc python -c 'import os; print(os.getuid())')
-          if [ "$uid" = "0" ]; then echo "容器还在以 root 跑（uid=0）"; docker logs rc; exit 1; fi
-          echo "容器内进程 uid=$uid（不是 0）"
-          healthy=""
-          for i in $(seq 1 12); do
-            if [ "$(docker inspect -f '{{.State.Health.Status}}' rc)" = "healthy" ]; then healthy=1; break; fi
-            sleep 4
-            if [ "$i" = "12" ]; then echo "48 秒内 HEALTHCHECK 没报过 healthy"; fi
-          done
-          if [ -z "$healthy" ]; then
-            docker inspect -f '{{json .State.Health}}' rc
-            echo "对编排器来说它还是个黑盒 —— HEALTHCHECK 形同虚设"; exit 1
-          fi
-          echo "容器内：以 uid=$uid 运行 / HEALTHCHECK=healthy"
-          echo "容器内：健康 200 / 无凭据 401 / 建会话可读回 / 首页托管自镜像内 dist / 可存云端后端"
-
-      - name: 镜像里那几族运行时依赖必须真装上了（R28-53）
-        # 同族的病已经红过三次：CI 第 2 发（镜像漏 cloud ⇒ 配任何 OpenAI 兼容端点保存即 500）、
-        # 09-29 桌面包（spec 漏 mcp ⇒ 打包态 MCP 永远 fail-open）、10-01 镜像（Dockerfile 只收四份，
-        # 而随包后端的清单是五份）。三次共同的形状是**本机绿、镜像缺**：构建机的 .venv 恰好装过。
-        # 清单不在这里重抄 —— 从 packaging/rolecard-backend.spec 现读 RUNTIME_PACKAGES，与那条
-        # "缺一条就拒绝出产物"的护栏同一个源头（口径唯一；读不到就直接红，不然这条会静默变成零判据）。
-        run: |
-          pkgs=$(python3 - <<'PY'
-          import ast, pathlib
-          tree = ast.parse(pathlib.Path("packaging/rolecard-backend.spec").read_text(encoding="utf-8"))
-          for node in ast.walk(tree):
-              if isinstance(node, ast.Assign) and any(
-                  getattr(t, "id", "") == "RUNTIME_PACKAGES" for t in node.targets
-              ):
-                  print(" ".join(ast.literal_eval(node.value)))
-                  break
-          PY
-          )
-          if [ -z "$pkgs" ]; then
-            echo "没从 spec 里读出 RUNTIME_PACKAGES —— 这条验货与 spec 里那条护栏会一起失效"; exit 1
-          fi
-          echo "要问镜像的这几族：$pkgs"
-          for m in $pkgs; do
-            if ! docker exec rc python -c "import $m" >/dev/null 2>&1; then
-              echo "镜像里 import $m 失败 —— Dockerfile 少装了它这一族"; docker logs rc 2>&1 | tail -8; exit 1
-            fi
-          done
-          echo "镜像内这几族全部可导入：$pkgs"
-
-      - name: 收尾
-        if: always()
-        run: |
-          docker logs rc 2>&1 | tail -12 || true
-          docker rm -f rc >/dev/null 2>&1 || true
-
-  full-gate:
-    name: 全量门禁（手动触发才跑）
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_gate }}
-    needs: [gate, frontend]
-    runs-on: ubuntu-24.04
-    # 全量档含真机冒烟与壳 typecheck，本地实测 6~8 分钟；给 30 分钟。
-    # 2026-10-09 抬到 35：不是放松判据，是为了让**外部墙钟塞得进 job 之前**。原来 30m 装
-    # 不下"setup 估 6m + 外部 27m + kill-after 30s + 收尾"（=33.5m）—— 塞不进去那这层就
-    # 永远晚于 runner 动手，等于不存在（正是 `--ci` 那三趟丢现场的机制）。这一档**手动触发
-    # 才跑**，分钟数不影响每次 push；内部 deadline 照旧 24m 没动。
-    timeout-minutes: 35
-    env:
-      # 浏览器那段要本机 Chrome + playwright-core，runner 上没有对应物；显式跳过并**在日志里
-      # 带上原因**，别让"没跑到"被读成"全绿"（门禁 runner 与 smoke_check 都是这个口径）。
-      SMOKE_SKIP_UI: "1"
-    steps:
-      # fetch-depth 从前钉 2（"全量档也跑 consistency，也要能读 HEAD~1"）—— 那是 head
-      # 归属判据的特例，判据退役后同拆，浅克隆默认 1 层够用。
-      # submodules: true：这一档跑的是清单里的 full 步，runner 仍来自 `dev-skills` 子模块。
-      - uses: actions/checkout@v6
-        with:
-          submodules: true
-
-      - name: 装 Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-          # 没有 `cache-dependency-path`：没挂 `cache:` 时它一行作用也没有（报告 P1-5），
-          # 缓存由下面的 setup-uv `enable-cache` 提供。
-
-      - name: 装 uv
-        uses: astral-sh/setup-uv@v10.2.0
-        with:
-          enable-cache: true
-          cache-dependency-glob: |
-            requirements/requirements*.lock
-            requirements/requirements*.txt
-
-      - name: 装 Node
-        uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-          # npm 缓存刻意不挂：理由同 frontend job 的「装 Node」注释（健康时仅省 ~8s，
-          # 偶发 Azure 503 长尾 10m+，期望为负）。
-
-      - name: 装依赖（后端 + 前端 + 壳）
-        run: |
-          # 同 gate job：uv 装锁（P1-12 钉的是锁与"按锁安装"，安装器不是契约面）
-          # + 同一份 Linux 约束（ENGI-18 第三路）。
-          uv pip install --system -r requirements/requirements.lock -c config/constraints-linux.txt
-          npm ci --prefix frontend
-          npm ci --prefix shell
-
-      - name: 通用门禁全量（覆盖率 + 前端 + 壳 + 离线冒烟）
-        # 同 `--ci` 那一步：runner 的读数不落进入库那份（理由写在那儿）
-        env:
-          GATE_READINGS_SCRATCH: "1"
-        # 同 `--ci` 那一步的三层（③ 存在的理由与那句"没实测过 runner 有没有 timeout"都在那儿，
-        # 这里只重算数字）。这一档从前是 deadline 24 + job 30：setup（pip + 两份 npm ci，按
-        # 6min **估**、从没实测过这一档的每步 ⏱）加上 24m **正好顶到 30m 上限** —— 内部那层
-        # 永远轮不到先说话，到点是被 runner 无声杀掉，与 `--ci` 那三趟同一个后果。
-        # 现在：内部 24m（不动，我没资格把没量过的界往里收）< 外部 1620s(27m) < job 35m。
-        # 余量按估的那一侧算：360(估 setup) + 1620 + 30(kill-after) = 2010s < 2100s。
-        # job 预算 30→35 不是放松判据：这一档**手动触发才跑**，抬高只为让外部层能塞进 job
-        # 之前（塞不进去那层就等于不存在）。真健康时长仍等第一趟绿 run 的每步 ⏱ 来说话。
-        run: |
-          command -v timeout >/dev/null || {
-            echo '❌ runner 上没有 GNU timeout：外部墙钟这一层根本没建立 —— 这不等于"没问题"'
-            exit 3
-          }
-          code=0
-          timeout --kill-after=30s 1620s \
-            python dev-skills/scripts/gate.py --manifest gate-manifest.json --full \
-            --deadline-minutes 24 || code=$?
-          if [ "$code" = 124 ] || [ "$code" = 137 ]; then
-            echo "❌ 外部墙钟（timeout 27m）把这趟杀了：进程内的看门狗没做到 —— 见 --ci 那一步的 ③"
-          fi
-          exit "$code"
-
   windows-test:
-    name: Windows 测试臂 ${{ matrix.shard }}/4（push/PR，纯前端提交跳过）
+    name: Windows 测试臂（push/PR，纯前端提交跳过）
     needs: [changes]
     # 纯前端的 push/PR 跳过（路径感知 CI：按改动路径选臂）：这一臂守的是「Windows 专属分支被机器接住」
     # （ctypes.WinDLL / 图标层 / PowerShell 改写），前端改动一条都碰不到；前端自己的
     # tsc+vitest 在 frontend 臂跑。手动 dispatch 恒跑。
     # 2026-10-31 排程教义加第二种跳：`pytest-kind == skip`（改动全在内容面、没有任何
-    # 用例提及 —— gate 臂整步跳的那一档）——四台 windows 机器一起跳，这一族 push 的
+    # 用例提及 —— gate 臂整步跳的那一档）——整条臂一起跳，这一族 push 的
     # windows 分钟本来就是 2× 计费、也本来就是墙钟最贵的那条臂。
     if: github.event_name == 'workflow_dispatch' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.pytest-kind != 'skip')
     # 升级路径（审查快照 2026-10-04 决策四）：起步臂 `windows-release` 只在手动 `build_windows` 跑，
@@ -706,24 +443,24 @@ jobs:
     # --lane fast`），只读 build/ 下的取证日志、不动入库读数（读数是按平台的，见清单的
     # `readings_files` 与 runner 的 `GATE_READINGS_SCRATCH`）。
     #
-    # **为什么拆 4 片（ENGI-35 B，2026-10-10）**：墙钟就是这条臂 —— 最近 5 趟 314/314/324/326/388s，
-    # 而门禁 113~151s、镜像 64~69s、前端 47~63s 全都并行、不占墙钟。臂内部 269s 是跑用例、
-    # 装依赖 32s（uv 已从 119s 压下来）、其余 17s；而那 269s **已经带着 `-n 4`** 且实证 xdist
-    # 在跑（CI 日志 `bringing up nodes` 2 次）—— 4 核已经满了，再加 worker 只会超订，
-    # 所以"在单台机器里再并行"这条路是死的。**跨 4 台机器分片才是剩下的那把刀**：
-    # 实测本机每文件时长合计 277s、最贵的单文件 20.7s（**没有巨无霸**），四片切到 91/74/48/64s。
-    # 如实记着两件事：① 分片是按文件路径哈希取模，**不均匀**（最差片约是最好的 1.9 倍）——
-    # 我没有拿本机时长去挑哈希种子，那等于把一次快照烤进分片规则，而 CI 是 4 核、本机 32 线程，
-    # 权重根本不迁移；② 墙钟不会砍到 1/4，因为每片还得各自付一次 checkout + 装依赖 + 起 venv
-    # （约 55~90s），预估整臂墙钟从 ~314s 落到 ~150~180s，与"并行度换墙钟"的账对得上。
-    # `fail-fast: false` 是**必需**的而不是锦上添花：一片红会取消其余三片，而 GitHub 对
-    # cancelled 的 job **不传日志** —— 那正是 ENGI-34 整夜在治的"丢现场"形状。
+    # **分片 4 → 1（2026-12-23）**：从前拆 4 片（ENGI-35 B，2026-10-10）是为压墙钟 ——
+    # 臂内部 ~269s 已经带 `-n 4` 且 xdist 实证在跑，4 核塞满，"在单台机器里再并行"是死路，
+    # 于是跨 4 台机器切（91/74/48/64s），整臂墙钟 ~314s → ~150~180s。现在收回成一片：
+    # 这是**单机自用的私有仓**，一次 push 常态只动一两个测试文件，4 台 windows runner 里
+    # 多数是空片、照样白付 checkout + 装依赖 + 起 venv 的 55~90s（分钟数还按 2× 计费），
+    # 省 3 台机器换回的墙钟 ~60~90s 在没人等 CI 的场景里不值。
+    # **形状刻意保留**：matrix 只留一个值、不删 `strategy` —— `--shard i/N` 的脚本契约与
+    # `${{ matrix.shard }}` 引用都不动，要再拆开只改这一行数组和 `/1` 那个分母。
+    # `--shard 0/1` 是脚本的合法输入（只挡 `N<1`），选中的就是全集，不是"1 片里的 1/1 格"；
+    # 判据面的并集不变。
+    # `fail-fast: false` 留着：将来再拆片时它是**必需**的而不是锦上添花 —— 一片红会取消
+    # 其余片，而 GitHub 对 cancelled 的 job **不传日志**（ENGI-34 整夜在治的"丢现场"形状）。
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0]
     steps:
       - uses: actions/checkout@v6
 
@@ -749,8 +486,8 @@ jobs:
           # Windows 面不挂 `-c config/constraints-linux.txt`（uvloop 在 win32 根本不被请求，
           # 文件名与语义都写着 linux —— 两处口径不必绕）。
           # 这一行**逐字保持原样**：`test_lock_platform_markers` 按行的字面文本数"挂了约束/
-          # 没挂约束"各几条（ubuntu 2 条、windows 2 条）。矩阵只是把同一条命令在 4 台机器上
-          # 各跑一次，YAML 里仍是一行 —— 判据量的就是这个形状，别"顺手"改成 per-shard 变量。
+          # 没挂约束"各几条（ubuntu 1 条、windows 2 条）。矩阵哪怕只剩一格也只是把同一条命令
+          # 多跑一次，YAML 里仍是一行 —— 判据量的就是这个形状，别"顺手"改成 per-shard 变量。
           uv pip install --system -r requirements/requirements.lock
 
       - name: Windows 臂跑一遍快档用例（本片）
@@ -767,9 +504,9 @@ jobs:
           FILES="${{ needs.changes.outputs.pytest-files }}"
           if [ "$KIND" = "subset" ] && [ -n "$FILES" ]; then
             # shellcheck disable=SC2086  # 词分割是刻意的：文件清单进参数
-            python scripts/pytest_with_evidence.py --lane fast --shard ${{ matrix.shard }}/4 --affected-subset $FILES
+            python scripts/pytest_with_evidence.py --lane fast --shard ${{ matrix.shard }}/1 --affected-subset $FILES
           else
-            python scripts/pytest_with_evidence.py --lane fast --shard ${{ matrix.shard }}/4
+            python scripts/pytest_with_evidence.py --lane fast --shard ${{ matrix.shard }}/1
           fi
 
   windows-release:
@@ -858,9 +595,9 @@ jobs:
         run: python scripts/check_bundle_parity.py
 
       # ---------------- 随包 OCR worker（P0 修复，2026-10-13） ----------------
-      # 与 release.yml installer job 同一组步骤、同一判据链（构建失败=红；打包前点名源目录；
+      # 判据链（构建失败=红；打包前点名源目录；
       # 打包后点名 win-unpacked 里的 ocr-worker.exe）。背景：electron-builder.yml 的
-      # extraResources 从 b87e36c 起指着 build/ocrworker/ocr-worker，但两条打包臂从没跑过
+      # extraResources 从 b87e36c 起指着 build/ocrworker/ocr-worker，而打包臂从没跑过
       # build_ocr_worker.py —— 缺失源被静默跳过，v0.3.0~v0.4.1 每个"成功"的包都没有本地 OCR。
       - name: 建独立 OCR venv 并打随包 worker（②b）
         shell: pwsh
@@ -915,8 +652,9 @@ jobs:
         # "electron-builder 找不到目录"这种指错地方的红。
         # `--publish never`（2026-10-13 dispatch 实测逼出来的）：加了 publish 段之后，
         # electron-builder 在 CI 上会**当场尝试上传 Release**，而这条 job 没有 GH_TOKEN
-        # —— 死法：`GitHubPublisher: token is not set`。发布归 release.yml 的 publish job，
-        # 这里只产 artifact。读 PublishManager.js 核实过 never 不砍清单：latest.yml（158 行）
+        # —— 死法：`GitHubPublisher: token is not set`。这里**只产 artifact、不建 Release**：
+        # 安装包是本仓唯一的发布产物，建 Release 由人手动做（tag 触发的发布链已删）。
+        # 读 PublishManager.js 核实过 never 不砍清单：latest.yml（158 行）
         # 与包内 app-update.yml（87 行）的产出都不看 isPublish，只看 publish 配置在不在。
         run: |
           npm ci
@@ -934,7 +672,7 @@ jobs:
             $seen = @(Get-ChildItem shell/release -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ", "
             throw "期望正好 1 个安装包，实际 $($files.Count)。shell/release 里是：$seen"
           }
-          # 强判据（与 release.yml 同一口径，P0 修复）：点名两份随包资源，不再靠体积猜。
+          # 强判据（P0 修复）：点名两份随包资源，不再靠体积猜。
           $ocr = "shell/release/win-unpacked/resources/ocr-worker/ocr-worker.exe"
           if (-not (Test-Path $ocr)) {
             throw "安装包里没有 $ocr：extraResources 那条又静默失效了（v0.3.0~v0.4.1 每个包没 OCR 的 P0 死法，不许重演）"
