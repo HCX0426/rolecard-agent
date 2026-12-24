@@ -8,9 +8,10 @@
 # ── 两组成员，顺序是硬依赖 ──
 #
 # A 组 静态三连（P4，2026-10-26）：暂存文件上的 ruff / format / mypy（作用域与理由见
-#   dev-skills/skills/quality-gates/SKILL.md:15 与 :229）。ruff 抓的错误类没理由等 fast 档
+#   dev-skills/skills/quality-gates/SKILL.md「分层与档位」表的 pre-commit 行，与 §7 的
+#   「只拦拦得住的、A 组必须前置」两条）。ruff 抓的错误类没理由等 fast 档
 #   的 135s（2026-12-22 实测，唯一出处见 gate-manifest.json 的 _readings）。
-#   不挂的：pytest(120s)/consistency(40s)，理由见 quality-gates/SKILL.md:229（拦得住的才挂）。
+#   不挂的：pytest(120s)/consistency(40s)，理由见 quality-gates/SKILL.md §7（拦得住的才挂）。
 #   预算实测：ruff 三连 ~1s，mypy 热缓存约 1~2s，冷缓存约 13s；读数未入库，勿在文档再抄。
 #
 # B 组 dist 重建（原有条）：动了前端源码而 dist 没跟着重建 ⇒ 当场重建并把 dist add 进提交。
@@ -18,7 +19,7 @@
 #   vite emptyOutDir 先清 dist 再写，半途崩了盘上就是残面，放行等于把残面入库。
 #
 # ⚠ A 组必须排在 B 组那个没有前端改动就 exit 0 的早退之前（顺序判据见
-#   quality-gates/SKILL.md:229-231）；同族判据：pyproject 里 coverage_floor 那格。
+#   quality-gates/SKILL.md §7「A 组必须前置」那条）；同族判据：pyproject 里 coverage_floor 那格。
 
 set -e
 cd "$(git rev-parse --show-toplevel)"
@@ -27,7 +28,8 @@ STAGED_PY="$(git diff --cached --name-only --diff-filter=ACM -- '*.py' | tr '\n'
 
 # 解释器路径只从 `scripts/venv_python.py` 取（报告 P1-3）：从前这里手抄着第三份候选列表，
 # 而那个文件自称是"唯一解析实现"。`require_venv` 让"没有 venv"成为**明确的拒绝**，
-# 而不是静默跳过 ruff/mypy（空转配置的判据见 dev-skills/docs/code-standards.md:20）。
+# 而不是静默跳过 ruff/mypy（空转配置的判据见 dev-skills/docs/code-standards.md
+# 「宣称完成前的证据口径」）。
 PYBIN=""
 if [ -n "$STAGED_PY" ]; then
   PYBIN="$(python scripts/venv_python.py --require-venv 2>/dev/null)" || {

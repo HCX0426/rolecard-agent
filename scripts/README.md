@@ -15,7 +15,7 @@
 
 | 脚本 | 用途 | 出处轮次 | 长期 |
 |---|---|---|---|
-| `gate-manifest.json`（项目根） | 分层门禁的**步骤表**：command/cwd/timeout/ci_skip 与耗时读数（步数以清单为准，本页不抄数字）。runner 是通用集 `dev-skills/scripts/gate.py`：默认档日常迭代，全量加 `--full` | 2026-09-18，用户拍"别每次都跑全量"；2026-12-22 迁到声明式 | 是 |
+| `gate-manifest.json`（项目根） | 分层门禁的**步骤表**（本仓唯一的步骤与读数出处；字段含义、档位语义见 `dev-skills/skills/quality-gates/SKILL.md` §1、§3，本页不复述）。runner 是通用集 `dev-skills/scripts/gate.py` | 2026-09-18，用户拍"别每次都跑全量"；2026-12-22 迁到声明式 | 是 |
 | `scripts/gate_affected.py` | 门禁的受影响路由选择器（改动路径 → 跑哪些步 / 交哪些 pytest 文件） | 同上 | 是 |
 | `scripts/pytest_with_evidence.py` | pytest 红跑取证包装层，快档与覆盖率档共用 | 2026-10-02 轮（chroma 偶发在册修法） | 是 |
 | `scripts/check_consistency.py` | 一致性断言（账本哈希、写事务、豁免表、分层…），数量以运行时 `assertions:` 行为准 | 2026-09-22 起，逐轮增补 | 是 |
