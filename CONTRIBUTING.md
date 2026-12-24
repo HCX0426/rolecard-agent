@@ -113,7 +113,7 @@ python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?
 - 异常族 → 状态码注册表也在 `src/rolecard_agent/api/errors.py`（`_FAMILIES`），码是判据不是习惯：
   404/409/403/400/500 的每条理由跟着那行代码；存储层环境型故障（磁盘满/写锁）
   单独翻 503。判据用例随 `check_consistency` 的审计族检查一起跑。
-- **堆栈只进日志不进返回值**（铁律）：响应里绝不出现堆栈、SQL、文件路径。
+- 响应里绝不出现堆栈、SQL、文件路径（理由见铁律第 6 条）。
 
 ---
 

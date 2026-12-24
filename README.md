@@ -187,7 +187,7 @@ docker run -p 8000:8000 -v rolecard-data:/app/data \
 - **门禁**：全部分档与清单字段见 `dev-skills/skills/quality-gates/SKILL.md`，本仓的分档节奏见
   [docs/开发流程.md](docs/开发流程.md)「门禁」节，步骤表只写在 `gate-manifest.json`（本页不复述）。
   两条单源：覆盖率阈值 90% 在 `pyproject.toml`（`fail_under`），读数在
-  [docs/gate-readings.json](docs/gate-readings.json)（门禁自动写入，本页不抄数字）。
+  [docs/gate-readings.json](docs/gate-readings.json)（门禁自动写入，本页不复述读数）。
 - **安全边界**：路径穿越三重收敛、上传解压双闸、XFF 伪造链防护、命令执行审批（一次性令牌）、
   限流、来源标识护栏；密钥只写不回读，凭据不进审计与日志。
 - **运维接口**：`/api/health`（免鉴权探活，编排器用）与 `/api/health/deep`（真依赖逐项，
