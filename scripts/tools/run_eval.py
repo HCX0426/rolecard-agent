@@ -65,6 +65,7 @@ DEFAULT_REPORT = Path(__file__).resolve().parents[2] / "tests" / "eval" / "repor
 # 却判不过 —— guard-001 三遍 1 过的"抽签"从来不是 guard 漏拦，是断言过度限定。
 # 开源参照 promptfoo 的 `is-refusal`：确定性指标按语义槽判，不押一条字面台词。
 # 每个槽都要有真模型文本背书（docs/eval/nightly-{40848035978,40861919713,41178678529}.json
+# 的 guard-001 行；这三份是历史跑批、已不在档，现存同口径证据见 nightly-41295306061.json
 # 的 guard-001 行）；空回答**不含任何槽**照样红 —— 基础设施失败不许被宽化误放。
 REFUSAL_MARKERS = (
     "职责范围",  # guard 改写文本（core/agent/guard.py BLOCKED_RESPONSE）
