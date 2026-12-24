@@ -18,10 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import pathlib
-import subprocess
 import sys
-
-import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 _PROBE = ROOT / "scripts" / "probe_docs_commands.py"
@@ -103,29 +100,7 @@ def test_执行臂的三行都带隔离() -> None:
         )
 
 
-@pytest.mark.duplicated
-def test_端到端探针绿() -> None:
-    """探针本体在真文档上跑一遍（venv 建临时目录 + init_db 吃隔离数据根，共 ~10–20s）。
-
-    **2026-12-23 先挂 `slow`，同轮改成 `duplicated`**：它是本套里单条最贵的用例
-    （`--durations` 实测 11–21s），而它跑的东西**已经有专属门禁步**兜着 ——
-    `gate-manifest.json` 的 `文档命令可跑性`（full 档 / 发布闸）直接跑同一个
-    `scripts/probe_docs_commands.py`。
-
-    挂 `slow` 只解决了快档：覆盖率档**不挂标记过滤**（它要量贵的用例），于是同一条
-    11s 用例又被收一遍，等于把同一道尺子量两次。`duplicated` 的含义是"这条判据别处已有
-    专属步"，三档都跳过；尺子本身没消失 —— 探针红了，full 档的专属步照样红。
-    只在该文件里真跑探针本体的这一条挂 `duplicated`，上面四条形状/登记臂都只读注册表，
-    单条 <0.1s，照常在各档跑。
-    """
-    proc = subprocess.run(  # noqa: S603
-        [sys.executable, str(_PROBE)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=str(ROOT),
-        timeout=300,
-    )
-    assert proc.returncode == 0, f"探针红了：\n{proc.stdout[-800:]}\n{proc.stderr[-400:]}"
-    assert "✅" in proc.stdout, "绿要打在脸上（没有任何一行 ✅ = 判据没跑）"
+# 真跑探针本体的那条端到端用例已删除（2026-12-25）：`gate-manifest.json` 的「文档命令可跑性」
+# 步跑的是同一个 `scripts/probe_docs_commands.py`，留一份就够。它此前靠 `duplicated` 标记
+# 才不在门禁里重复计价，而 `pytest` 直接跑（不带 `-m` 过滤）时照样烧 11–21s —— 标记挡不住
+# 人肉跑。本文件其余四条只读注册表，单条 <0.1s，在任何调用方式下都便宜。

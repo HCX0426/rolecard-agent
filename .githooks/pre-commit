@@ -7,14 +7,18 @@
 #
 # ── 两组成员，顺序是硬依赖 ──
 #
-# A 组 静态三连（P4，2026-10-26）：暂存文件上的 ruff / format / mypy（作用域与理由见
+# A 组 静态二连（P4，2026-10-26）：暂存文件上的 ruff / format（作用域与理由见
 #   dev-skills/skills/quality-gates/SKILL.md「分层与档位」表的 pre-commit 行，与 §7 的
 #   「只拦拦得住的、A 组必须前置」两条）。ruff 抓的错误类没理由等 fast 档
 #   的 135s（2026-12-22 实测，唯一出处见 gate-manifest.json 的 _readings）。
-#   不挂的：pytest(120s)/consistency(40s)，理由见 quality-gates/SKILL.md §7（拦得住的才挂）。
-#   预算实测：ruff 三连 ~1s，mypy 热缓存约 1~2s，冷缓存约 13s；读数未入库，勿在文档再抄。
+#   不挂的：pytest(120s)/consistency(40s)/mypy，理由见 quality-gates/SKILL.md §7（拦得住的才挂）。
+#   mypy 已从本钩子移除（2026-12-25）：它与 gate-manifest 的 mypy 步是同一份判据，冷缓存 ~13s
+#   全花在重复验证上；类型错由门禁拦，不必在提交门口再拦一次。
+#   预算实测：ruff 两连 ~1s；读数未入库，勿在文档再抄。
 #
 # B 组 dist 重建（原有条）：动了前端源码而 dist 没跟着重建 ⇒ 当场重建并把 dist add 进提交。
+#   只在**检出漂移时**才动手（先跑 check_dist_sync.py，绿就直接放行）——多数提交本就带着
+#   同步好的 dist，没必要为它跑一次 vite 构建。
 #   没装 npm 才提醒放行（本机没工具，拦了也白拦 —— CI 还有两道兜底）；构建失败一律拦：
 #   vite emptyOutDir 先清 dist 再写，半途崩了盘上就是残面，放行等于把残面入库。
 #
@@ -55,20 +59,16 @@ if [ -n "$STAGED_PY" ]; then
     echo "pre-commit：这些文件没格式化过 —— 跑 '$PYBIN -m ruff format <文件>' 再提交"
     exit 1
   fi
-  # mypy 只在动了 src/ 时跑：scripts/ 那一族按门禁口径另有单独一档。
-  STAGED_SRC="$(git diff --cached --name-only --diff-filter=ACM -- 'src/*.py' | tr '\n' ' ')"
-  if [ -n "$STAGED_SRC" ]; then
-    # shellcheck disable=SC2086
-    if ! "$PYBIN" -m mypy --cache-dir .mypy_cache/src $STAGED_SRC; then
-      echo "pre-commit：mypy 红 —— 类型错不进提交"
-      exit 1
-    fi
-  fi
 fi
 
 # ── B 组：dist 入库同步（原有条，逐字保留行为）───────────────────────────────
 changed="$(git diff --cached --name-only -- frontend/src frontend/index.html frontend/package.json frontend/package-lock.json frontend/vite.config.ts)"
 [ -z "$changed" ] && exit 0
+
+# 已同步就早退：判据与门禁、CI 是同一份实现，不为一次提交重跑 vite。
+if python scripts/check_dist_sync.py >/dev/null 2>&1; then
+  exit 0
+fi
 
 if ! command -v npm >/dev/null 2>&1; then
   echo "pre-commit：改了前端但本机没有 npm，跳过 dist 预检 —— 提交前请记得 npm run build 并带上 frontend/dist"
