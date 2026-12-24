@@ -407,8 +407,9 @@ def test_magpie_port_reads_xdg_directory_before_home(tmp_path, monkeypatch) -> N
 class _FakeHello:
     """`urllib` 的替身：只回一段字节，其余行为由用例决定。"""
 
-    def __init__(self, body: bytes) -> None:
+    def __init__(self, body: bytes, status: int = 200) -> None:
         self._body = body
+        self.status = status
 
     def read(self, size: int = -1) -> bytes:
         return self._body
@@ -453,12 +454,13 @@ def test_magpie_probe_only_accepts_the_gateway_that_says_it_is_magpie(
     """
     calls: list[str] = []
     bodies: list[bytes] = [b'{"name": "magpie", "version": "0.4.1"}']
+    statuses: list[int] = [200]
 
     class _Opener:
         def open(self, url: str, timeout: float = 0) -> _FakeHello:
             calls.append(url)
             assert timeout <= 1.0, f"探活超时必须是 1 秒以内，实际 {timeout}"
-            return _FakeHello(bodies[0])
+            return _FakeHello(bodies[0], statuses[0])
 
     # 换的是**模块级 opener**（`_MAGPIE_PROBE_OPENER`）：它只在导入时构造一次，所以
     # patch `build_opener` 已经不起作用 —— 那条路连真实网络。这里换成整只 opener 替身。
@@ -468,9 +470,25 @@ def test_magpie_probe_only_accepts_the_gateway_that_says_it_is_magpie(
     assert magpie_probe("http://127.0.0.1:3425") is True
     assert calls == ["http://127.0.0.1:3425/api/hello", "http://127.0.0.1:3425/api/hello"]
 
-    for body in (b'{"name": "something-else"}', b"[]", b"not json", b'{"version": "1"}'):
+    # 官方形状是 `{name, version}` 两格都要有：只回 name 的占位服务若被当成网关，
+    # 故障会推迟到拉目录那一步才炸，界面上看不出"对端不是 magpie"。
+    for body in (
+        b'{"name": "something-else"}',
+        b"[]",
+        b"not json",
+        b'{"version": "1"}',
+        b'{"name": "magpie"}',
+    ):
         bodies[0] = body
         assert magpie_probe("http://127.0.0.1:3425/v1") is False, body
+
+    # 非 200 同样不算：`urllib` 对 4xx/5xx 会抛，但那条路不该是唯一防线 ——
+    # 有的服务回 200 之外的状态码却仍给一段 JSON。
+    bodies[0] = b'{"name": "magpie", "version": "0.4.1"}'
+    statuses[0] = 503
+    assert magpie_probe("http://127.0.0.1:3425/v1") is False
+    statuses[0] = 200
+    assert magpie_probe("http://127.0.0.1:3425/v1") is True
 
 
 def test_magpie_probe_swallows_every_failure(monkeypatch: pytest.MonkeyPatch) -> None:

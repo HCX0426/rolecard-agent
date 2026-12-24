@@ -163,8 +163,12 @@ def resolve_target(
 #: `MODEL_THINKING_MODELS` 里的模型名单 + 布尔），收进来只能显示、用不上，等于多一个
 #: 会说谎的字段。要真开档位，先给那个名单加「档位」维度，再回来加这一格。
 #:
-#: **只拉 chat 是有意的**：网关默认只列 chat 模型，图像/嵌入/语音要 `?kind=image,…`；
-#: 本仓只发 chat 请求，所以不传 `kind`。要扩类别时请求参数与本行形状一起动。
+#: **不传 `kind` 是有意的**：网关默认那份清单只含 chat 类，本仓的对话/提取/判断都在这类里；
+#: 图像、视频、语音、转录另要 `?kind=image,video,speech,transcription`。本机实测（2026-12-26）
+#: 补 `kind=chat,embedding,rerank` 是 **14 条，与默认完全相同** —— 嵌入与重排模型本就在
+#: 默认清单里，所以拉它们不需要改请求。本仓的 OCR 走本地 RapidOCR 解释器，不调远程端点，
+#: 故 OCR 不该出现在这里（网关也没有 `ocr` 这个 kind）。
+#: 要扩到多模态时，请求参数与 `_model_row` 的字段一起动。
 _MODEL_ROW_TEXT_FIELDS = ("display_name",)
 _MODEL_ROW_INT_FIELDS = ("context_window", "max_output_tokens")
 

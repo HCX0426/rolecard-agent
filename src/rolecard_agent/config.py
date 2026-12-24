@@ -152,6 +152,9 @@ def magpie_probe(base_url: str | None = None) -> bool:
     `{"name": "magpie", "version": "…"}`。没有这一步，任何占着同一个端口的别的东西都会被
     当成网关（用户看到的症状是"连上了，但模型列表莫名其妙")。
 
+    `name` 与 `version` **都要有**：只认 name 的话，任何回 `{"name": "magpie"}` 的占位服务
+    都会被当网关，然后在拉目录那一步才炸 —— 用户看到的是"网关起了但用不了"。
+
     三条纪律：
       * **纯标准库**（`urllib`）：本模块刻意不依赖 httpx，探活不该把网络栈拉进配置层；
       * **不写**对端的任何东西，也不读它的配置文件 —— 只是问一句"你是谁"；
@@ -165,10 +168,16 @@ def magpie_probe(base_url: str | None = None) -> bool:
         root = root[: -len("/v1")]
     try:
         with _MAGPIE_PROBE_OPENER.open(f"{root}/api/hello", timeout=MAGPIE_PROBE_TIMEOUT) as res:
+            if res.status != 200:
+                return False
             payload = json.loads(res.read(4096))
     except Exception:  # noqa: BLE001 - 探活失败本身就是答案，不是错误
         return False
-    return isinstance(payload, dict) and payload.get("name") == "magpie"
+    return (
+        isinstance(payload, dict)
+        and payload.get("name") == "magpie"
+        and bool(payload.get("version"))
+    )
 
 
 # magpie 本机网关的 OpenAI 兼容端点。与 SiliconFlow 同理只留这一处字面量：
