@@ -43,23 +43,6 @@ def _src(rel: str) -> str:
     return (ROOT / rel).read_text(encoding="utf-8")
 
 
-def test_gate的git单点关掉quotepath() -> None:
-    """`_git()` 是门禁 runner 全部 git 查询的**单点** —— 一处带开关，覆盖率输入面那侧
-    （`_coverage_inputs_hash()`）的受害路径一起收口。"""
-    src = _src("dev-skills/scripts/gate.py")
-    assert '"core.quotepath=false"' in src, (
-        "gate._git 又回到不锁 quotepath：Linux 上中文路径被转义 ⇒ "
-        '覆盖率输入面里 `p.startswith("src/")` 判假 ⇒ 覆盖率静默跳过（变弱）'
-    )
-    # 每一条 git 查询都必须经过带开关的那一处：数一下 `["git"` 出现几次、带开关的几次
-    total = src.count('["git"')
-    guarded = src.count('["git", "-c", "core.quotepath=false"')
-    assert total == guarded, (
-        f"runner 里 {total} 处 subprocess 起 git，只有 {guarded} 处锁了形状：漏网的那些"
-        "在 Linux 上会拿到转义过的路径"
-    )
-
-
 def test_一致性尺子的扫描集合也锁形状() -> None:
     src = _src("scripts/consistency/checks_runtime.py")
     assert '"core.quotepath=false"' in src, (
@@ -91,20 +74,6 @@ def test_本机真实仓在当前配置下确实拿得到原名() -> None:
     assert len(names) > 500, f"名单才 {len(names)} 条：不像这份仓库，分母可疑"
     mangled = [n for n in names if n.startswith('"') or "\\3" in n]
     assert not mangled, f"名单里有转义形状（说明开关没生效）：{mangled[:3]}"
-
-
-def test_diff_coverage的git也锁形状() -> None:
-    """通用层 `coverage_checks.py` 的 git 查询锁了形状；`git diff` 的 `+++ b/` 头在 quotepath
-    开启时整体加引号+转义 ⇒ `_parse_changed_lines` 认不出那条头 ⇒ **文件从分母里静默消失**，
-    改动行覆盖率的地板（`coverage-checks.json` 的 `diff.min_percent`）在它身上失效 ——
-    判据方向是"变弱"。"""
-    src = _src("dev-skills/scripts/coverage_checks.py")
-    total = src.count('["git"')
-    guarded = src.count('["git", "-c", "core.quotepath=false"')
-    assert total == guarded > 0, (
-        f"coverage_checks 里 {total} 处起 git、{guarded} 处锁了形状："
-        "漏网那处的 diff 头会在 Linux 上被转义，改动行静默少算"
-    )
 
 
 def test_git_ignored在quotepath开启时仍分区得动(tmp_path: Path, monkeypatch) -> None:

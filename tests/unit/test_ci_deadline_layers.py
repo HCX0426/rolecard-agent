@@ -24,11 +24,9 @@ import pytest
 
 CI = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
 
-# 门禁调用的两代路径：声明式 runner（现行）与项目旧 `scripts/gate.py`（迁移残留）。
-# 后者**只为"迁移漏改一处就红"而留着**：它一旦重新出现在 ci.yml 的执行行里，三层墙钟的
-# 判据就会把它当成门禁本体，于是那段旧调用会拿到 deadline/timeout 判据 —— 但真正的意思
-# 是这行引用该删了。两代都认，判据口径与迁移前一字不差。
-GATE_RUNNERS = ("dev-skills/scripts/gate.py", "scripts/gate.py")
+# 门禁只有一个路径：声明式 runner 住在通用集里（项目侧 `scripts/gate.py` 已于迁移时删除）。
+# 若哪天它重新出现在 ci.yml 的执行行里，那是引用该删了，不该被当成门禁本体。
+GATE_RUNNERS = ("dev-skills/scripts/gate.py",)
 
 
 def _gate_runs(run: str) -> bool:
