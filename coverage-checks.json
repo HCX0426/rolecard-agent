@@ -1,5 +1,5 @@
 {
-  "_doc": "覆盖率判据的两把尺子（runner：dev-skills/scripts/coverage_checks.py floor|diff）。阈值、范围、基线全是本仓判据，格式见该脚本 docstring；判据纪律（缺配置判红、缺数据 NO-DATA 跳过、只看 num_statements>0、纯删除 hunk 不算）随脚本走，本文件不复述。数字不进散文：README/总览/流程只写全局阈值 90。",
+  "_doc": "覆盖率判据的两把尺子（runner：dev-skills/scripts/coverage_checks.py floor|diff）。阈值、范围、基线全是本仓判据，格式见该脚本 docstring；判据纪律（缺配置判红、缺数据 NO-DATA 跳过、只看 num_statements>0、纯删除 hunk 不算）随脚本走，本文件不复述。三数分工：全局平均 90 在 pyproject.toml 的 fail_under、分模块地板 85 与本文件 floor、改动行 95 与本文件 diff；数字不进散文：README/总览/流程只写全局阈值 90。",
   "coverage_data": "build/coverage.json",
   "floor": {
     "min_percent": 85.0,

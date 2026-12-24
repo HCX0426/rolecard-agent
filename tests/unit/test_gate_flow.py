@@ -18,6 +18,9 @@
 
 runner 已换成通用层的 `dev-skills/scripts/gate.py`（步骤由 `gate-manifest.json` 声明），
 所以这里的"步骤表"改成**临时清单**：用 tmp 目录写一份 manifest，跑真 runner。
+
+runner 本体的超时、看门狗与临时目录重定向由 `dev-skills/tests/test_gate_watchdog.py` 覆盖；
+本文件只钉本项目 manifest 语义下的控制流。
 """
 
 from __future__ import annotations
