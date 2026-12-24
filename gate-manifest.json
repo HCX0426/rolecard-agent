@@ -1,5 +1,5 @@
 {
-  "_doc": "rolecard-agent 门禁清单（通用 runner：dev-skills/scripts/gate.py）。29 步由旧 scripts/gate.py 的步骤表 1:1 平移：command 字符串化（PY→python、NPM→npm），cwd 显式声明，timeout 取原表精确值，ci_skip 照旧 14 成员，五步静态组 parallel。日常迭代=默认快档，提交前/发布前=--full，CI=--ci。依赖审计步标 affected 但命令不含 {affected}（audit_deps.py 不收位置参数）：runner 的 skip/full 路由作用于它，子集文件清单只属于 pytest 步。本文件同时是门禁口径与耗时读数的唯一出处，别再往脚本文件头或散文里抄第二份。",
+  "_doc": "rolecard-agent 门禁清单（通用 runner：dev-skills/scripts/gate.py）。29 步由旧 scripts/gate.py 的步骤表 1:1 平移：command 字符串化（PY→python、NPM→npm），cwd 显式声明，timeout 取原表精确值，ci_skip 照旧 14 成员，五步静态组 parallel。日常迭代=默认快档，提交前/发布前=--full，CI=--ci。依赖审计步标 affected 但命令不含 {affected}（audit_deps.py 不收位置参数）：runner 的 skip/full 路由作用于它，子集文件清单只属于 pytest 步。本文件同时是门禁口径与耗时读数的唯一出处，别再往脚本文件头或散文里抄第二份。**`ci_skip` 的壳步骤与 npm 依赖审计步：本文件只登记本地 `--full` 档要跑的 command，CI 侧由 `.github/workflows/ci.yml` 接管、是那半边语义的唯一权威——步骤语义别在此处复述，步骤名与 ci.yml 对齐。**",
   "_readings": {
     "measured_at": "2026-12-22 本机 Windows，.venv + pip",
     "fast_subset_seconds": 135.0,
@@ -25,16 +25,16 @@
     "placeholder": "{affected}"
   },
   "steps": [
-    {"name": "ruff", "command": "python -m ruff check .", "mode": "both", "timeout": 60, "parallel": true},
+    {"name": "ruff", "command": "python -m ruff check . && python -m ruff format --check .", "mode": "both", "timeout": 60, "parallel": true},
     {"name": "mypy", "command": "python -m mypy --cache-dir .mypy_cache/src", "mode": "both", "timeout": 180, "parallel": true},
     {"name": "mypy scripts/", "command": "python -m mypy scripts/ --cache-dir .mypy_cache/scripts", "mode": "both", "timeout": 180, "parallel": true},
     {"name": "mypy(linux 档)", "command": "python -m mypy --platform linux --cache-dir .mypy_cache/linux", "mode": "both", "timeout": 180, "parallel": true},
     {"name": "依赖方向", "command": "python scripts/check_import_layers.py", "mode": "both", "timeout": 60, "parallel": true},
-    {"name": "shell typecheck", "command": "npm run typecheck", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
-    {"name": "shell updater 清理判据", "command": "npm run test:cleanup", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
-    {"name": "shell 桌宠趴边几何", "command": "npm run test:dock", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
-    {"name": "shell 更新反馈判据", "command": "npm run test:feedback", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
-    {"name": "shell 导航护栏判据", "command": "npm run test:navigation", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
+    {"name": "壳 typecheck", "command": "npm run typecheck", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
+    {"name": "壳升级清理判据", "command": "npm run test:cleanup", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
+    {"name": "壳桌宠趴边几何判据", "command": "npm run test:dock", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
+    {"name": "壳更新反馈判据", "command": "npm run test:feedback", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
+    {"name": "壳导航护栏与后端地址归一判据", "command": "npm run test:navigation", "mode": "full", "timeout": 180, "cwd": "shell/", "ci_skip": true},
     {"name": "pytest(-x, 无覆盖率)", "command": "python scripts/pytest_with_evidence.py --lane fast --affected-subset {affected}", "mode": "fast", "timeout": 360, "affected": true,
       "readings": [{"pattern": "(\\d+) passed", "key": "backend_tests", "slot": "scratch", "head": true}]},
     {"name": "consistency", "command": "python scripts/check_consistency.py", "mode": "both", "timeout": 120},
@@ -54,7 +54,7 @@
     {"name": "文档命令可跑性", "command": "python scripts/probe_docs_commands.py", "mode": "full", "timeout": 120},
     {"name": "随包后端 parity", "command": "python scripts/check_bundle_parity.py", "mode": "both", "timeout": 120},
     {"name": "依赖审计", "command": "python scripts/tools/audit_deps.py", "mode": "full", "timeout": 700, "affected": true},
-    {"name": "npm 依赖审计", "command": "python scripts/tools/audit_deps_npm.py", "mode": "full", "timeout": 700, "ci_skip": true},
+    {"name": "npm 依赖漏洞扫描", "command": "python scripts/tools/audit_deps_npm.py", "mode": "full", "timeout": 700, "ci_skip": true},
     {"name": "密钥扫描", "command": "python scripts/tools/scan_secrets.py", "mode": "full", "timeout": 420},
     {"name": "真机冒烟", "command": "python scripts/smoke_check.py", "mode": "full", "timeout": 900, "ci_skip": true}
   ]

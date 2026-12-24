@@ -6,7 +6,7 @@
 // 这个脚本用真实文件系统跑全部六种读数，任何一条不符预期就 exit 1。
 //
 // 跑法（cwd=shell）：npm run test:cleanup   （它先 npm run build 再跑这里）
-// 门禁：gate-manifest.json 的「shell updater 清理判据」步骤（full 档）。
+// 门禁：gate-manifest.json 的「壳升级清理判据」步骤（full 档）。
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -67,7 +67,7 @@ function seedPending(cacheDir, fileName, bytes = 1024) {
 }
 
 // 本趟造的每个临时缓存都登记进来，跑完统一收（⑭ 那条 check 钉的就是"收干净了"）。
-// 从前这里只有 `mkdtempSync`、没有任何收尾：门禁的「shell updater 清理判据」每跑一次
+// 从前这里只有 `mkdtempSync`、没有任何收尾：门禁的「壳升级清理判据」每跑一次
 // 就在系统 %TEMP% 留 7 个 `rc-cleanup-*`，本机实测攒了 539 个。
 const tempRoots = [];
 const TEMP_ROOT_PREFIX = "rc-cleanup-";
