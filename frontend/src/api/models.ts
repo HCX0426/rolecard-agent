@@ -59,6 +59,15 @@ export type ProviderGroup = components["schemas"]["ModelSettingsViewProvidersIte
 /** 探测结论（`POST /api/settings/models/probe`）。三态字段 null = 不知道，不是"不行"。 */
 export type ProbeOutcome = components["schemas"]["ProbeOutcomeView"];
 
+/** magpie 网关 `/v1/models` 的一行：`id` 恒有，其余四键网关有才给（没给就是 undefined，
+ *  不是 null —— 后端 `exclude_unset` 把网关没给的格子裁掉了）。 */
+export type MagpieModelInfo = components["schemas"]["MagpieModelInfoView"];
+
+/** 拉模型列表的结论（`POST /api/settings/models/catalog`）。`models` 与 `catalog` 的 id 集合
+ *  恒等，前者只是后者的投影；`catalog` / `online` **只有 magpie 档才有**（别的供应商那侧
+ *  与从前逐字一致，所以这里不写死成必填）。 */
+export type ModelCatalog = components["schemas"]["ModelCatalogView"];
+
 /** POST /api/services/check 的单探测量（ollama 或 openai_compatible 之一）。 */
 export type ConnectivityProbe = components["schemas"]["ConnectivityProbeView"];
 

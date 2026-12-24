@@ -153,23 +153,51 @@ def resolve_target(
     )
 
 
-def list_models(target: ProbeTarget) -> tuple[list[str], str]:
-    """拉这个端点的模型列表 → (名字, 错误说明)。成功时错误说明为空串。
+#: 列表里**除了 id 之外**值得留下的字段。magpie 的 `/v1/models` 会多给这几件，别的
+#: OpenAI 兼容端点也可能给。原样透传整个对象会把对端内部字段漏进本项目契约、随它升级漂移，
+#: 所以只留选模型时用户真看得懂的：显示名、上下文窗口、最大输出、能不能开推理。
+#: `owned_by` 不收 —— 供应商身份本项目自己的凭据组里就有，透传一份别人的口径只会漂移。
+_MODEL_ROW_TEXT_FIELDS = ("display_name",)
+_MODEL_ROW_INT_FIELDS = ("context_window", "max_output_tokens")
 
-    OpenAI 兼容读 `GET /models`，Ollama 原生读 `GET /api/tags`（同一个探活形状，与
-    `/api/services/check` 的深度检测一致）。**中转站经常给不全列表**，所以"不在列表里"
-    只当提示，不当否决（`model_listed` 是建议性的，见 `probe`）。
+
+def _model_row(raw: object, name_key: str) -> dict[str, object] | None:
+    """把列表里的一项整理成一行；没有名字的行丢弃。
+
+    **类型在这里就判掉**，不留给 pydantic：对端给的 `context_window` 是什么类型由它决定，
+    一个字符串混进响应模型就是一次 500，而用户看到的只是"拉列表失败"。
+    """
+    if not isinstance(raw, dict):
+        return None
+    name = raw.get(name_key)
+    if not isinstance(name, str) or not name:
+        return None
+    row: dict[str, object] = {"id": name}
+    for key in _MODEL_ROW_TEXT_FIELDS:
+        value = raw.get(key)
+        if isinstance(value, str) and value:
+            row[key] = value
+    for key in _MODEL_ROW_INT_FIELDS:
+        value = raw.get(key)
+        # bool 是 int 的子类：`reasoning` 混进这两格会让"128000"变成"True"。
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            row[key] = value
+    if isinstance(raw.get("reasoning"), bool):
+        row["reasoning"] = raw["reasoning"]
+    return row
+
+
+def list_model_rows(target: ProbeTarget) -> tuple[list[dict[str, object]], str]:
+    """拉这个端点的模型目录 → (每行 `id` + 上面那几个字段, 错误说明)。成功时错误说明为空串。
+
+    这是**唯一**一次列表请求：`list_models` 是它在 id 上的投影（两处各发一次 HTTP 就是
+    两份会分叉的事实）。OpenAI 兼容读 `GET /models`，Ollama 原生读 `GET /api/tags`
+    （同一个探活形状，与 `/api/services/check` 的深度检测一致）。
     """
     if target.style == "native":
-        url, pick = (
-            f"{target.root}/api/tags",
-            lambda d: [str(m.get("name", "")) for m in d.get("models", [])],
-        )
+        url, name_key, items_key = f"{target.root}/api/tags", "name", "models"
     else:
-        url, pick = (
-            f"{target.root}/models",
-            lambda d: [str(m.get("id", "")) for m in d.get("data", [])],
-        )
+        url, name_key, items_key = f"{target.root}/models", "id", "data"
     try:
         # 走 `base/outbound`：这一发带着**已存的 api_key**，不许经手系统代理（R26-43）。
         res = outbound.get(url, headers=target.auth_headers(), timeout=_LIST_TIMEOUT)
@@ -183,7 +211,21 @@ def list_models(target: ProbeTarget) -> tuple[list[str], str]:
         return [], "返回不是 JSON（端点可能不是模型服务）"
     if not isinstance(payload, dict):
         return [], "返回形状不对（没有模型列表字段）"
-    return [n for n in pick(payload) if n], ""
+    raw_items = payload.get(items_key)
+    if not isinstance(raw_items, list):
+        return [], "返回形状不对（没有模型列表字段）"
+    rows = [row for row in (_model_row(m, name_key) for m in raw_items) if row is not None]
+    return rows, ""
+
+
+def list_models(target: ProbeTarget) -> tuple[list[str], str]:
+    """拉这个端点的模型名 → (名字, 错误说明)。成功时错误说明为空串。
+
+    **中转站经常给不全列表**，所以"不在列表里"只当提示，不当否决（`model_listed` 是
+    建议性的，见 `probe`）。要整行（显示名 / 上下文窗口）时用 `list_model_rows`。
+    """
+    rows, error = list_model_rows(target)
+    return [str(row["id"]) for row in rows], error
 
 
 def _chat_completion(

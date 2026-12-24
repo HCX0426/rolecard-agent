@@ -23,6 +23,7 @@ from rolecard_agent.core.model_settings import ModelSettingsError, ModelSettings
 from rolecard_agent.core.probes import model_probe
 from rolecard_agent.core.probes.model_probe import (
     ProbeTarget,
+    list_model_rows,
     list_models,
     probe,
     resolve_target,
@@ -137,6 +138,56 @@ def test_list_models_reports_failure_as_text(calls: Any) -> None:
     calls.replies = {"/models": _Response({"detail": "bad key"}, status_code=401)}
     names, error = list_models(_cloud())
     assert names == [] and "401" in error
+
+
+def test_list_model_rows_keeps_the_fields_the_gateway_adds(calls: Any) -> None:
+    """magpie 的 `/v1/models` 会多给显示名与窗口长度；`list_models` 只投影出 id。
+
+    两个函数**共用一次**请求（`list_model_rows` 是事实源，`list_models` 是它的投影）：
+    各发一次 HTTP 就是两份会分叉的列表。
+    """
+    calls.replies = {
+        "/models": {
+            "data": [
+                {
+                    "id": "openai/gpt-5",
+                    "display_name": "GPT-5",
+                    "context_window": 400000,
+                    "max_output_tokens": 128000,
+                    "reasoning": True,
+                },
+                {"id": "bare"},
+                {"no_id": True},
+                "not-a-dict",
+                # 类型不对的字段丢弃而不是让它们进响应模型（对端给什么由对端决定）。
+                {"id": "typed", "context_window": "128k", "reasoning": "yes", "display_name": ""},
+            ]
+        }
+    }
+    rows, error = list_model_rows(_cloud())
+    assert error == ""
+    assert rows == [
+        {
+            "id": "openai/gpt-5",
+            "display_name": "GPT-5",
+            "context_window": 400000,
+            "max_output_tokens": 128000,
+            "reasoning": True,
+        },
+        {"id": "bare"},
+        {"id": "typed"},
+    ]
+    assert len(calls.gets) == 1
+    # 同一份响应，投影出前端表单要的 id 列表（顺序与行一致）。
+    assert list_models(_cloud())[0] == ["openai/gpt-5", "bare", "typed"]
+    assert len(calls.gets) == 2
+
+
+def test_list_model_rows_native_keeps_name_as_id(calls: Any) -> None:
+    """Ollama 原生口用 `name` 而不是 `id`；行里仍统一叫 `id`。"""
+    calls.replies = {"/api/tags": {"models": [{"name": "qwen3-vl:8b", "details": {"x": 1}}]}}
+    rows, error = list_model_rows(_local())
+    assert rows == [{"id": "qwen3-vl:8b"}] and error == ""
 
 
 # ---------------------------------------------------------------------- probe：门禁

@@ -1743,6 +1743,11 @@ export interface paths {
          *
          *     **拉不到不是错误**：中转站经常给不全列表，所以这里回 200 + `detail`，界面据此退回
          *     "手填模型名"，而不是把一次列表失败显示成配置失败。
+         *
+         *     **magpie 档多两样**（官方 integrating.md §1）：`catalog` 带上网关 `/v1/models` 多给的
+         *     显示名与上下文窗口（下拉副标题用），`online` 是 `/api/hello` 的结论 —— 对端答的
+         *     `name` 不是 `magpie` 就说明占着这个端口的不是网关。两件都**只在这条分支上问**：
+         *     设置页打开时不跑探活（那会拿 1 秒去赌首屏），失败也只体现在这两个字段上。
          */
         post: operations["post_model_catalog_api_settings_models_catalog_post"];
         delete?: never;
@@ -2902,6 +2907,27 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /**
+         * MagpieModelInfoView
+         * @description magpie 网关 `/v1/models` 的一行：`id` 恒有，其余四键**有才写**。
+         *
+         *     `display_name` / `context_window` / `max_output_tokens` / `reasoning` 都是网关自己
+         *     决定给不给的（文档只说"可以带"），所以除了 `id` 全部带默认值，配
+         *     `response_model_exclude_unset=True` 把网关没给的那几格裁掉 —— 前端拿到的形状与网关
+         *     真发的逐字一致，不用猜"null 是没给还是就是空"。
+         */
+        MagpieModelInfoView: {
+            /** Context Window */
+            context_window?: number | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Id */
+            id: string;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Reasoning */
+            reasoning?: boolean | null;
+        };
         /** McpCreateBody */
         McpCreateBody: {
             /** Display Name */
@@ -3169,6 +3195,29 @@ export interface components {
             uid: string;
             /** User Id */
             user_id: string;
+        };
+        /**
+         * ModelCatalogView
+         * @description `POST /api/settings/models/catalog`：`models` 是 id 列表，`catalog` 是整行。
+         *
+         *     `catalog` 只在 **magpie** 档出现（它的 `/v1/models` 会多给显示名与窗口长度，见官方
+         *     integrating.md）。别的供应商没有这一项 ⇒ 带默认值 + `exclude_unset` 裁掉，它们那一侧
+         *     的响应与从前逐字一致。`online` 同理：只有 magpie 档问了一次 `/api/hello`。
+         *
+         *     `models` 与 `catalog` 的 id 集合恒等，前者只是后者的投影 —— 同一份列表两种形状，
+         *     不是两份列表。
+         */
+        ModelCatalogView: {
+            /** Catalog */
+            catalog?: components["schemas"]["MagpieModelInfoView"][] | null;
+            /** Detail */
+            detail: string;
+            /** Models */
+            models: string[];
+            /** Online */
+            online?: boolean | null;
+            /** Reachable */
+            reachable: boolean;
         };
         /**
          * ModelContextBody
@@ -7134,7 +7183,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ModelCatalogView"];
                 };
             };
             /** @description Validation Error */

@@ -147,6 +147,80 @@ def test_catalog_failure_is_a_200_with_a_reason_not_an_error(
     assert "404" in body["detail"]
 
 
+def test_catalog_carries_magpie_gateway_fields(
+    client: TestClient, fake_http: _FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """magpie 档多两样：`catalog`（网关多给的显示名/窗口长度）与 `online`（`/api/hello`）。
+
+    别的供应商没有这两项 —— 它们的 `/v1/models` 不保证给这些字段，凭空补 null 就是把
+    "人家没这个概念"说成"这里有但没填"。所以 `exclude_unset` 只在 magpie 那一支加键。
+    """
+    seen: list[str | None] = []
+    monkeypatch.setattr(
+        "rolecard_agent.config.magpie_probe", lambda base: seen.append(base) or True
+    )
+    fake_http.replies = {
+        "/models": {
+            "data": [
+                {
+                    "id": "openai/gpt-5",
+                    "display_name": "GPT-5",
+                    "context_window": 400000,
+                    "max_output_tokens": 128000,
+                    "reasoning": True,
+                },
+                {"id": "bare"},
+            ]
+        }
+    }
+    body = client.post(
+        "/api/settings/models/catalog",
+        json={"provider": "magpie", "base_url": "http://127.0.0.1:3425/v1"},
+    ).json()
+    assert body["reachable"] is True and body["online"] is True
+    assert body["models"] == ["openai/gpt-5", "bare"]
+    assert body["catalog"] == [
+        {
+            "id": "openai/gpt-5",
+            "display_name": "GPT-5",
+            "context_window": 400000,
+            "max_output_tokens": 128000,
+            "reasoning": True,
+        },
+        {"id": "bare"},
+    ]
+    # 探活问的是这一档自己的 base_url（用户填的中转端口也要探），不是写死的 3425。
+    assert seen == ["http://127.0.0.1:3425/v1"]
+
+
+def test_catalog_says_so_when_the_port_is_not_magpie(
+    client: TestClient, fake_http: _FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """占着端口的别的东西：列表能拉，但 `online=false` + 一句人话，界面据此提示"不是网关"。"""
+    monkeypatch.setattr("rolecard_agent.config.magpie_probe", lambda base: False)
+    fake_http.replies = {"/models": {"data": [{"id": "a"}]}}
+    body = client.post(
+        "/api/settings/models/catalog",
+        json={"provider": "magpie", "base_url": "http://127.0.0.1:3425/v1"},
+    ).json()
+    assert body["online"] is False and body["reachable"] is True
+    assert "没答 magpie" in body["detail"]
+
+
+def test_catalog_keeps_other_providers_as_they_were(
+    client: TestClient, fake_http: _FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """非 magpie 档：响应仍是那三键，一个字节都不多（探活也不该被顺手跑一次）。"""
+    called: list[object] = []
+    monkeypatch.setattr(
+        "rolecard_agent.config.magpie_probe", lambda base: called.append(base) or True
+    )
+    fake_http.replies = {"/models": {"data": [{"id": "a", "display_name": "A"}]}}
+    body = client.post("/api/settings/models/catalog", json={"provider_id": "siliconflow"}).json()
+    assert body == {"models": ["a"], "reachable": True, "detail": ""}
+    assert called == []
+
+
 def test_catalog_rejects_non_http_base_url(client: TestClient) -> None:
     """M8 那条口径同样守住探测口：不然这就是一个让服务器替内网发请求的入口。"""
     assert (

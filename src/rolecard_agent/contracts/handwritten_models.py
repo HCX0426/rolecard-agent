@@ -124,6 +124,40 @@ class ProbeOutcomeView(BaseModel):
     models: list[str]
 
 
+class MagpieModelInfoView(BaseModel):
+    """magpie 网关 `/v1/models` 的一行：`id` 恒有，其余四键**有才写**。
+
+    `display_name` / `context_window` / `max_output_tokens` / `reasoning` 都是网关自己
+    决定给不给的（文档只说"可以带"），所以除了 `id` 全部带默认值，配
+    `response_model_exclude_unset=True` 把网关没给的那几格裁掉 —— 前端拿到的形状与网关
+    真发的逐字一致，不用猜"null 是没给还是就是空"。
+    """
+
+    id: str
+    display_name: str | None = None
+    context_window: int | None = None
+    max_output_tokens: int | None = None
+    reasoning: bool | None = None
+
+
+class ModelCatalogView(BaseModel):
+    """`POST /api/settings/models/catalog`：`models` 是 id 列表，`catalog` 是整行。
+
+    `catalog` 只在 **magpie** 档出现（它的 `/v1/models` 会多给显示名与窗口长度，见官方
+    integrating.md）。别的供应商没有这一项 ⇒ 带默认值 + `exclude_unset` 裁掉，它们那一侧
+    的响应与从前逐字一致。`online` 同理：只有 magpie 档问了一次 `/api/hello`。
+
+    `models` 与 `catalog` 的 id 集合恒等，前者只是后者的投影 —— 同一份列表两种形状，
+    不是两份列表。
+    """
+
+    models: list[str]
+    reachable: bool
+    detail: str
+    catalog: list[MagpieModelInfoView] | None = None
+    online: bool | None = None
+
+
 class ConnectivityProbeView(BaseModel):
     """`POST /api/services/check` 的内层：reachable/detail 恒有，models 是可选键（非空才写）。"""
 

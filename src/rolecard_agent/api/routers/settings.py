@@ -20,6 +20,7 @@ from rolecard_agent.base.text import text_of
 from rolecard_agent.config import SECRET_FIELD_NAMES, Settings
 from rolecard_agent.contracts.handwritten_models import (
     MemoryConsolidatedView,
+    ModelCatalogView,
     ProbeOutcomeView,
     SettingsMemoryView,
 )
@@ -272,7 +273,11 @@ class CatalogBody(TargetBody):
     """拉模型列表。没有字段是刻意的：这一步只需要知道问谁。"""
 
 
-@router.post("/api/settings/models/catalog")
+@router.post(
+    "/api/settings/models/catalog",
+    response_model=ModelCatalogView,
+    response_model_exclude_unset=True,
+)
 def post_model_catalog(body: CatalogBody, ctx: AppContext = Depends(get_context)) -> object:
     """这个端点提供哪些模型名（添加抽屉的第二步：选，而不是抄）。
 
@@ -281,8 +286,14 @@ def post_model_catalog(body: CatalogBody, ctx: AppContext = Depends(get_context)
 
     **拉不到不是错误**：中转站经常给不全列表，所以这里回 200 + `detail`，界面据此退回
     "手填模型名"，而不是把一次列表失败显示成配置失败。
+
+    **magpie 档多两样**（官方 integrating.md §1）：`catalog` 带上网关 `/v1/models` 多给的
+    显示名与上下文窗口（下拉副标题用），`online` 是 `/api/hello` 的结论 —— 对端答的
+    `name` 不是 `magpie` 就说明占着这个端口的不是网关。两件都**只在这条分支上问**：
+    设置页打开时不跑探活（那会拿 1 秒去赌首屏），失败也只体现在这两个字段上。
     """
-    from rolecard_agent.core.probes.model_probe import list_models, resolve_target
+    from rolecard_agent.config import magpie_probe
+    from rolecard_agent.core.probes.model_probe import list_model_rows, resolve_target
 
     target = resolve_target(
         ctx.model_settings,
@@ -292,8 +303,22 @@ def post_model_catalog(body: CatalogBody, ctx: AppContext = Depends(get_context)
         base_url=body.base_url,
         api_key=body.api_key,
     )
-    names, error = list_models(target)
-    return {"models": names, "reachable": not error, "detail": error}
+    rows, error = list_model_rows(target)
+    result: dict[str, object] = {
+        "models": [str(row["id"]) for row in rows],
+        "reachable": not error,
+        "detail": error,
+    }
+    if target.provider == "magpie":
+        # 探活排在拉列表**之后**：列表通了就已经证明有东西在那儿，`online` 只用来回答
+        # "是不是 magpie"，失败时补一句人话，不覆盖 HTTP 层给的原因。
+        online = magpie_probe(target.base_url)
+        result["catalog"] = rows
+        result["online"] = online
+        if not online:
+            note = "magpie 网关未运行（/api/hello 没答 magpie）"
+            result["detail"] = f"{error}；{note}" if error else note
+    return result
 
 
 class ProbeBody(TargetBody):

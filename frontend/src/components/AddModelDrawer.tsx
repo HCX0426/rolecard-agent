@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
+  type MagpieModelInfo,
+  type ModelCatalog,
   type ModelProvider,
   type ProbeOutcome,
   type ProviderGroup,
@@ -48,6 +50,9 @@ export function AddModelDrawer({
   const [source, setSource] = useState<Source>(() => defaultSource(groups, catalog));
   const [model, setModel] = useState("");
   const [models, setModels] = useState<string[]>([]);
+  // 网关目录（只有 magpie 档有）：id -> 显示名 / 上下文窗口。`models` 是它的投影，
+  // 两份分开存是因为副标题是"锦上添花"—— 别的供应商没有这份，下拉照旧只显示 id。
+  const [magpieRows, setMagpieRows] = useState<MagpieModelInfo[]>([]);
   const [listNote, setListNote] = useState("");
   const [test, setTest] = useState<TestState>({ phase: "idle" });
   const [probing, setProbing] = useState(false);
@@ -62,6 +67,7 @@ export function AddModelDrawer({
   const invalidate = useCallback(() => {
     setTest({ phase: "idle" });
     setModels([]);
+    setMagpieRows([]);
     setListNote("");
     setProbe(null);
   }, []);
@@ -72,6 +78,7 @@ export function AddModelDrawer({
       setModel("");
       setTest({ phase: "idle" });
       setModels([]);
+      setMagpieRows([]);
       setListNote("");
       setProbe(null);
       setWantTools(false);
@@ -91,17 +98,22 @@ export function AddModelDrawer({
     setBusy(true);
     setError("");
     try {
-      const res = await api.post<{ models: string[]; reachable: boolean; detail: string }>(
+      const res = await api.post<ModelCatalog>(
         "/api/settings/models/catalog",
         sourcePayload(source, ""),
       );
       setModels(res.models);
+      setMagpieRows(res.catalog ?? []);
+      // online 只有 magpie 档才有：false 说明这个端口上答话的不是网关（或根本没起）。
+      // 它不是"失败"——列表可能照旧拉到了，只是得让用户知道自己在连谁。
       setListNote(
-        res.reachable
-          ? res.models.length
-            ? ""
-            : "这个端点没返回模型列表，请手填模型名。"
-          : `拉列表失败：${res.detail || "端点没有响应"} —— 确认名称无误可以直接手填。`,
+        res.online === false
+          ? `${res.detail || "magpie 网关未运行"} —— 可以照旧手填模型名，或先启动网关。`
+          : res.reachable
+            ? res.models.length
+              ? ""
+              : "这个端点没返回模型列表，请手填模型名。"
+            : `拉列表失败：${res.detail || "端点没有响应"} —— 确认名称无误可以直接手填。`,
       );
     } catch (e) {
       setError(`拉取模型列表失败：${describeError(e)}`);
@@ -283,21 +295,27 @@ export function AddModelDrawer({
             <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-slate-200">
               {models
                 .filter((m) => !model || m.toLowerCase().includes(model.toLowerCase()))
-                .map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      setModel(m);
-                      invalidate();
-                    }}
-                    className={`block w-full px-2.5 py-1.5 text-left font-mono text-xs hover:bg-slate-50 ${
-                      m === model ? "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300" : ""
-                    }`}
-                  >
-                    {m}
-                  </button>
-                ))}
+                .map((m) => {
+                  const hint = modelHint(magpieRows.find((row) => row.id === m));
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        setModel(m);
+                        invalidate();
+                      }}
+                      className={`block w-full px-2.5 py-1.5 text-left hover:bg-slate-50 ${
+                        m === model ? "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300" : ""
+                      }`}
+                    >
+                      <span className="block font-mono text-xs">{m}</span>
+                      {hint && (
+                        <span className="block text-11 text-slate-400">{hint}</span>
+                      )}
+                    </button>
+                  );
+                })}
             </div>
           )}
           {listNote && (
@@ -381,6 +399,17 @@ export function AddModelDrawer({
 
 function tri(value: boolean | null): string {
   return value === null ? "?" : value ? "✓" : "✗";
+}
+
+/** 网关目录行的副标题：显示名 · 上下文窗口 · 最大输出。都没有就返回空串（不显示副标题）。
+ *  只做展示 —— 选中的值永远是 `id`，副标题不进任何请求。 */
+function modelHint(info: MagpieModelInfo | undefined): string {
+  if (!info) return "";
+  const ctx = info.context_window ? `${Math.round(info.context_window / 1000)}K 上下文` : "";
+  const out = info.max_output_tokens
+    ? `最多 ${Math.round(info.max_output_tokens / 1000)}K 输出`
+    : "";
+  return [info.display_name, ctx, out].filter(Boolean).join(" · ");
 }
 
 function needsKey(provider: string, catalog: ModelProvider[]): boolean {
