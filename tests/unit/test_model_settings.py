@@ -14,7 +14,13 @@ from __future__ import annotations
 
 import pytest
 
-from rolecard_agent.config import ModelBackend, Settings
+from rolecard_agent.config import (
+    DEFAULT_MAGPIE_BASE_URL,
+    MAGPIE_DEFAULT_PORT,
+    ModelBackend,
+    Settings,
+    magpie_port,
+)
 from rolecard_agent.core.model_settings import (
     UNASSIGNED_USAGE,
     ModelSettingsError,
@@ -306,7 +312,39 @@ def test_provider_catalog_offers_magpie_gateway() -> None:
     entry = next(p for p in provider_catalog() if p["id"] == "magpie")
     assert entry["style"] == "openai"
     assert entry["needs_key"] is True
-    assert str(entry["default_base_url"]).endswith(":3425/v1")
+    # 端点不写第二遍：目录里那份必须就是常量本身（与 siliconflow 同一条口径）。
+    assert entry["default_base_url"] == DEFAULT_MAGPIE_BASE_URL
+
+
+def test_magpie_port_reads_gateway_settings(tmp_path, monkeypatch) -> None:
+    """端口问网关自己的 settings.json，而不是本项目写死一个数字。
+
+    magpie 的用户可以在设置里换端口；写死 3425 的话，那些人一改端口，本项目就指向一个
+    没人监听的地址 —— 而界面上看不出来（它只是一个填好的输入框）。
+    """
+    monkeypatch.setattr("rolecard_agent.config.Path.home", lambda: tmp_path)
+    (tmp_path / ".config" / "magpie").mkdir(parents=True)
+    (tmp_path / ".config" / "magpie" / "settings.json").write_text(
+        '{"port": 4000}', encoding="utf-8"
+    )
+    assert magpie_port() == 4000
+
+
+def test_magpie_port_falls_back_to_documented_default(tmp_path, monkeypatch) -> None:
+    """没有 port 字段 / 文件不存在 / 内容坏掉，一律退回文档里的缺省 3425。
+
+    网关没装的人也会看到这个供应商条目（只是连不上），所以这条路径必须是"能用"而不是报错。
+    """
+    monkeypatch.setattr("rolecard_agent.config.Path.home", lambda: tmp_path)
+    assert magpie_port() == MAGPIE_DEFAULT_PORT  # 文件都没有
+    (tmp_path / ".config" / "magpie").mkdir(parents=True)
+    settings = tmp_path / ".config" / "magpie" / "settings.json"
+    settings.write_text('{"theme": "dark"}', encoding="utf-8")
+    assert magpie_port() == MAGPIE_DEFAULT_PORT  # 没有 port 字段
+    settings.write_text("not json", encoding="utf-8")
+    assert magpie_port() == MAGPIE_DEFAULT_PORT  # 半损坏
+    settings.write_text('{"port": 0}', encoding="utf-8")
+    assert magpie_port() == MAGPIE_DEFAULT_PORT  # 越界端口不能当端点用
 
 
 def test_save_rejects_bad_base_url() -> None:

@@ -97,11 +97,31 @@ NATIVE_PROVIDERS: frozenset[str] = frozenset({"ollama", "local"})
 # 而漏掉一处就是"有的调用走了新端点、有的没有"（架构审计报告 P1-4）。
 DEFAULT_SILICONFLOW_BASE_URL = "https://api.siliconflow.cn/v1"
 
+# magpie 本机网关的缺省端口。官方文档：网关监听 3425，除非 `settings.json` 里的 `port`
+# 改了它（https://github.com/yetone/magpie/blob/main/docs/integrating.md「Talk to the gateway」）。
+MAGPIE_DEFAULT_PORT = 3425
+
+
+def magpie_port() -> int:
+    """本机 magpie 网关的端口：读它自己的 `settings.json`，读不到就用缺省 3425。
+
+    读那份文件、**不写**（文档明说 "Read that file, never write it"）。路径按 home 拼，
+    不写死绝对路径。任何异常都退回缺省端口 —— 网关没装、没起、文件半损坏都不该让本项目的
+    配置页报错。
+    """
+    path = Path.home() / ".config" / "magpie" / "settings.json"
+    try:
+        port = int(json.loads(path.read_text(encoding="utf-8")).get("port") or MAGPIE_DEFAULT_PORT)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return MAGPIE_DEFAULT_PORT
+    return port if 0 < port < 65536 else MAGPIE_DEFAULT_PORT
+
+
 # magpie 本机网关的 OpenAI 兼容端点。与 SiliconFlow 同理只留这一处字面量：
-# 供应商目录的 `base_url_hint` 与 `default_base_url` 都引用它，换端口只改这里。
-# 端口取自 magpie 的默认值（settings 里没有 port 字段时仍监听 3425），见
-# https://github.com/yetone/magpie/blob/main/docs/integrating.md「端点归一」那节。
-DEFAULT_MAGPIE_BASE_URL = "http://127.0.0.1:3425/v1"
+# 供应商目录的 `base_url_hint` 与 `default_base_url` 都引用它。
+# 端口在**导入时**问一次（`magpie_port()`）：用户改端口要重启本项目才生效，这是刻意的 ——
+# 端点常量会被 `endpoint_key()` 拿去算凭据组的身份，运行中变动会让同一个组出现两个身份。
+DEFAULT_MAGPIE_BASE_URL = f"http://127.0.0.1:{magpie_port()}/v1"
 
 #: **「哪些 Settings 字段是密钥」只在这里答一次**（`R28-14` 的②）。
 #: 从前有两份平行清单：界面侧 `_SECRET_FIELDS` 列 5 项，而可编辑注册表按
