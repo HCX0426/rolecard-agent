@@ -129,4 +129,3 @@ def test_形态判据只有开发态与装机版两种(monkeypatch) -> None:
     assert runtime_form() == "source"
     monkeypatch.setattr(paths_mod, "is_frozen", lambda: True, raising=True)
     assert runtime_form() == "desktop"
-    assert runtime_form() in ("source", "desktop")

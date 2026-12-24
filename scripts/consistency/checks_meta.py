@@ -319,7 +319,10 @@ def check_update_feed() -> None:
     另一半（比"三处相等"更要命）：electron-updater 找的是 Release 里的 **latest.yml**，
     缺它的症状不是报错而是"永远查不到更新" —— 又一支静默失效的防线。所以顺带钉发布链
     真的把 latest.yml 产出来（electron-builder.yml 里 nsis 不许被加 `differentialPackage: false`
-    那类会关掉清单的开关）并传进 Release（两条 workflow 的 upload/create 都要点名它）。
+    那类会关掉清单的开关），且 `ci.yml` 的打包臂要把它打进 artifact。
+
+    2026-12-23 起发布链已删（`release.yml` 不再存在），所以这里只钉"清单能产出来"，
+    不再钉"传进 Release"——上传那一步已经没有了。
     """
     problems: list[str] = []
 
@@ -404,7 +407,7 @@ def check_update_feed() -> None:
     if len(present) > 1:
         problems.append(f"三处 feed 仓库不是同一个：{values}")
 
-    # 发布链：latest.yml 要产出来（yml 不许关掉差量清单）、要传进 Release（两条 workflow）。
+    # 发布链已删，只剩一半：latest.yml 要产得出来（yml 不许关掉差量清单）。
     if yml_path.exists():
         yml_text = read_text(yml_path, errors="strict")
         if re.search(r"(?m)^\s*differentialPackage:\s*false", yml_text):

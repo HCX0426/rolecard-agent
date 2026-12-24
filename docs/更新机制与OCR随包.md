@@ -7,7 +7,8 @@
 > **2026-12-23 起的前提变了**：本仓定位改为**单机自用、不上公网**，`release.yml` 发布链
 > 与 tag 发布一起退役（本稿下文提到的「两条打包臂」现在只剩 `ci.yml` 的手动 `windows-release`）。
 > 更新链的**代码全部保留**（`updater.ts` / `update_check.py` / `electron-builder.yml` 的 publish 段），
-> 但因为没人建 Release，自动更新**恒报「已是最新」**，不报错也不弹窗。要升级就重新打包 +
+> 但发布链已删、feed 停在退役前那一版（`v0.7.1`，与本仓当前版本相同），所以自动更新
+> **恒报「已是最新」**，不报错也不弹窗。要升级就重新打包 +
 > `install_package.ps1` 装一次；`check_update_feed` 仍守着「latest.yml 必须被产出」这条静默失效防线。
 
 ---
@@ -217,6 +218,7 @@ stable.yml 桥吃到正式版**。桥只服务存量老壳、新壳读 latest.ym
       latest.yml 在场」）。第一次 dispatch（`38406037773`）红在 NSIS —— 那是
       publish 段让 electron-builder 在无 token 的 job 上尝试上传，`71ec11a` 修成
       `--publish never`（读 PublishManager.js 核实 never 不砍 latest.yml/app-update.yml）
+      ——发布链删掉后，这一句成了**唯一**挡上传的保险，没有第二道闸了。
 - [x] H. 升级后自动清临时文件（§3.4，用户 10-13 追加）：`updateCacheCleanup.ts` 纯函数 +
       十五条真跑读数进 full 门禁与 frontend job；对真实缓存目录实测不误删差量基线
 - [x] I. 三档自动更新开关（§3.5，用户 10-14 追加）：`updater-prefs.json` + 托盘子菜单 +

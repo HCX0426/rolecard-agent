@@ -654,7 +654,7 @@ jobs:
         # electron-builder 在 CI 上会**当场尝试上传 Release**，而这条 job 没有 GH_TOKEN
         # —— 死法：`GitHubPublisher: token is not set`。这里**只产 artifact、不建 Release**：
         # 安装包是本仓唯一的产物；本仓单机自用、不发版，tag 触发的发布链已删，
-        # 要升级就重新装一次。
+        # 要升级就在本机重打一次、重装一次（存量 feed 停在 v0.7.1，不再更新）。
         # 读 PublishManager.js 核实过 never 不砍清单：latest.yml（158 行）
         # 与包内 app-update.yml（87 行）的产出都不看 isPublish，只看 publish 配置在不在。
         run: |
