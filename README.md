@@ -199,10 +199,10 @@ v2 系列：RAG 检索（v2.1）、文档摄取与可插拔 OCR（v2.2）、前�
 
 ## 质量与运维
 
-- **门禁**：ruff + mypy（含 Linux 档）+ 后端 pytest + 前端 vitest + 一致性核查（判据覆盖依赖方向、
-  文档链接、能力矩阵、路由访问分级…，条数以 `assertions:` 行为准），
-  全部离线。默认档有 vitest；覆盖率档不在默认档（只在 `--full` / 发布闸，阈值 90%，`pyproject` 单源）。
-  现值见 [docs/gate-readings.json](docs/gate-readings.json)（门禁自动写入，本页不抄数字）。
+- **门禁**：全部分档与清单字段见 `dev-skills/skills/quality-gates/SKILL.md`，本仓的分档节奏与
+  步骤表见 [docs/开发流程.md](docs/开发流程.md)「门禁」节与 `gate-manifest.json`（本页不复述）。
+  两条单源：覆盖率阈值 90% 在 `pyproject.toml`（`fail_under`），读数在
+  [docs/gate-readings.json](docs/gate-readings.json)（门禁自动写入，本页不抄数字）。
 - **安全边界**：路径穿越三重收敛、上传解压双闸、XFF 伪造链防护、命令执行审批（一次性令牌）、
   限流、来源标识护栏；密钥只写不回读，凭据不进审计与日志。
 - **运维接口**：`/api/health`（免鉴权探活，编排器用）与 `/api/health/deep`（真依赖逐项，

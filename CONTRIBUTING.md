@@ -52,10 +52,11 @@
 在阶段末门禁快档与 CI 承接。门禁怎么跑、四层怎么分工见 `docs/开发流程.md`「门禁」节。
 
 **任何判据的输出都不许和 `| grep`、`&&` 串在同一条命令里再决定要不要提交**：判据单独落盘、单独读
-退出码（`python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?`）。
-本仓的证据是 09-30 两次把红的推上了 `main`，同一条形状：一次 `... | grep FAIL && git commit`
-（`grep` **找到**失败行时返回 0，"检查没过"被翻译成"可以提交"），一次
-`... | grep assertions: && git add && git commit && git push`（抓到计数行就返回 0，没看它是 38 还是 39）。
+退出码。本仓的落法：
+`python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?`。
+
+规则本身（含两次把红的推上 main 的根因）单处定义在
+`dev-skills/LESSONS.md`「判据的退出码必须单独读」，本文件不复述。
 
 **风险改动走分支 PR 自审（2026-10-26 拍板）**：装配根 / 公开契约 / 进程生命周期 /
 依赖面 / 门禁本体这五族的改动，先推分支开 PR（自己批自己合），CI 绿再进 main——
