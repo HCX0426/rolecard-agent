@@ -33,7 +33,6 @@ from .checks_audit import (  # noqa: F401
     check_audit_index_in_sync,
     check_citation_reachability,
     check_us_traceability,
-    report_line_budget,
 )
 from .checks_config import (  # noqa: F401
     _PLATFORM_ENV,

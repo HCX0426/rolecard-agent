@@ -10,7 +10,8 @@ Usage:
 
 **这一文件是薄包装器**（快照批次 5「拆包」那一格的第一刀，2026-10-07）：
 判据本体住 `scripts/consistency/`
-包（core = 共享状态与遍历；checks = 67 条判据正文；registry = CHECKS 执行顺序）。
+包（core = 共享状态与遍历；checks_* 八族模块 = 判据正文，checks.py 只是兼容聚合面；
+registry = CHECKS 执行顺序；条数以 `assertions:` 为准）。
 行为契约不变：同样的断言、同样的输出、退出码 1 = 有红。
 
 兼容面（按 `import check_consistency` 拿属性的历史消费者，读与写都转发到 checks）：

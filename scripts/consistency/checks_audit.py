@@ -256,19 +256,6 @@ def check_us_traceability() -> None:
     out("us traceability", ok, detail)
 
 
-def report_line_budget() -> None:
-    def count(suffix: str) -> int:
-        return sum(
-            len(p.read_text(encoding="utf-8", errors="ignore").splitlines())
-            for p in iter_files(suffix)
-        )
-
-    md, py = count(".md"), count(".py")
-    print(f"\nmd={md} lines | py={py} lines | ratio={md / max(py, 1):.1f}:1")
-    if md > py * 5:
-        print("note: docs still outweigh code - expected during planning, watch it after M1")
-
-
 #: 行里出现这个词就**优先**当它指这份文档（越具体越靠前）。匹配不到词时不做假设：
 #: 直接去所有文档里找这个编号，找到谁就算谁。
 #: 行内点了某份文档时，认的是**文件名**而不是完整路径（10-01 归档之后路径都变了，

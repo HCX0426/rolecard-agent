@@ -651,10 +651,8 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            shell/package-lock.json
+          # npm 缓存刻意不挂：理由同 frontend job 的「装 Node」注释（健康时仅省 ~8s，
+          # 偶发 Azure 503 长尾 10m+，期望为负）。
 
       - name: 装依赖（后端 + 前端 + 壳）
         run: |
@@ -839,8 +837,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: shell/package-lock.json
+          # npm 缓存刻意不挂：理由同 frontend job 的「装 Node」注释。
 
       - name: 界面产物用入库那份 dist，这里不重 build
         # dist 是有意入库的第二份事实（clone 后不装 node 也能起控制台），而"入库那份是不是

@@ -110,5 +110,4 @@ CHECKS = (
     checks_runtime.check_deploy_env_parity,
     checks_runtime.check_role_whitelists_resolve,
     checks_audit.check_us_traceability,
-    checks_audit.report_line_budget,
 )

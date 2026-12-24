@@ -68,15 +68,11 @@ jobs:
       # 清理判据」都要它。2026-10-09 v0.3.0 首次打 tag 时这条链第一次真跑，当场红在
       # `vitest: not found` —— 这条 workflow 从前只在文档里活着（与那族
       # "从未跑过的尾巴"同形状：没有读数的步骤是猜的）。装 Node 的形状与 ci.yml
-      # frontend job 一致（22 + npm 缓存 + 双 package-lock）。
+      # frontend job 一致（22 + 双 package-lock，不挂 npm 缓存）。
       - name: 装 Node
         uses: actions/setup-node@v6
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: |
-            frontend/package-lock.json
-            shell/package-lock.json
       - name: 装前端与壳依赖
         run: |
           npm ci --prefix frontend
@@ -173,8 +169,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: shell/package-lock.json
+          # npm 缓存刻意不挂：理由同 ci.yml frontend job 的「装 Node」注释。
       - name: 界面产物用入库那份 dist
         shell: pwsh
         run: |
