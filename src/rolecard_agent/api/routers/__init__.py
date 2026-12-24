@@ -1,10 +1,12 @@
-"""路由分包（C1）：把 main.py 的 24 个端点按职责拆成若干 router。
+"""路由分包：把 `main.py` 曾经内联的端点按职责拆成 16 个 router 模块（各导出一个 `router`）。
 
 分组原则按"谁会一起改"而不是按 URL 前缀：
-  roles     —— 管理面配置（角色卡 / 工具目录 / 插件启停）
-  sessions  —— 会话与对话（含上传，因为上传是"往会话里塞东西"）
-  records   —— 领域数据（补录 / 抽取 / 修正 / 删除）
-  console   —— 知识库、审计、检索指标、模型设置
+  roles / settings / services / mcp / workspace / approvals —— 管理面配置
+  sessions / chat 相关 —— 会话与对话（含上传，因为上传是"往会话里塞东西"）
+  domains —— 域注册表与通用记录通路（`/api/domains/{id}/records`，原 `records` 组已并入）
+  console / health / local_service / sync / reachouts / pets / appearance / shell_release
+          —— 观测、运维、双机同步、主动开口、桌宠与发布线
 
-每组可独立读、独立改；共享状态通过 `api.deps.get_context` 注入，不再靠闭包。
+每个模块可独立读、独立改；共享状态通过 `api.deps.get_context` 注入，不靠闭包。
+**加端点时新建或扩充对应模块，不要把端点写回 `main.py`。**
 """
