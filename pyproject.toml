@@ -119,6 +119,11 @@ timeout_method = "thread"
 # 且结果随模型版本漂移）。默认整条排除（见 addopts 与 gate-manifest.json 的 pytest 步），要跑它们用
 # `pytest -m live`。登记在此是为了让拼错标记名直接报错，而不是静默地一个都不跑。
 markers = [
+    # 下面两个 marker **当前零用例**：`slow` 一条没挂；`duplicated` 最后一条是
+    # `test_probe_docs_commands.py` 那条真跑探针本体的端到端用例，2026-12-25 已随它一起删。
+    # 机制保留待用，别当死配置删掉：留着它们，`-m "not live and not slow and not duplicated"`
+    # 与 `scripts/pytest_with_evidence.py` 的档位过滤才继续有效（写过滤表达式的两处都不改），
+    # 下次真有贵/重复用例时挂上就能生效，而不是先改三个地方。
     "live: 真机/真模型用例，默认不跑（pytest -m live 显式执行）",
     "slow: 单条 ~10s 以上、且已有专属门禁步兜着的用例（快档默认跳过，full/覆盖率档照跑）",
     "duplicated: 跑的是 gate-manifest.json 里已有专属步的同一道尺子（各档都跳过，别把同一条用例收两遍）",
@@ -146,9 +151,8 @@ source = ["src/rolecard_agent"]
 # 实测基线 **93.74%**（1727 条用例 / 208s，win32）—— 快照那条"先落基线读数再定新阈值"
 # 的前置条件到此满足。90 留 3.74pp 余量，够下一批错误路径用例的空间，又把"接近但没到"
 # 的劣化挡住（旧的 85 在基线 93+ 时等于 8pp 无感余量，约 800 条语句不被任何门禁看见）。
-# ⚠️ Linux runner 的含分支口径未量过（历史教训是两平台行覆盖口径差 0.15pp）；coverage 步
-# 目前整步在清单的 ci_skip 里、且本刀不碰 src/ 不触发全量档实跑，所以 90 这条线由本机与夜间臂
-# 执行 —— 真要进 CI 臂，先去量一发 Linux 读数。
+# ⚠️ Linux runner 的含分支口径未量过（历史教训是两平台行覆盖口径差 0.15pp）。2026-12-25 起
+# 本仓 push 不触发任何 CI、夜间臂也早已删除，所以 90 这条线**只由本机 `--full` 执行**。
 fail_under = 90
 
 # 覆盖率分模块地板与改动行覆盖率的判据已迁到通用层：`coverage-checks.json`

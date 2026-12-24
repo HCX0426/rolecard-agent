@@ -25,20 +25,13 @@ runner 本体的超时、看门狗与临时目录重定向由 `dev-skills/tests/
 
 from __future__ import annotations
 
-import json
 import pathlib
-import subprocess
 import sys
 
+from tests.unit.conftest import run_gate
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-GATE = ROOT / "dev-skills" / "scripts" / "gate.py"
 PY = sys.executable
-
-
-def _manifest(tmp_path: pathlib.Path, steps: list[dict]) -> pathlib.Path:
-    path = tmp_path / "gate-manifest.json"
-    path.write_text(json.dumps({"steps": steps}, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path
 
 
 def _script(tmp_path: pathlib.Path, name: str, body: str) -> str:
@@ -52,19 +45,6 @@ def _script(tmp_path: pathlib.Path, name: str, body: str) -> str:
     return f'"{PY}" "{path}"'
 
 
-def _run(tmp_path: pathlib.Path, steps: list[dict], *flags: str) -> subprocess.CompletedProcess:
-    manifest = _manifest(tmp_path, steps)
-    return subprocess.run(
-        [PY, str(GATE), "--manifest", str(manifest), *flags],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=300,
-    )
-
-
 def test_静态组红了就不再跑后面的步骤(tmp_path: pathlib.Path) -> None:
     """`rest` 里那一步**必须没被启动**：用"它会不会留下一个文件"当判据。
 
@@ -73,7 +53,7 @@ def test_静态组红了就不再跑后面的步骤(tmp_path: pathlib.Path) -> N
     而输出最后仍报红 —— 所以**没有人会发现多跑的那几步**。
     """
     ran = tmp_path / "consistency-ran.txt"
-    proc = _run(
+    proc = run_gate(
         tmp_path,
         [
             {
@@ -105,7 +85,7 @@ def test_并发组失败时把它的输出补上(tmp_path: pathlib.Path) -> None
 
     否则 CI 上只看到一行 `✗ name 失败`，真因留在被丢弃的 stdout 里。
     """
-    proc = _run(
+    proc = run_gate(
         tmp_path,
         [
             {

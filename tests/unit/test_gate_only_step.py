@@ -15,34 +15,21 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from tests.unit.conftest import run_gate
+
 ROOT = Path(__file__).resolve().parents[2]
 GATE = ROOT / "dev-skills" / "scripts" / "gate.py"
 PY = sys.executable
 
 
-def _run(tmp_path: Path, steps: list[dict], *flags: str) -> subprocess.CompletedProcess:
-    manifest = tmp_path / "gate-manifest.json"
-    manifest.write_text(json.dumps({"steps": steps}, ensure_ascii=False), encoding="utf-8")
-    return subprocess.run(
-        [PY, str(GATE), "--manifest", str(manifest), *flags],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=300,
-    )
-
-
 def test_a_typo_in_step_is_a_loud_failure_not_green(tmp_path: Path) -> None:
-    proc = _run(
+    proc = run_gate(
         tmp_path,
         [{"name": "一致性", "command": f'"{PY}" -c "pass"'}],
         "--step",
@@ -64,7 +51,7 @@ def test_hitting_a_step_this_tier_filters_out_is_not_green(tmp_path: Path) -> No
     ran = tmp_path / "ran.txt"
     script = tmp_path / "s.py"
     script.write_text(f"open({str(ran)!r}, 'w').write('x')\n", encoding="utf-8")
-    proc = _run(
+    proc = run_gate(
         tmp_path, [{"name": "一致性", "command": f'"{PY}" "{script}"', "mode": "fast"}], "--full"
     )
     assert proc.returncode == 2, proc.stdout + proc.stderr

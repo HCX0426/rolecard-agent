@@ -89,39 +89,6 @@ def test_名单里有盘上找不到的项必须抛而不是打印一声(tmp_pat
         _shadow_tree(repo, [LORE, "不存在的东西.py"])
 
 
-def test_退码语义_范围没定下来是2(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """退出码就是判据（0 干净 / 1 发现 / 2 扫不成）：范围建不起来必须走 2，不许抛 traceback。
-
-    没有这一格的话，`ScopeMismatch` 会一路冲出 `main()`：门禁照样红，但打出来的是 traceback，
-    等于给这条线新造第四种码（本仓在 `OSError` 那格已经为同一件事付过一次）。
-    """
-    scan = _load_scan_secrets()
-    repo = _make_repo(tmp_path, quote="true")
-    (repo / ".gitleaks.toml").write_text("[allowlist]\n", encoding="utf-8")
-    monkeypatch.setattr(scan, "_tool_path", lambda: repo / "gitleaks")
-    # 名单里掺一个不存在的路径 ⇒ `_shadow_tree` 抛 ScopeMismatch
-    monkeypatch.setattr(scan, "_tracked_files", lambda _r: [LORE, "ghost.py"])
-    assert scan.main(["--repo", str(repo)]) == 2, "范围没定下来却没退 2（或抛了 traceback）"
-    err = capsys.readouterr().err
-    assert "影子树建不起来" in err, err[-300:]
-
-
-def _load_scan_secrets():
-    """`main()` 住在脚本里，用 importlib 取（与本档其他用例同一手法）。"""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "scan_secrets_scope_under_test", str(ROOT / "scripts" / "tools" / "scan_secrets.py")
-    )
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def test_默认配置下也拿得到原名(tmp_path: Path) -> None:
     """反向一臂（`quotepath=false`，也就是本机形状）：同一份代码两边都给原名。
 

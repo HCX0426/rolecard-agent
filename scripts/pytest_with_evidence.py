@@ -109,10 +109,14 @@ _XDIST = ["-n", str(_xdist_workers())]
 #: 还贵）整条放回快档里。2026-12-23 实测：`-m "not slow"` 单给时 live 用例确实被收集。
 #: 覆盖率档不挂 `not slow`（它是"提交前/发布前"那一趟，贵的用例要一起量进分母），但
 #: `not duplicated` 两档都要（理由见下）。
+#: **`slow` / `duplicated` 两个标记当前零用例**（最后一条挂了 `duplicated` 的
+#: `test_probe_docs_commands.py` 端到端用例 2026-12-25 已删）：过滤表达式机制保留待用，
+#: 两档的 `-m` 都不删这两个 `not` —— 下次真有贵/重复用例，挂上标记即生效。
 _FAST_MARK_EXPR = ["-m", "not live and not slow and not duplicated"]
 #: 覆盖率档只摘掉**被判据重复**的那一族：`duplicated` 标记的用例跑的是别处已经有的那道尺子
-#: （`test_端到端探针绿` 与 `gate-manifest.json` 的「文档命令可跑性」步是同一个
-#: `scripts/probe_docs_commands.py`），留在分母里等于把同一条 11s 用例收两遍。
+#: （典型：`gate-manifest.json` 的「文档命令可跑性」步已直接跑 `scripts/probe_docs_commands.py`，
+#: 它的 pytest 端到端用例就该标 `duplicated`），留在分母里等于把同一条 11s 用例收两遍。
+#: **当前零用例**（2026-12-25 删掉了唯一一条），机制保留待用。
 #: 只摘 `slow` 不行 —— 覆盖率档要量"贵的用例"，但它不该量**重复**的用例。
 #: `not live` 同样必须带上，理由见上一段。
 _COVERAGE_MARK_EXPR = ["-m", "not live and not duplicated"]
