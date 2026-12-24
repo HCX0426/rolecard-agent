@@ -17,7 +17,19 @@ class ModelSettingsError(Exception):
 #: 用户从文档里直接抄来的「完整接口地址」尾巴。base_url 只认到 `/v1` 那一层，带上这些尾巴
 #: 会让客户端再拼一次路径（`…/v1/chat/completions/chat/completions`）。只认**精确后缀**：
 #: 不做模糊匹配，免得把 `/v1/completions-v2` 这种合法自建端点也砍掉。
-_ENDPOINT_SUFFIXES = ("/chat/completions", "/responses", "/completions")
+#:
+#: 长后缀在前：`/messages/count_tokens` 必须先于 `/messages` 命中，否则会留下半截 `count_tokens`。
+#: Anthropic / Gemini 两族在这里只做**裁尾巴**，不推断 base 该带不带 `/v1`（那由用户在 URL 里写）。
+#: 表里一律小写 —— 下面拿它比的是 `text.lower()`，写 `:generateContent` 永远匹配不上。
+_ENDPOINT_SUFFIXES = (
+    "/chat/completions",
+    "/responses",
+    "/completions",
+    "/messages/count_tokens",
+    "/messages",
+    ":streamgeneratecontent",
+    ":generatecontent",
+)
 
 
 def validate_base_url(value: str | None) -> str | None:

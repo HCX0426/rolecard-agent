@@ -305,6 +305,24 @@ def test_validate_base_url_trims_full_endpoint_to_api_root() -> None:
     assert validate_base_url("http://127.0.0.1:3425/v1/completions") == "http://127.0.0.1:3425/v1"
 
 
+def test_validate_base_url_trims_anthropic_and_gemini_tails() -> None:
+    # 网关是多协议的：Anthropic 走 `/v1/messages`，Gemini 走 `:generateContent`。
+    # 只裁尾巴，不推断 base 该不该带 `/v1` —— 那由用户在 URL 里写。
+    assert (
+        validate_base_url("https://api.anthropic.com/v1/messages") == "https://api.anthropic.com/v1"
+    )
+    assert (
+        validate_base_url("https://api.anthropic.com/v1/messages/count_tokens")
+        == "https://api.anthropic.com/v1"
+    )
+    assert (
+        validate_base_url(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent"
+        )
+        == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro"
+    )
+
+
 def test_validate_base_url_keeps_lookalike_paths() -> None:
     # 只认精确后缀：自建端点里的相似路径不能被砍。
     assert (
