@@ -419,6 +419,21 @@ def _chroma_registry() -> dict | None:
     return getattr(SharedSystemClient, "_identifier_to_system", None)
 
 
+_CHROMA_REGISTRY_CACHE: list[dict | None] = []
+
+
+def _chroma_registry_cached() -> dict | None:
+    """`_chroma_registry()` 的会话级缓存（2026-12-23）。
+
+    它原本由 autouse 夹具每例调用一次 ⇒ `-n 4` 下 ~640 用例各 import 一遍 chromadb。
+    `SharedSystemClient` 是模块级单例，同一进程内拿到的永远是同一张 dict，缓存不改变语义；
+    chromadb 缺席那条腿的 None 同样稳定（没有"进程内中途装上"的路径）。
+    """
+    if not _CHROMA_REGISTRY_CACHE:
+        _CHROMA_REGISTRY_CACHE.append(_chroma_registry())
+    return _CHROMA_REGISTRY_CACHE[0]
+
+
 @pytest.fixture(autouse=True)
 def _no_chroma_system_leak():
     """用例里新开的 chroma system，结束时统一摘掉（`R102-74`）。
@@ -432,7 +447,7 @@ def _no_chroma_system_leak():
     放在 conftest 而不是每个用例里手写 `close()`：漏一个就是一格，而漏的那个**不会自己报告** ——
     这正是本仓那一族"注释传知识传两处就停"的形状。
     """
-    registry = _chroma_registry()
+    registry = _chroma_registry_cached()
     before = set(registry) if registry is not None else set()
     yield
     if registry is None:
@@ -449,6 +464,24 @@ _SCRIPTS_DIR = pathlib.Path(__file__).resolve().parents[1] / "scripts"
 BUILD_DIR = pathlib.Path(__file__).resolve().parents[1] / "build"
 # 取证层住 forensics/（脚本分层后各归其层）；签名清单与门禁共用同一份。
 _FORENSICS_DIR = _SCRIPTS_DIR / "forensics"
+
+
+#: R1031-03 心跳：**最近一次被钩子调用的用例/阶段**。住在内存里而不是盘上 ——
+#: 从前每条用例在 `setup` 那一拍同步写一次文件（~640 用例 × `-n 4` 同目录同文件名竞争），
+#: 而它的用途只有"证明钩子被调过 + 记下最后在跑的那条"。落盘时机见 `_flush_heartbeat`：
+#: 出现失败时立刻落，会话收尾时无条件再落一次（绿跑也留一枚）。
+_HEARTBEAT_LAST = ""
+_HEARTBEAT_FILE = BUILD_DIR / "r102-41-hook-heartbeat.txt"
+
+
+def _flush_heartbeat() -> None:
+    """把内存里那枚心跳落到 `build/`。取不到任何内容时**什么都不写**（不留空文件骗人）。"""
+    if not _HEARTBEAT_LAST:
+        return
+    BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    _HEARTBEAT_FILE.write_text(_HEARTBEAT_LAST, encoding="utf-8")
+
+
 # scripts/ 本体也要在 sys.path 上（2026-10-31 收口）：从前只有各个用例自己
 # `sys.path.insert(0, ROOT/"scripts")`，于是"按 importlib 加载项目侧脚本"的那一族
 # 测的是**文件顺序** —— 整套跑时恰好有别的用例先把 scripts/ 塞了进去才绿。
@@ -462,7 +495,7 @@ if str(_FORENSICS_DIR) not in sys.path:
 import chroma_flake_evidence as _flake  # noqa: E402  （取证层与门禁共用同一份签名清单）
 
 
-@pytest.hookimpl(trylast=True)
+@pytest.hookimpl(tryfirst=True)
 def pytest_runtest_makereport(item: pytest.Item, call: Any) -> None:
     """命中在册的 chroma 偶发时，把"元数据说在、盘上没了"那一份现场钉进 `build/`。
 
@@ -476,6 +509,20 @@ def pytest_runtest_makereport(item: pytest.Item, call: Any) -> None:
     "钩子没被调用"与"被调用但没落盘"两种死法在日志里长得一模一样，十五批取证就是
     这么批批从头的。入口先落一份心跳（带 worker 与阶段），让下次取证第一眼就能把
     两种死法分开。
+
+    **2026-12-23 再改（每例同步写盘的代价）**：心跳改为先在内存里记（`_HEARTBEAT_LAST`），
+    只在两处落盘 —— ① 本函数里出现任何失败（`call.excinfo is not None`）时立刻落；
+    ② `pytest_sessionfinish` 收尾无条件落一次。绿跑结束时盘上**仍有一枚心跳**
+    （"钩子确实被调用过"照样能证），只是不再每条用例都写文件。
+
+    **2026-12-23 修掉的真缺陷（这才是"一份现场都没落过"的机制）**：本钩子原本挂
+    `@pytest.hookimpl(trylast=True)`。而 `pytest_runtest_makereport` 是
+    **`firstresult=True`** 的钩子 —— 第一个返回非 None 的 impl 结束整轮调用。
+    pytest 自带的 `_pytest.runner.pytest_runtest_makereport` 永远会返回一个 `TestReport`，
+    而 `trylast` 把它排到**最后** ⇒ 本函数在真实 pytest 里**从未被执行过一次**
+    （`tests/unit/test_chroma_flake_evidence.py` 里那些用例是直接调函数，所以照样绿）。
+    `trylast` 的初衷是"别抢在 pytest 打报告之前"，但 firstresult 钩子上的"最后"等于"永不"。
+    改 `tryfirst=True`：不返回值（返回 None 不短路），先记心跳/落现场，再让 runner 照常出报告。
 
     **2026-10-09 改掉的两处（原来是两处叠着的缺陷，实测都在这发偶发身上）**：
 
@@ -492,20 +539,26 @@ def pytest_runtest_makereport(item: pytest.Item, call: Any) -> None:
        而它的解不是"两处各写一份判据"（判据早已共用），是让两处**读到语义相同的文本**：
        这里补上限定类名，与 pytest 打报告时的那一行同形。
     """
+    global _HEARTBEAT_LAST
     try:
         # 2026-12-22（报告 P1-6）：从前每条用例在 setup/call/teardown 三拍各写一次心跳
         # （~640 用例 × 3 次同步写盘）。心跳的用途是"证明钩子被调过 + 记下最后一个在跑的
         # 用例/阶段"，所以 PASS 的用例只需 setup 那一拍留一枚；失败的那一拍再覆盖一次，
         # 好让取证看到真正出事的阶段。省掉的是每条用例后两拍的写盘。
-        if call.when == "setup" or call.excinfo is not None:
-            BUILD_DIR.mkdir(parents=True, exist_ok=True)
+        # 2026-12-23：连 setup 那一拍也不再同步写盘，只更新内存；落盘见 `_flush_heartbeat`。
+        if call.when == "setup":
             worker = getattr(item.config, "workerinput", "serial")
-            (BUILD_DIR / "r102-41-hook-heartbeat.txt").write_text(
-                f"{item.nodeid} {call.when} worker={worker}\n",
-                encoding="utf-8",
-            )
+            _HEARTBEAT_LAST = f"{item.nodeid} {call.when} worker={worker}\n"
     except Exception:  # noqa: BLE001 - 心跳只服务取证，绝不反向影响测试本身
         pass
+    if call.excinfo is not None:
+        try:
+            # 红的那一拍覆盖一次，让取证看到真正出事的阶段，并立刻落盘。
+            worker = getattr(item.config, "workerinput", "serial")
+            _HEARTBEAT_LAST = f"{item.nodeid} {call.when} worker={worker}\n"
+            _flush_heartbeat()
+        except Exception:  # noqa: BLE001 - 心跳只服务取证，绝不反向影响测试本身
+            pass
     if call.excinfo is None:
         return
     exc = call.excinfo.value
@@ -523,3 +576,15 @@ def pytest_runtest_makereport(item: pytest.Item, call: Any) -> None:
     path = _flake.dump_evidence(BUILD_DIR, item.nodeid, text, extra_roots=roots)
     phase = "" if call.when == "call" else f"（{call.when} 阶段）"
     print(f"[R102-41 现场] 命中在册 chroma 偶发{phase} ⇒ 盘上形状落到 {path}")
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """会话收尾无条件落一次心跳（2026-12-23）。
+
+    心跳从"每例同步写盘"改成内存 + 按需落盘之后，这里补上那条"绿跑也得留下一枚"的腿：
+    没有它，全绿的会话结束时盘上是空的 —— 那正是 R1031-03 里"钩子没被调用"与
+    "被调用但没落盘"两种死法重新分不开的形状。`exitstatus` 不参与判断（红了前面已经落过，
+    这里覆盖成同值也无害）。`_HEARTBEAT_LAST` 为空（一条用例都没跑）时什么都不写。
+    """
+    with contextlib.suppress(Exception):
+        _flush_heartbeat()

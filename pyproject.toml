@@ -120,6 +120,7 @@ timeout_method = "thread"
 # `pytest -m live`。登记在此是为了让拼错标记名直接报错，而不是静默地一个都不跑。
 markers = [
     "live: 真机/真模型用例，默认不跑（pytest -m live 显式执行）",
+    "slow: 单条 ~10s 以上、且已有专属门禁步兜着的用例（快档默认跳过，full/覆盖率档照跑）",
 ]
 
 [tool.coverage.run]

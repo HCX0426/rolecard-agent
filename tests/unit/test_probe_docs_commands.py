@@ -21,6 +21,8 @@ import pathlib
 import subprocess
 import sys
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 _PROBE = ROOT / "scripts" / "probe_docs_commands.py"
 
@@ -101,8 +103,17 @@ def test_执行臂的三行都带隔离() -> None:
         )
 
 
+@pytest.mark.slow
 def test_端到端探针绿() -> None:
-    """探针本体在真文档上跑一遍（venv 建临时目录 + init_db 吃隔离数据根，共 ~10s）。"""
+    """探针本体在真文档上跑一遍（venv 建临时目录 + init_db 吃隔离数据根，共 ~10–20s）。
+
+    **2026-12-23 挂 `slow`**：它是本套里单条最贵的用例（`--durations` 实测 21s，占了快档
+    四分之一墙钟），而它跑的东西**已经有专属门禁步**兜着 —— `gate-manifest.json` 的
+    `文档命令可跑性`（full 档 / 发布闸）直接跑同一个 `scripts/probe_docs_commands.py`。
+    快档（默认 / `--ci` / 发布闸内部）默认 `-m "not live"` 之外再加上 `not slow`，
+    于是"每次都付 21s"变成"提交前与发布前各付一次"，而那道尺子本身没有消失：
+    探针红了，full 档的专属步照样红。
+    """
     proc = subprocess.run(  # noqa: S603
         [sys.executable, str(_PROBE)],
         capture_output=True,

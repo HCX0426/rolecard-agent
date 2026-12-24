@@ -81,8 +81,17 @@ _SUMMARY_COLUMNS = "400"
 #: 68~72s（提速 62%，连续两趟全绿），远超采纳门槛 35%，旧结论正式翻案。偶发签名
 #: （chroma 首跑 InternalError 一发）与下面的在册取证判据同族，红跑取证照常兜底。
 _XDIST = ["-n", "4"]
+#: 快档的标记过滤。**必须把 `not live` 一起写上**：命令行上的 `-m` 会**覆盖** `pyproject`
+#: 的 `addopts`，不是追加 —— 只写 `not slow` 会把 `live`（真模型，单条 8B 抽取比其余全部
+#: 还贵）整条放回快档里。2026-12-23 实测：`-m "not slow"` 单给时 live 用例确实被收集。
+#: 覆盖率档不挂这条（它是"提交前/发布前"那一趟，贵的用例要一起量进分母）。
+_FAST_MARK_EXPR = ["-m", "not live and not slow"]
 LANES: dict[str, tuple[list[str], str, str]] = {
-    "fast": (COMMON + _XDIST + ["-x"], "gate-fast-run1.log", "gate-fast-run2-retry.log"),
+    "fast": (
+        COMMON + _XDIST + _FAST_MARK_EXPR + ["-x"],
+        "gate-fast-run1.log",
+        "gate-fast-run2-retry.log",
+    ),
     "coverage": (
         # 只说"量"，不说"量什么、量到多少"：source / branch / fail_under 全在
         # `pyproject.toml` 的 `[tool.coverage.*]`（2026-10-04 审查快照「口径硬编码在脚本」

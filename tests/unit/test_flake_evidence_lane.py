@@ -398,20 +398,23 @@ def test_shard_selection_refuses_an_empty_universe(monkeypatch, tmp_path) -> Non
         mod._shard_selection(0, 4)
 
 
-def test_the_enumeration_matches_pytest_own_discovery(monkeypatch, tmp_path) -> None:
-    """**这条才是"不漏文件"的真判据**：分母必须来自第二个独立出处，不能自己证自己。
+@pytest.fixture(scope="module")
+def pytest_own_collected_files() -> set[str]:
+    """pytest 自己收集到的文件集合（仓库相对 posix 路径）——**每个模块只算一次**。
 
-    上面那条用固定清单测的是**分片规则**（并集/不相交）；它证不了"规则喂进去的那份清单
-    就是 pytest 会收集的那份"。口径漂移的具体形状本仓已经吃过：pytest 默认 `python_files`
-    是 `test_*.py` **和** `*_test.py` 两个模式，只按其中一个枚举 ⇒ 另一种形状的测试文件
-    落不进任何一片，而并集断言照样成立（两边都缺同一个文件）。
-    所以这里拿 **pytest `--collect-only` 实际收集到的文件集合**与枚举对差：两个方向都必须空。
+    2026-12-23：这条判据原本**在用例体里**起一个 `pytest --collect-only` 子进程，实测 9.2s
+    （冷启动解释器 + 重新 import 整个包）。三件事一起改，读的人要知道每件的边界：
+
+    * **搬出用例体**：子进程本身留着（理由见下一条），但它是**分母**，不是被测物 ——
+      它红了要说"尺子坏了"，不该伪装成"枚举漏了文件"的断言失败。
+    * **模块级缓存**：本文件里只有一条判据问这个分母，缓存让它在 `-n` 之外（分片、重跑、
+      直接单文件跑）都不会再起第二个子进程。`-n` 下每个 worker 有自己的模块命名空间，
+      缓存不跨进程共享，这是 pytest 的既定形状，不是本缓存漏了。
+    * **为什么不用 `pytest.main([...])` 在本进程收集**：本进程里再调 `pytest.main` 要复用
+      同一套全局插件状态与已 import 的模块（实测会因 `sys.path` 已成型而收集报错），
+      而且这条判据要的是"另一个**独立**出处"—— 同进程复用同一个收集器恰好毁掉独立性。
+      子进程那份代价是**一次性**的，换一个真正独立的分母是划算的。
     """
-    import subprocess
-
-    mod = _load(monkeypatch, tmp_path)
-    enumerated = set(mod._all_test_files())
-    assert enumerated, "枚举为空：这条断言会退化成恒真"
     proc = subprocess.run(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
         capture_output=True,
@@ -420,10 +423,27 @@ def test_the_enumeration_matches_pytest_own_discovery(monkeypatch, tmp_path) -> 
         errors="replace",
         cwd=str(ROOT),
     )
-    collected = {
+    assert proc.returncode == 0, f"pytest 收集本身失败：{proc.stdout[-400:]}"
+    return {
         m.replace("\\", "/") for m in re.findall(r"^(\S+\.py):\s+\d+$", proc.stdout, flags=re.M)
     }
-    assert proc.returncode == 0, f"pytest 收集本身失败：{proc.stdout[-400:]}"
+
+
+def test_the_enumeration_matches_pytest_own_discovery(
+    monkeypatch, tmp_path, pytest_own_collected_files
+) -> None:
+    """**这条才是"不漏文件"的真判据**：分母必须来自第二个独立出处，不能自己证自己。
+
+    上面那条用固定清单测的是**分片规则**（并集/不相交）；它证不了"规则喂进去的那份清单
+    就是 pytest 会收集的那份"。口径漂移的具体形状本仓已经吃过：pytest 默认 `python_files`
+    是 `test_*.py` **和** `*_test.py` 两个模式，只按其中一个枚举 ⇒ 另一种形状的测试文件
+    落不进任何一片，而并集断言照样成立（两边都缺同一个文件）。
+    所以这里拿 **pytest `--collect-only` 实际收集到的文件集合**与枚举对差：两个方向都必须空。
+    """
+    mod = _load(monkeypatch, tmp_path)
+    enumerated = set(mod._all_test_files())
+    assert enumerated, "枚举为空：这条断言会退化成恒真"
+    collected = set(pytest_own_collected_files)
     assert collected, "pytest 一个文件都没收集到 ⇒ 这个分母是空的，测了个寂寞"
     missing = collected - enumerated
     assert not missing, (
