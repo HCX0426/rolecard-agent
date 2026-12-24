@@ -29,34 +29,23 @@
 **要完整走一遍（含门禁与开发依赖）：**
 
 ```bash
-# 1. 环境（Python ≥ 3.13）
+# 1. 环境与依赖（Python ≥ 3.13，锁安装）
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -U pip
-
-# 2. 依赖（锁安装：requirements/requirements.lock 覆盖全部运行时族，pip-compile 从 requirements/ 下的
-#    五份镜像产出；改了它们要重新 compile，lockfile parity 尺子盯着）
 .\.venv\Scripts\python.exe -m pip install -r requirements/requirements.lock
 
-# 3. 本地模型（可选 —— 不装 Ollama 也是完整可用的一等形态，
-#    在设置页加一个 OpenAI 兼容后端即可；数据不出机器的边界由默认本地后端承担）
-ollama pull qwen3-vl:8b
-
-# 4. 配置
-copy .env.example .env
-
-# 5. 建表 + 初始化内置角色
+# 2. 建表 + 初始化内置角色
 .\.venv\Scripts\python.exe scripts/init_db.py
 
-# 6. 一致性自检（文档与代码是否同步，退出码可用于 CI）
+# 3. 一致性自检（文档与代码是否同步，退出码可用于 CI）
 .\.venv\Scripts\python.exe scripts/check_consistency.py
 
-# 7. 提交钩子：启用方式见 CONTRIBUTING.md §7
-
-# 8. 启动（控制台 + 流式对话）
+# 4. 启动（控制台 + 流式对话）
 .\.venv\Scripts\python.exe scripts/run_api.py
 #    打开 http://127.0.0.1:8000/ —— 新建会话即可对话；换端口用环境变量 RUN_API_PORT
 ```
 
+> 建环境的完整口径（pip 升级、Ollama 本地模型、`.env`、锁怎么维护、提交钩子启用）见
+> `CONTRIBUTING.md` §8.2 与 §7，这里不抄第二份。
 > 默认角色「通用助手」带基础内核工具（联网、工作区文件读写、多模型比对、知识库检索），
 > 刻意不接领域工具；领域能力在资料页自建域、再把对应工具勾进角色白名单。出厂域包与域角色
 > 已随 2026-11-07 删除，默认常驻只有通用助手（2026-10-31 拍板，域角色仅 `--seed-domain-roles` 显式种）。
@@ -69,16 +58,15 @@ copy .env.example .env
 
 ## 界面预览
 
-控制台六个页签（**2026-10-30 IA**，页签唯一出处见 `frontend/src/App.tsx` 的 TABS 注册表）：
-**对话**（过程）· **资料**（领域数据 + 知识库区块）· **角色卡**（人格与权限 + 工作区）·
-**记忆**（跨会话事实 + 主动开口）· **工具**（内置工具目录 + MCP + 聊天渠道）· **设置**（环境与凭据）。
+控制台六个页签（**2026-10-30 IA**）：唯一出处是 `frontend/src/App.tsx` 的 `TABS` 注册表，
+每页职责与端点组见 `docs/前端设计.md` §3。
 （截图 2026-10-30 随 IA 重排重拍；重拍工具：`scripts/tools/render_readme_shots.py`）
 
-| 对话 | 资料（领域数据 + 知识库区块） | 角色卡（含工作区） |
+| 对话 | 资料 | 角色卡 |
 | --- | --- | --- |
 | ![对话页](docs/assets/console-chat.png) | ![资料页](docs/assets/console-data.png) | ![角色卡页](docs/assets/console-roles.png) |
 
-| 记忆（跨会话事实 + 主动开口） | 工具（内置工具目录 + MCP + 聊天渠道） | 设置（模型热切换 + 回退链） |
+| 记忆 | 工具 | 设置 |
 | --- | --- | --- |
 | ![记忆页](docs/assets/console-memory.png) | ![工具页](docs/assets/console-tools.png) | ![设置页](docs/assets/console-settings.png) |
 
@@ -115,10 +103,7 @@ docker run -p 8000:8000 -v rolecard-data:/app/data \
 核心约束：`core/` 内不出现任何领域专有名词（机器校验）；检索是内核能力，领域只声明作用域；
 工具经「域在注册清单 → 角色白名单」两阶段过滤后才 bind 给模型 —— 看不到即调不到。</sub>
 
-**域开发**只需三步：在 `domains/<name>/` 实现 `models.py` / `service.py` / `tools.py` /
-`schema.sql`，包的 `__init__.py` 导出 `SPEC`（`discover_specs()` 目录枚举自动派生，缺声明启动即报错），
-初始化时装载 schema（新域不必改清单，但**要重打 sidecar** 才进安装包）。边界不变式不变：不做界面
-动态安装；运行时域集合绝不暴露给模型；能力只经角色卡工具白名单生效，「启停」的现役语义就是从白名单撤工具。
+**域开发**：三步流程与边界不变式见 `docs/开发流程.md`「怎么加一个领域插件」。
 
 ---
 
@@ -136,7 +121,8 @@ docker run -p 8000:8000 -v rolecard-data:/app/data \
 - **依赖方向**：`import-linter` 机器校验分层不被绕过。`core/` 内不出现任何领域专有名词，
   这条同样由断言盯着，不是靠 code review 的自觉。
 - **覆盖率三档**：全局阈值 / 单文件地板 / 改动行门槛 —— 三把尺子各有盲区且互不重叠，
-  所以三档并存。三个数字只有一处出处（`pyproject.toml`），三份活文档只指过去、不抄数字。
+  所以三档并存。三个数字只有一处出处（`pyproject.toml` 的 `fail_under` 与同表的两个地板），
+  这里不抄数字。
 - **AI 辅助开发的边界**：本仓大量使用 AI 编程工具（Codex）生成代码 —— 这一点写在最前面，
   因为它是这个仓库工作方式的一部分，不是需要藏起来的事。分工是：**架构决策、门禁设计、
   边界取舍由人定**（本页的每条「为什么」都是人写的）；AI 负责按这些约束写实现；
@@ -187,13 +173,12 @@ docker run -p 8000:8000 -v rolecard-data:/app/data \
 | # | 内容 | 状态 |
 | --- | --- | --- |
 | **M1** | 对话内核：状态图、按角色 bind_tools、SQLite 检查点、可观测 | ✅ |
-| **M2** | 角色卡 CRUD + 插件启停（tool_epoch 实时生效；2026-10-24 收口后现役口径=角色工具白名单，`/api/plugins` 端点已退役）+ 两阶段工具过滤 + 审计 | ✅ |
-| **M3** | 领域插件（health 档案：结构化查询 / 对比 / 报告检索；出厂域包 2026-11-07 已删，域改为用户自建） | ✅ |
+| **M2** | 角色卡 CRUD + 两阶段工具过滤 + 审计（「启停」现役语义 = 角色工具白名单） | ✅ |
+| **M3** | 领域插件（出厂域包 2026-11-07 已删，域改为用户自建） | ✅ |
 | **M4** | FastAPI 接入层 + SSE 流式对话 + 聊天 UI | ✅ |
 | **M5** | 控制台前端工程化（六页签，dist 由 FastAPI 托管） | ✅ |
 
-v2 系列：RAG 检索（v2.1）、文档摄取与可插拔 OCR（v2.2）、前端完善（v2.3）已落地；
-公网部署面已写好（见上），生产化替换（Postgres/Milvus/Redis，v2.5）未开始。
+各里程碑的详细内容、v2.x 系列、A–D 阶段与未测表面见 `docs/架构总览.md` §4。
 
 ---
 

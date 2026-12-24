@@ -28,5 +28,6 @@
   runner 用法与清单字段见 `dev-skills/skills/quality-gates/SKILL.md`。这里不抄第二份命令。
   本仓未声明 `scale`，全量只由 `--full` 触发。
 - 步骤表与耗时读数只写在 `gate-manifest.json` 一处。
-- 本仓 pre-commit 是手写 `.githooks/pre-commit`（A 组静态三连 + B 组 dist 重建），不接
-  `precommit-gate.py`，故**没有** `precommit-manifest.json`；通用层文档提到的那个文件在本仓不存在。
+- 本仓 pre-commit 是手写 `.githooks/pre-commit`，不接 `precommit-gate.py`，故**没有**
+  `precommit-manifest.json`（通用层文档提到的那个文件在本仓不存在）；两组的组成与顺序只在
+  脚本头部注释里写一份，这里不抄。

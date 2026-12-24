@@ -1,7 +1,8 @@
 # 贡献指南（适用于人，也适用于模型）
 
-> **通用流程不在本文件重复**：原则、验证纪律（门禁分层）、提交记录、教训沉淀一律见
-> `dev-skills/AGENTS.md`；**提交纪律的正文**在 `dev-skills/docs/code-standards.md`「Git 提交操作纪律」。
+> **通用流程不在本文件重复**：原则、验证纪律（门禁分层）、提交记录见 `dev-skills/AGENTS.md`；
+> **提交纪律的正文**在 `dev-skills/docs/code-standards.md`「Git 提交操作纪律」，**教训沉淀**的
+> 正文在 `dev-skills/docs/lessons-rules.md`。
 > 本文件只写本仓专属的契约 —— 铁律、TODO 粒度、不可改清单、接口契约、评测集格式、环境准备。
 
 ## 0. 这份文档为什么存在
@@ -34,29 +35,22 @@
 
 ## 2. 工作流：测试先行
 
-本仓**先写测试，再写实现**（方法论见 `dev-skills/skills/test-driven-development/SKILL.md`；
-测试文件长什么样，照 `tests/unit/test_prompts.py` 开头那段范式抄）。编码内循环是本仓的顺序：
-
-```
-1. 读目标文件的 docstring —— 不变量与契约都写在那里
-2. 写 / 补测试，把期望行为写成断言
-3. 实现，直到测试变绿
-4. 只跑受影响测试（≈2s）
-5. 提交 —— 静态三连（ruff check / ruff format --check / mypy）与 dist 重建由 `.githooks/pre-commit`
-   当场跑，不用手抄一遍
-6. 阶段末：python scripts/check_consistency.py —— 它不挂 hook，输出单独落盘、单独读退出码
-```
+本仓**先写测试，再写实现**。红 → 绿 → 重构的循环本身（每一步怎么验）在
+`dev-skills/skills/test-driven-development/SKILL.md`，本文件不复述。本仓只有两处不同：
+红测试写在哪、长什么样，照 `tests/unit/test_prompts.py` 开头那段范式抄；`check_consistency.py`
+不挂 hook，阶段末单独跑一次。
 
 **两道闸各管一段，别互相替**：提交瞬间那道闸的机制、顺序与启用方式见 `.githooks/pre-commit`
 头部注释与 §7 DoD 勾选项；"文档与代码不同步 / 旧命名残留"这一族由 `check_consistency.py`
 在阶段末门禁快档与 CI 承接。门禁怎么跑、四层怎么分工见 `docs/开发流程.md`「门禁」节。
 
-**任何判据的输出都不许和 `| grep`、`&&` 串在同一条命令里再决定要不要提交**：判据单独落盘、单独读
-退出码。本仓的落法：
-`python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?`。
+**判据的输出单独落盘、单独读退出码**（规则与两次事故见
+`dev-skills/LESSONS.md`「判据的退出码必须单独读」，本文件不复述）。本仓的落法：
 
-规则本身（含两次把红的推上 main 的根因）单处定义在
-`dev-skills/LESSONS.md`「判据的退出码必须单独读」，本文件不复述。
+```
+# ruff / mypy 等提交前闸由 .githooks/pre-commit 当场跑，不用手抄一遍
+python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?
+```
 
 **风险改动走分支 PR 自审（2026-10-26 拍板）**：装配根 / 公开契约 / 进程生命周期 /
 依赖面 / 门禁本体这五族的改动，先推分支开 PR（自己批自己合），CI 绿再进 main——
@@ -179,9 +173,8 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
 - [ ] 有对应的单元测试或评测用例，且**在改动之前就是红的**
 - [ ] 没有改动第 4 节的任何文件
 - [ ] 提交信息符合 Conventional Commits（`feat:` / `fix:` / `docs:` / `test:` / `refactor:` / `chore:`）
-- [ ] 已启用本地 git 钩子（一次性：`git config core.hooksPath .githooks`）—— 两道即时拦截：
-      A 组静态三连（动了 .py 时）+ B 组 `frontend/dist` 重建（改了前端源码时，dist 必须与源码
-      同一次提交）。机制与顺序的权威说明在 `.githooks/pre-commit` 头部注释，这里不抄第二份。
+- [ ] 已启用本地 git 钩子（一次性：`git config core.hooksPath .githooks`）—— 两组的组成、作用域与
+      顺序只写在 `.githooks/pre-commit` 头部注释，这里不抄第二份。
       **没建 `.venv` 就提交会被拒**（2026-12-22，报告 P1-3）：静态检查这道闸跑不了的时候
       从前会静默跳过 —— 跳过等于这道闸不存在。先按 8.2 建好环境再提交，没有绕过的口子。
 
