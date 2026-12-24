@@ -482,6 +482,19 @@ def _flush_heartbeat() -> None:
     _HEARTBEAT_FILE.write_text(_HEARTBEAT_LAST, encoding="utf-8")
 
 
+def _worker_tag(config: pytest.Config) -> str:
+    """心跳里的跑者标识：串行跑是 `serial`，xdist worker 是 `gw0`/`gw1`…。
+
+    从前直接 `getattr(config, "workerinput", "serial")` —— 在 xdist worker 里
+    `workerinput` 是**一整个 dict**（含 `mainargv` 全量命令行），f-string 会把几百字符的
+    序列化字典印进心跳文件，把"最后在跑的是谁"这条唯一的信息淹掉。只取 `workerid`。
+    """
+    info = getattr(config, "workerinput", None)
+    if not isinstance(info, dict):
+        return "serial"
+    return str(info.get("workerid") or "?")
+
+
 # scripts/ 本体也要在 sys.path 上（2026-10-31 收口）：从前只有各个用例自己
 # `sys.path.insert(0, ROOT/"scripts")`，于是"按 importlib 加载项目侧脚本"的那一族
 # 测的是**文件顺序** —— 整套跑时恰好有别的用例先把 scripts/ 塞了进去才绿。
@@ -547,15 +560,13 @@ def pytest_runtest_makereport(item: pytest.Item, call: Any) -> None:
         # 好让取证看到真正出事的阶段。省掉的是每条用例后两拍的写盘。
         # 2026-12-23：连 setup 那一拍也不再同步写盘，只更新内存；落盘见 `_flush_heartbeat`。
         if call.when == "setup":
-            worker = getattr(item.config, "workerinput", "serial")
-            _HEARTBEAT_LAST = f"{item.nodeid} {call.when} worker={worker}\n"
+            _HEARTBEAT_LAST = f"{item.nodeid} {call.when} worker={_worker_tag(item.config)}\n"
     except Exception:  # noqa: BLE001 - 心跳只服务取证，绝不反向影响测试本身
         pass
     if call.excinfo is not None:
         try:
             # 红的那一拍覆盖一次，让取证看到真正出事的阶段，并立刻落盘。
-            worker = getattr(item.config, "workerinput", "serial")
-            _HEARTBEAT_LAST = f"{item.nodeid} {call.when} worker={worker}\n"
+            _HEARTBEAT_LAST = f"{item.nodeid} {call.when} worker={_worker_tag(item.config)}\n"
             _flush_heartbeat()
         except Exception:  # noqa: BLE001 - 心跳只服务取证，绝不反向影响测试本身
             pass
