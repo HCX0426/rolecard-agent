@@ -45,19 +45,19 @@
 在阶段末门禁快档与 CI 承接。门禁怎么跑、分档语义见 `dev-skills/skills/quality-gates/SKILL.md`
 §1 与 `docs/开发流程.md`「门禁」节。
 
-**判据的输出单独落盘、单独读退出码**（规则与两次事故见
-`dev-skills/LESSONS.md`「判据的退出码必须单独读」，本文件不复述）。本仓的落法：
+判据的退出码怎么读，规则与事故见 `dev-skills/LESSONS.md`「判据的退出码必须单独读」
+（本文件不复述）。本仓的落法：
 
 ```
 # ruff / mypy 等提交前闸由 .githooks/pre-commit 当场跑，不用手抄一遍
 python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?
 ```
 
-**风险改动走分支 PR 自审（2026-10-26 拍板）**：装配根 / 公开契约 / 进程生命周期 /
-依赖面 / 门禁本体这五族的改动，先推分支开 PR（自己批自己合），CI 绿再进 main——
-main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便宜形态。模板在
-`.github/pull_request_template.md`（改了什么 / 怎么验的 / 风险族 / 回写清单）；
-文案、读数、单个用例级的小改仍直推。
+**什么时候走分支 PR、什么时候直推**：口径单处在 `docs/开发流程.md`「直推 main」节
+（2026-10-30 拍板，覆盖本文件 10-26 那次的口径），本文件不写第二份。本文件只认领
+**风险族是哪五条**：装配根 / 公开契约 / 进程生命周期 / 依赖面 / 门禁本体 ——
+`docs/开发流程.md` 的门禁节奏引用的就是这五条。
+真要开 PR 时模板在 `.github/pull_request_template.md`（改了什么 / 怎么验的 / 风险族 / 回写清单）。
 
 ---
 
@@ -178,7 +178,7 @@ main 上的红是全员可见的坏状态，PR 是"让 CI 先看一眼"的最便
       顺序只写在 `.githooks/pre-commit` 头部注释，这里不抄第二份。
       **没建 `.venv` 就提交会被拒**（2026-12-22，报告 P1-3）：静态检查这道闸跑不了的时候
       从前会静默跳过。先按 §8.2 建好环境再提交，没有绕过的口子；空转风险见
-      `dev-skills/docs/code-standards.md:20`。
+      `dev-skills/docs/code-standards.md`「宣称完成前的证据口径」。
 
 ---
 

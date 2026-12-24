@@ -184,8 +184,8 @@ docker run -p 8000:8000 -v rolecard-data:/app/data \
 
 ## 质量与运维
 
-- **门禁**：全部分档与清单字段见 `dev-skills/skills/quality-gates/SKILL.md`，本仓的分档节奏与
-  步骤表见 [docs/开发流程.md](docs/开发流程.md)「门禁」节与 `gate-manifest.json`（本页不复述）。
+- **门禁**：全部分档与清单字段见 `dev-skills/skills/quality-gates/SKILL.md`，本仓的分档节奏见
+  [docs/开发流程.md](docs/开发流程.md)「门禁」节，步骤表只写在 `gate-manifest.json`（本页不复述）。
   两条单源：覆盖率阈值 90% 在 `pyproject.toml`（`fail_under`），读数在
   [docs/gate-readings.json](docs/gate-readings.json)（门禁自动写入，本页不抄数字）。
 - **安全边界**：路径穿越三重收敛、上传解压双闸、XFF 伪造链防护、命令执行审批（一次性令牌）、
@@ -206,7 +206,7 @@ docker run -p 8000:8000 -v rolecard-data:/app/data \
 | [`docs/需求与验收标准.md`](docs/需求与验收标准.md) | PRD、用户故事、评测集设计、v1/v2 边界 |
 | [`docs/前端设计.md`](docs/前端设计.md) | 前端分层/组件约定 · IA · 深色/响应式 |
 | [`docs/开发流程.md`](docs/开发流程.md) | 本仓流程手册：设计先行四步 + 环境与命令 + CI 四臂 + 壳与打包链 + 发布线（通用机制见 `dev-skills/`） |
-| [`docs/架构审计索引.md`](docs/架构审计索引.md) | 历史审查台账的编号索引（含归档件） |
+| [`docs/架构审计索引.md`](docs/架构审计索引.md) | 历史审查台账的编号索引（台账本身已删，编号仍可解析） |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 本仓契约：铁律、不可改清单、接口契约、评测集格式、环境准备 |
 
 ---
