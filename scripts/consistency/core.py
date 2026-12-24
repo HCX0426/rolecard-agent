@@ -112,7 +112,7 @@ def iter_files(*suffixes: str) -> list[pathlib.Path]:
 #     SyntaxError 再抛一遍。
 
 _read_cache: dict[tuple[Any, ...], str] = {}
-_ast_cache: dict[tuple[Any, ...], ast.Module | None] = {}
+_ast_cache: dict[tuple[Any, ...], tuple[ast.Module | None, Exception | None]] = {}
 
 
 def _stamp(path: pathlib.Path) -> tuple[Any, ...]:
