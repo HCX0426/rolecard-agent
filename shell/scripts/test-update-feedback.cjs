@@ -13,10 +13,14 @@ const {
   abortFollowUp,
   abortFollowUpNotice,
   advanceStageOnDownload,
+  AUTO_DOWNLOAD_WINDOW_MS,
   failureOf,
   failureTitle,
   isCheckTerminal,
+  normalizeCheckInterval,
+  shouldAutoDownload,
   shouldHandoffQuitToInstall,
+  UPDATE_CHECK_INTERVALS,
 } = require(path.join(__dirname, "..", "out", "main", "updateFeedback.js"));
 // 通道 feed 名契约（stable.yml 404 根因的上游坐实）：updater.ts 的 stable→latest 映射
 // 成立在 util.getChannelFilename 的形状（通道名 + ".yml"、Windows 无前缀）上 —— 升级
@@ -179,6 +183,45 @@ check("所有 ManualAction 取值都有定义好的失败读数（新增档忘�
 check("feed 文件名 = 通道名 + .yml（stable→latest 映射的成立前提，改名会在上游升级时红）", () => {
   assert.equal(getChannelFilename("latest"), "latest.yml");
   assert.equal(getChannelFilename("stable"), "stable.yml");
+});
+
+// -------------------------------------------------- 定时检查与自动下载节流（对齐 magpie）
+//
+// 这两条都是"看不出来"的判据：间隔认错值只是查得勤或懒，typecheck 毫无感觉；节流漏掉
+// 的后果是**一天悄悄下三次 ~281 MB 整包**——日志里只有三行"自动下载"，没有任何异常形状。
+
+check("检查间隔白名单：四档原样过，其余一律回 6 小时", () => {
+  for (const v of UPDATE_CHECK_INTERVALS) assert.equal(normalizeCheckInterval(v), v);
+  for (const bad of [0, 15, -360, 360.5, "360", null, undefined, NaN]) {
+    assert.equal(normalizeCheckInterval(bad), 360, `越界值 ${String(bad)} 应回 360`);
+  }
+});
+
+check("自动下载节流：从没下过就下；窗口内不下；过窗就下", () => {
+  const now = 1_700_000_000_000;
+  const base = { autoDownload: true, alreadyReady: false, now };
+  assert.equal(shouldAutoDownload({ ...base, lastDownloadAt: null }), true);
+  assert.equal(shouldAutoDownload({ ...base, lastDownloadAt: now - 1000 }), false);
+  assert.equal(
+    shouldAutoDownload({ ...base, lastDownloadAt: now - AUTO_DOWNLOAD_WINDOW_MS + 1 }),
+    false,
+  );
+  assert.equal(
+    shouldAutoDownload({ ...base, lastDownloadAt: now - AUTO_DOWNLOAD_WINDOW_MS }),
+    true,
+  );
+});
+
+check("自动下载节流：开关关着 / 已下载好 ⇒ 一下都不下", () => {
+  const now = 1_700_000_000_000;
+  assert.equal(
+    shouldAutoDownload({ autoDownload: false, alreadyReady: false, lastDownloadAt: null, now }),
+    false,
+  );
+  assert.equal(
+    shouldAutoDownload({ autoDownload: true, alreadyReady: true, lastDownloadAt: null, now }),
+    false,
+  );
 });
 
 console.log(`\n更新链判据：${pass}/${pass + fail}${fail ? " 有失败" : ""}`);

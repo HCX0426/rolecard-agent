@@ -269,6 +269,14 @@ function updateMenuItems(
     { label: "正式版（只收正式发布）", value: "stable" },
     { label: "灰度 beta（预发布也收）", value: "beta" },
   ];
+  // 定时检查间隔（本轮加，对齐 magpie 的 Update check interval）：应用挂在托盘里几天不重启
+  // 是常态，只靠「启动时检查」的机器收不到中间发的版本。默认 6 小时。
+  const INTERVALS: { label: string; value: number }[] = [
+    { label: "每 30 分钟", value: 30 },
+    { label: "每小时", value: 60 },
+    { label: "每 6 小时", value: 360 },
+    { label: "每天", value: 1440 },
+  ];
   items.push({
     label: "自动更新设置",
     submenu: Menu.buildFromTemplate([
@@ -286,6 +294,20 @@ function updateMenuItems(
             updater.setPrefs({ channel: c.value });
             refresh();
             announceSetting("更新通道", c.value === "beta" ? "灰度 beta" : "正式版");
+          },
+        }),
+      ),
+      new MenuItem({ type: "separator" }),
+      new MenuItem({ label: "定时检查间隔", enabled: false }),
+      ...INTERVALS.map(
+        (it): MenuItemConstructorOptions => ({
+          label: it.label,
+          type: "radio",
+          checked: prefs.checkIntervalMinutes === it.value,
+          click: () => {
+            updater.setPrefs({ checkIntervalMinutes: it.value });
+            refresh();
+            announceSetting("检查间隔", it.label);
           },
         }),
       ),

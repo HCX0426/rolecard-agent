@@ -150,3 +150,45 @@ export function abortFollowUpNotice(followUp: AbortFollowUp): string {
     ? "退出已交回应用，你刚才那一下「退出」照常生效。"
     : "应用继续运行，后端已拉回（这一轮更新中止，数据没动）。";
 }
+
+/**
+ * 定时检查的合法间隔（分钟）。与 magpie 的设置页同档：30 分钟 / 1 / 6 / 24 小时。
+ *
+ * 为什么默认 6 小时：本项目一天最多发几个版本，而一次检查要问 GitHub（未登录 60 次/小时
+ * 的额度，按 IP 共享）。30 分钟档留给"我刚发了版，想看另一台机器什么时候收到"。
+ */
+export const UPDATE_CHECK_INTERVALS: readonly number[] = [30, 60, 360, 1440];
+
+/** 白名单收窄：认不出的值（含坏文件里的字符串）一律回 6 小时，与通道枚举同一条纪律。 */
+export function normalizeCheckInterval(value: unknown): number {
+  return typeof value === "number" && UPDATE_CHECK_INTERVALS.includes(value) ? value : 360;
+}
+
+/** 自动下载的日节流窗口：开着的机器一天最多自己下一次（magpie 同款）。 */
+export const AUTO_DOWNLOAD_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export type AutoDownloadInput = {
+  autoDownload: boolean;
+  /** 状态机已经拿着下载好的包（`ready`）—— 再下一次只是白耗带宽。 */
+  alreadyReady: boolean;
+  /** 上次**真正开始下载**的时间戳（毫秒）。从没下过是 null。 */
+  lastDownloadAt: number | null;
+  now: number;
+};
+
+/**
+ * 自动下载要不要在这一次检查后就开始。
+ *
+ * 为什么需要节流：`autoDownload` 从前的实现是直接把开关交给 electron-updater，于是
+ * **每次**检查发现新版就整包下一次（~281 MB）。一天查 4 次、上游一天发 3 版 = 一天下
+ * 三次整包。magpie 的做法是「一天最多自己下一次，中间的检查只显示'有新版'」，这里照抄：
+ * 手点「下载更新」**不受**这个窗口限制（用户明确要了），只有自动那一档受限。
+ *
+ * 时间戳落盘（`update-fetched.json`）：升到新版重启后窗口不该清零，否则"升级当天又下
+ * 一次"——那正是节流要防的形状。
+ */
+export function shouldAutoDownload(input: AutoDownloadInput): boolean {
+  if (!input.autoDownload || input.alreadyReady) return false;
+  if (input.lastDownloadAt === null) return true;
+  return input.now - input.lastDownloadAt >= AUTO_DOWNLOAD_WINDOW_MS;
+}

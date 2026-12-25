@@ -518,6 +518,9 @@ function boot(): void {
     // 有新版就亮托盘状态行。关掉它之后托盘的「检查更新」入口照在 —— 开关关掉的是
     // "自动"，不是"能查"。
     if (updater.prefs().checkOnStartup) updater.check("startup");
+    // 定时检查（间隔 `checkIntervalMinutes`，默认 6 小时）：应用挂在托盘里几天不重启是常态，
+    // 只有开机检查的机器永远收不到"这中间发的那版"。这一条也只发只读请求，与开机检查同档。
+    updater.startPeriodicCheck();
   }
 
   // 全局热键：唤起/收起控制台。刻意不做"让角色开口"那种触发 —— 但**理由不是鉴权**（原先

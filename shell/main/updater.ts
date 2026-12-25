@@ -47,6 +47,8 @@ import {
   failureOf,
   failureTitle,
   isCheckTerminal,
+  normalizeCheckInterval,
+  shouldAutoDownload,
   shouldHandoffQuitToInstall,
   type ManualAction,
 } from "./updateFeedback";
@@ -78,6 +80,15 @@ export type UpdaterPrefs = {
   autoDownload: boolean;
   autoInstallOnQuit: boolean;
   channel: UpdaterChannel;
+  /**
+   * 定时检查间隔（分钟）。合法值见 `updateFeedback.UPDATE_CHECK_INTERVALS`
+   * （30 / 60 / 360 / 1440），默认 360 —— 与 magpie 的「Update check interval」同档。
+   *
+   * 为什么单独成键而不是并进 `checkOnStartup`：那个是**开机查一次**，这个是**开机之后
+   * 每 N 分钟查一次**。应用挂在托盘里可以好几天不重启，只有开机检查的机器永远收不到
+   * "这中间发的那版"。两者打扰程度一样（都只是只读请求），所以都默认开。
+   */
+  checkIntervalMinutes: number;
 };
 
 export const UPDATER_PREF_DEFAULTS: UpdaterPrefs = {
@@ -85,10 +96,40 @@ export const UPDATER_PREF_DEFAULTS: UpdaterPrefs = {
   autoDownload: false,
   autoInstallOnQuit: false,
   channel: "stable",
+  checkIntervalMinutes: 360,
 };
 
 function updaterPrefsFile(): string {
   return path.join(app.getPath("userData"), "updater-prefs.json");
+}
+
+/**
+ * 上次**自动下载**的时间戳落盘（magpie 的 `update-fetched.json` 同款）。
+ *
+ * 为什么必须落盘而不是只留内存：自动下载的节流窗口是 24 小时，而升到新版就是一次重启 ——
+ * 只留内存的话，升级当天重启后又算"今天还没下过"，于是又下一整包。窗口必须跨进程。
+ * 存不下只丢节流（退化成 magpie 未实现节流前那种"每次都下"），不打断用户。
+ */
+function fetchedFile(): string {
+  return path.join(app.getPath("userData"), "update-fetched.json");
+}
+
+function loadLastDownloadAt(): number | null {
+  try {
+    const raw = JSON.parse(readFileSync(fetchedFile(), "utf8")) as Record<string, unknown>;
+    return typeof raw.lastDownloadAt === "number" ? raw.lastDownloadAt : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLastDownloadAt(stamp: number): void {
+  try {
+    mkdirSync(path.dirname(fetchedFile()), { recursive: true });
+    writeFileSync(fetchedFile(), JSON.stringify({ lastDownloadAt: stamp }), "utf8");
+  } catch (error) {
+    console.warn(`[shell] 自动下载节流时间没存下：${String(error)}`);
+  }
 }
 
 /** 读不出 / 形状不对一律回默认（与桌宠偏好同一条纪律：坏文件不该拦住启动）。 */
@@ -110,6 +151,7 @@ export function loadUpdaterPrefs(): UpdaterPrefs {
     autoDownload: flag("autoDownload"),
     autoInstallOnQuit: flag("autoInstallOnQuit"),
     channel,
+    checkIntervalMinutes: normalizeCheckInterval(o.checkIntervalMinutes),
   };
 }
 
@@ -250,6 +292,13 @@ export type Updater = {
   download: () => void;
   install: () => Promise<void>;
   /**
+   * 挂上定时检查（`index.ts` 在窗口起来之后调一次）。间隔读 `checkIntervalMinutes`，
+   * `setPrefs` 改间隔会**当场重排**下一次，不用等旧周期走完。
+   * 为什么要有它：应用挂在托盘里几天不重启是常态，只有开机检查的机器永远收不到
+   * "这中间发的那版"——而用户开着的正是这台机器。
+   */
+  startPeriodicCheck: () => void;
+  /**
    * 应用正在退出时给自动装留的一手（`autoInstallOnQuit` 开着且已下载好）。
    * **刻意不用 electron-updater 自带的 `autoInstallOnAppQuit`** —— 那个标志会让 updater
    * 自己在 quit 时直接 `quitAndInstall`，**绕过红线 2 与 3**（不备份、不等后端退干净），
@@ -359,15 +408,52 @@ export function createUpdater(options: UpdaterOptions): Updater {
    */
   let manualAction: ManualAction = null;
   const listeners: ((state: UpdaterState) => void)[] = [];
+  /**
+   * 定时检查的计时器。`null` = 没挂（`startPeriodicCheck` 之前，或调用方从未挂）。
+   * 只存一个：改间隔走 `scheduleNextCheck` 先清后挂，不会叠出两条。
+   */
+  let periodicTimer: NodeJS.Timeout | null = null;
   const setState = (state: UpdaterState): void => {
     current = state;
     for (const listener of listeners) listener(state);
   };
 
+  /**
+   * 排下一次定时检查。`startPeriodicCheck` 与 `setPrefs` 共用 —— 改间隔要**当场**重排，
+   * 否则用户把 24 小时改成 30 分钟之后还得等一整天。
+   * `unref()`：计时器不该把进程钉在内存里（应用退出时 Electron 自己收，这条只防
+   * "最后一个窗口关了但进程不退"那种边角）。
+   */
+  const scheduleNextCheck = (): void => {
+    if (periodicTimer !== null) clearTimeout(periodicTimer);
+    periodicTimer = setTimeout(() => {
+      periodicTimer = null;
+      // 正在下载/已下载好时不打扰（`ready` 那条已经在下一次启动装上了）。
+      if (current.kind === "ready" || current.kind === "downloading") {
+        options.log(`定时检查跳过：当前状态 ${current.kind}`);
+      } else {
+        void autoUpdater.checkForUpdates().catch((error) => {
+          options.log(`定时检查失败：${String(error).slice(0, 160)}`);
+        });
+      }
+      scheduleNextCheck();
+    }, prefs.checkIntervalMinutes * 60_000);
+    periodicTimer.unref?.();
+  };
+
+  /** 改间隔时用：没挂定时检查就别顺手挂上（那是 `startPeriodicCheck` 的活）。 */
+  const rescheduleIfRunning = (): void => {
+    if (periodicTimer !== null) scheduleNextCheck();
+  };
+
   // 两个自动档都从偏好映射到 electron-updater 的开关上。autoInstallOnAppQuit **恒关**
   // —— 自动装由 onQuitAttempt 走 install()（理由见 Updater.onQuitAttempt 的注释）。
   const applyPrefs = (): void => {
-    autoUpdater.autoDownload = prefs.autoDownload;
+    // `autoDownload` **恒关**（本轮改，理由同下）。从前这里直喂 `prefs.autoDownload`，
+    // 于是上游每发现新版就整包下一次 —— 一天查 4 次、上游一天发 3 版 = 一天下三次 ~281 MB。
+    // 现在自动下载走 `update-available` 里的 `shouldAutoDownload`（24 小时窗口，判据在
+    // updateFeedback.ts），关掉上游这条直通才能让那个窗口真正管住它。
+    autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = false;
     // P10 通道映射：beta = 显式允许预发布 + 读 beta channel feed（GitHub provider 下
     // electron-updater 只在 allowPrerelease 时才把 prerelease 的 Release 当候选）。
@@ -396,6 +482,26 @@ export function createUpdater(options: UpdaterOptions): Updater {
     // 上下文**不清**：接下来用户要点「下载更新」，那一轮的成败还是他要的答案，
     // 而失败报哪个阶段就由这个上下文决定（从前它是布尔，于是下载失败被冒名成检查失败）。
     if (manualAction !== null) options.notify(`发现新版本 ${info.version}`, `去托盘点「下载更新」，或到设置 → 关于看详情。`);
+    // 自动下载：**不是**把开关交给上游（见 applyPrefs 里那条恒关），而是在这里过一次
+    // 24 小时窗口。窗口没过就只留状态读数（托盘那一行会写"有新版"），不吵不占带宽。
+    const auto = shouldAutoDownload({
+      autoDownload: prefs.autoDownload,
+      alreadyReady: current.kind === "ready",
+      lastDownloadAt: loadLastDownloadAt(),
+      now: Date.now(),
+    });
+    if (auto) {
+      options.log(`自动下载（24 小时窗口已过）：${info.version}`);
+      // 时间戳**在发起之前**写：downloadUpdate 若立刻抛错，这一轮也算"试过了"——
+      // 否则一个必然失败的环境（比如断网）会在每轮检查后重试一次，日志里刷满同一条。
+      saveLastDownloadAt(Date.now());
+      // 上下文置 "download"：自动那一档没人点过按钮，失败 toast 也要说"下载更新失败"
+      // 而不是拿检查的上下文冒名（A-8 同族）。
+      manualAction = "download";
+      void autoUpdater.downloadUpdate().catch((error) => {
+        options.log(`自动下载失败：${String(error).slice(0, 160)}`);
+      });
+    }
   });
   autoUpdater.on("update-not-available", () => {
     setState({ kind: "uptodate" });
@@ -516,10 +622,13 @@ export function createUpdater(options: UpdaterOptions): Updater {
     prefs: () => ({ ...prefs }),
     setPrefs: (patch) => {
       prefs = { ...prefs, ...patch };
+      prefs.checkIntervalMinutes = normalizeCheckInterval(prefs.checkIntervalMinutes);
       saveUpdaterPrefs(prefs);
       applyPrefs();
+      rescheduleIfRunning(); // 改间隔当场生效（而不是等旧周期走完）
       options.log(
-        `更新偏好：开机检查=${prefs.checkOnStartup} 自动下载=${prefs.autoDownload} 退出时自动装=${prefs.autoInstallOnQuit} 通道=${prefs.channel}`,
+        `更新偏好：开机检查=${prefs.checkOnStartup} 间隔=${prefs.checkIntervalMinutes}分钟 ` +
+          `自动下载=${prefs.autoDownload} 退出时自动装=${prefs.autoInstallOnQuit} 通道=${prefs.channel}`,
       );
     },
     check: (source = "manual") => {
@@ -550,6 +659,11 @@ export function createUpdater(options: UpdaterOptions): Updater {
       });
     },
     install: doInstall,
+    startPeriodicCheck: () => {
+      if (periodicTimer !== null) return; // 幂等：调用方重入不该多挂一条
+      scheduleNextCheck();
+      options.log(`定时检查已挂：每 ${prefs.checkIntervalMinutes} 分钟一次`);
+    },
     onQuitAttempt: () => {
       // 判据住在 updateFeedback.shouldHandoffQuitToInstall（三个条件：开关开着、
       // 有下载好的等着装、这一轮没在装）。搬出去是为了能被 node 直接测 ——
