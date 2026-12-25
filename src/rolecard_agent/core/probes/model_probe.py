@@ -203,9 +203,17 @@ def _model_row(raw: object, name_key: str) -> dict[str, object] | None:
     # `modalities` 是网关白送的「这个模型吃不吃图」（官方 integrating.md「Models」）。
     # 有了它就不必真发一张测试图 —— 那是红线动作，能省就省。类型在这里判掉：
     # 对端给成字符串时，下游的 `in` 判断会按字符匹配，静默走错分支。
+    # magpie 网关实测形状是 `{"input": ["text", "image"], "output": ["text"]}`，
+    # 同时兼容纯列表（老端点/其它兼容服务）。
     modalities = raw.get("modalities")
-    if isinstance(modalities, list):
-        kinds = [m for m in modalities if isinstance(m, str) and m]
+    if isinstance(modalities, dict):
+        inputs = modalities.get("input")
+    elif isinstance(modalities, list):
+        inputs = modalities
+    else:
+        inputs = None
+    if isinstance(inputs, list):
+        kinds = [m for m in inputs if isinstance(m, str) and m]
         if kinds:
             row["modalities"] = kinds
     return row

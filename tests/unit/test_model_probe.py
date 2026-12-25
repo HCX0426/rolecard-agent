@@ -169,6 +169,10 @@ def test_list_model_rows_keeps_the_fields_the_gateway_adds(calls: Any) -> None:
                     "modalities": "image",
                 },
                 {"id": "empty-modal", "modalities": []},
+                {
+                    "id": "magpie/vision",
+                    "modalities": {"input": ["text", "image"], "output": ["text"]},
+                },
             ]
         }
     }
@@ -186,10 +190,17 @@ def test_list_model_rows_keeps_the_fields_the_gateway_adds(calls: Any) -> None:
         {"id": "bare"},
         {"id": "typed"},
         {"id": "empty-modal"},
+        {"id": "magpie/vision", "modalities": ["text", "image"]},
     ]
     assert len(calls.gets) == 1
     # 同一份响应，投影出前端表单要的 id 列表（顺序与行一致）。
-    assert list_models(_cloud())[0] == ["openai/gpt-5", "bare", "typed", "empty-modal"]
+    assert list_models(_cloud())[0] == [
+        "openai/gpt-5",
+        "bare",
+        "typed",
+        "empty-modal",
+        "magpie/vision",
+    ]
     assert len(calls.gets) == 2
 
 
@@ -276,6 +287,23 @@ def test_probe_vision_declared_by_the_catalog_never_uploads_anything(calls: Any)
     # 显式点名也一样：免费路径先命中，付费路径不再走到。
     assert probe(_cloud(), test_vision=True).calls_used == 0
     assert calls.posts == []
+
+
+def test_probe_vision_reads_magpie_modalities_dict(calls: Any) -> None:
+    """magpie 实测的 `modalities.input` 字典形状也要走免费路径，不发测试图。"""
+    calls.replies = {
+        "/models": {
+            "data": [
+                {
+                    "id": _cloud().model,
+                    "modalities": {"input": ["text", "image"], "output": ["text"]},
+                }
+            ]
+        }
+    }
+    result = probe(_cloud(), test_vision=True)
+    assert (result.vision, result.vision_source) == (True, "free-metadata")
+    assert result.calls_used == 0 and calls.posts == []
 
 
 def test_probe_vision_declined_by_the_catalog_is_a_free_no(calls: Any) -> None:
