@@ -819,7 +819,10 @@ def _sample_tmpdir() -> pathlib.Path:
     global _SAMPLE_TMPDIR
     if _SAMPLE_TMPDIR is None:
         _SAMPLE_TMPDIR = tempfile.TemporaryDirectory(prefix="gen-models-")
-    return pathlib.Path(_SAMPLE_TMPDIR.name)
+    # Windows runner 的 TEMP 可能是 8.3 短名（RUNNER~1），而各处入口会 .resolve() 成长名；
+    # 统一在这里展开，采样根下的路径比较（如 upload_dir.is_relative_to(sample_root)）才不会
+    # 因为前缀一短一长误判。
+    return pathlib.Path(_SAMPLE_TMPDIR.name).resolve()
 
 
 def close_sample_client() -> None:
