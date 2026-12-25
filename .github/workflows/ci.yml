@@ -39,7 +39,9 @@ name: 打包臂（Windows 安装包；推 v* tag 发 GitHub Release，手动触�
 # **不做代码签名**（明确决定，不是遗漏）：证书与时间戳服务的成本，跟"这台机器上装一次"的
 # 收益不对等。代价是用户第一次跑安装包会撞 SmartScreen「未知发布者」，点「更多信息 → 仍要
 # 运行」即可；自动更新那条路的完整性由 electron-updater 校验 `latest.yml` 里的 sha512，
-# 与 Authenticode 是两回事，缺签名不影响它。
+# 与 Authenticode 是两回事，缺签名不影响它。签名买不到的那件事用便宜的那半补上：
+# `SHA256SUMS`（见「生成 SHA256SUMS」那一步），以及消费端怎么校验（见 README「装到自己机器上」）。
+# **也不做 `zstd --patch-from` 差分补丁**（同一次评估，理由与取舍在 docs/开发流程.md「版本线与发布」）。
 
 on:
   # 推 tag 即发版 —— 唯一那条发布路。
@@ -244,6 +246,60 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { throw "electron-builder 失败（exit=$LASTEXITCODE）" }
 
+      - name: 生成 SHA256SUMS（发布资产的校验和清单）
+        # 与代码签名解耦的那一半：签名要证书与时间戳服务（成本与收益不对等，不做），而
+        # "下下来的文件就是那次构建的那个字节"这件事只要一行哈希。取 magpie 的发布做法，
+        # 只取这一条。
+        #
+        # 算的是 `shell/release` 下的**每个文件**（安装包、latest.yml、blockmap、yml），不是
+        # 挑几个 —— 清单要能回答"你手上这份对不对"，而消费端手里拿着哪个就得能验哪个。
+        # 形状照 sha256sum 的 `%HASH%  %NAME%`（两个空格：sha256sum 的单空格是文本模式标记，
+        # 消费端 `sha256sum -c` 若只认那份文件，这里就必须与它逐字节同形）。
+        #
+        # `-Encoding utf8NoBOM` 不是口味：PS 5.1 的 `utf8` 带 BOM，sha256sum 读到行首那三个
+        # 字节会认不出文件名。`$_.Name` 而不是 FullName：清单里写相对名，验的人 `cd` 进去再跑。
+        #
+        # 这**不是第二套发布机制**：electron-builder 的 `--publish always` 已经建好 Release 并
+        # 传了包与 latest.yml，这里只在 tag 存在之后**补挂一个资产**（`--clobber`：同一 tag 的
+        # 工作流重跑时覆盖同名资产，不让第二次上传死在"asset already exists"）。dispatch 那条
+        # 路没有 tag、也不建 Release，整步跳过，只靠 artifact 兜底（下面 artifact 的 path 里
+        # 带着这份清单）。
+        if: ${{ github.event_name == 'push' }}
+        shell: pwsh
+        run: |
+          $dir = "shell/release"
+          $files = @(Get-ChildItem $dir -File | Sort-Object Name)
+          if ($files.Count -eq 0) { throw "$dir 里一个文件都没有 —— 上一步的产物呢" }
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($f.Name)"
+          }
+          Set-Content -LiteralPath "$dir/SHA256SUMS" -Value $lines -Encoding utf8NoBOM
+          Write-Host "SHA256SUMS 覆盖 $($files.Count) 个文件：$($files.Name -join ', ')"
+          $inSum = @(Get-Content "$dir/SHA256SUMS")
+          if ($inSum.Count -ne $files.Count) { throw "SHA256SUMS 写了 $($inSum.Count) 行，应有 $($files.Count) 行" }
+          # 现场按清单反查一遍：格式能读、哈希对得上。写歪了却照传，消费端会拿到一份验不过的清单。
+          Get-Content "$dir/SHA256SUMS" | ForEach-Object {
+            $want, $name = $_ -split "  ", 2
+            $got = (Get-FileHash -LiteralPath (Join-Path $dir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($got -ne $want) { throw "SHA256SUMS 自校验失败：$name" }
+          }
+          Write-Host "SHA256SUMS 自校验通过"
+
+      - name: 上传 SHA256SUMS 到 Release（补挂，不另建 Release）
+        # tag 已由 electron-builder 建好（上一步 `--publish always`），这里只把清单挂上去。
+        # tag 名从 `github.ref_name` 来，不另拼 `v` 前缀 —— 与 Release 自己那条 `v${version}`
+        # 同形是**版本闸**保证的（tag 去 `v` 必须等于 shell/package.json 的 version），不在这里
+        # 造第三个版本来源。`GH_TOKEN` 与打包那一步同一个注入（`contents: write` 也同一行管着）。
+        if: ${{ github.event_name == 'push' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ github.ref_name }}" "shell/release/SHA256SUMS" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "SHA256SUMS 上传失败（exit=$LASTEXITCODE）：Release 里没有校验和清单" }
+          Write-Host "SHA256SUMS 已挂到 ${{ github.ref_name }}"
+
       - name: 产物核对并上传
         shell: pwsh
         run: |
@@ -280,4 +336,5 @@ jobs:
           path: |
             shell/release/rolecard-agent-*-x64.exe
             shell/release/latest.yml
+            shell/release/SHA256SUMS
           retention-days: 14

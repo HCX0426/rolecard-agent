@@ -327,6 +327,16 @@ def check_update_feed() -> None:
     从前只钉"清单产得出来"，因为上传那一步不存在；现在钉"上传那一步真的被接上"，
     否则症状同样是静默的：清单产了、artifact 也传了，而 **Release 里没有它**，
     消费端的自动更新永远看不到新版本。
+
+    第四块骨头（2026-12-25，与发布链同一轮）是 **`SHA256SUMS`**：不签名的代价由它补一半。
+    这条腿刻意比前三块钉得更紧 —— 前三块只判"字在不在"，而那一行字随便一句注释就能喂绿
+    （`check_updater_channel_feed_wiring` 收编时实测过这种假绿）。这里先用 PyYAML 把
+    ci.yml 读成 step 列表，再逐行读每个 step 的 `run` **标量**、**跳过注释行**，认三条语句：
+    `Set-Content … SHA256SUMS`（写清单）、`Get-FileHash -Algorithm SHA256`（哈希从哪来）、
+    `gh release upload … SHA256SUMS`（挂上 Release）。比全文子串强在两点：YAML 的注释
+    根本不在 `run` 标量里，`run` 标量里的 `#` 行被跳过，且语句名与参数必须同行 ——
+    第一版按全文子串判，实测"注释里提一句"就能喂绿。
+    上传那半单独一条：清单生成了却没挂上 Release，与 latest.yml 没挂上是同一种静默死法。
     """
     problems: list[str] = []
 
@@ -445,6 +455,12 @@ def check_update_feed() -> None:
     if not re.search(r"(?m)^permissions:\s*\n(?:\s*#.*\n)*\s+contents:\s*write\s*$", ci_text):
         problems.append("ci.yml 缺 `permissions: contents: write`：建 Release 缺了死在 403")
 
+    # ④ `SHA256SUMS` 那条腿：按 YAML 结构读 step、再按行判语句，不按全文子串判
+    # （理由见 docstring 末段）。读不动 ci.yml 就等于这条腿没在量东西，所以解析失败直接红
+    # （与 `_imported_modules` 里"解析失败不许静默返回 []"同一条纪律）。
+    sums = _sha256sums_wiring()
+    problems.extend(sums)
+
     # 壳的依赖：electron-updater 必须在 shell/package.json 的 dependencies（不是 devDependencies
     # —— 它是运行期 require 的，打进 asar 的那份靠它）。
     pkg_path = ROOT / "shell" / "package.json"
@@ -465,6 +481,82 @@ def check_update_feed() -> None:
     )
     if problems:
         fails.append(f"update feed out of sync: {problems}")
+
+
+def _ci_steps(ci_text: str) -> list[dict]:
+    """把 ci.yml 读成「全部 step」的扁平列表（每个 job 的 steps，dict 形状）。
+
+    PyYAML 在门禁里是可用的（`requirements/requirements.lock` 里由开发族带进来，本机与 CI
+    装同一把锁），但**顶层 `on:` 会被读成布尔键 `True`**（YAML 1.1 的 `on` = true）——
+    这里不读 `on:`，所以不影响；读 jobs 只需要字符串键。
+    """
+    import yaml  # 局部 import：这条判据是唯一需要真 YAML 的地方，别让整个模块为它付费
+
+    doc = yaml.safe_load(ci_text)
+    if not isinstance(doc, dict):
+        raise ValueError("ci.yml 顶层不是映射")
+    jobs = doc.get("jobs")
+    if not isinstance(jobs, dict):
+        raise ValueError("ci.yml 没有 jobs 映射")
+    steps: list[dict] = []
+    for job in jobs.values():
+        if isinstance(job, dict):
+            for step in job.get("steps") or []:
+                if isinstance(step, dict):
+                    steps.append(step)
+    return steps
+
+
+def _sha256sums_wiring() -> list[str]:
+    """`SHA256SUMS` 的两条腿（生成 / 挂 Release）是否真在 ci.yml 的 step 里。
+
+    判据形状：按行读每个 step 的 `run`，**跳过注释行**（`#` 开头），认三条语句：
+      1. `Set-Content … SHA256SUMS`（写清单）；
+      2. `Get-FileHash … -Algorithm SHA256`（哈希从哪来 —— 写死一个假串也该红）；
+      3. `gh release upload … SHA256SUMS`（挂上 Release）。
+    三条都只认"语句里有这个调用 + 这个字面量"，但**行级**比全文级强得多：注释行被跳过、
+    语句名与参数必须同行，所以"注释里提一句"喂不绿（第一版按全文子串判，实测能喂绿）。
+    """
+    problems: list[str] = []
+    ci_path = ROOT / ".github" / "workflows" / "ci.yml"
+    if not ci_path.exists():
+        return [f"{ci_path.relative_to(ROOT).as_posix()} 不见了（这条尺子的输入丢了）"]
+    try:
+        steps = _ci_steps(read_text(ci_path, errors="strict"))
+    except Exception as exc:  # noqa: BLE001 —— 读不动就是红，不许静默绿
+        return [f"ci.yml 解析失败：{exc}（SHA256SUMS 那条腿没法判）"]
+    if not steps:
+        return ["ci.yml 里一个 step 都没读到（SHA256SUMS 那条腿在空转）"]
+
+    gen = up = hash_ok = False
+    for step in steps:
+        script = step.get("run")
+        if not isinstance(script, str):
+            continue
+        for line in script.splitlines():
+            code = line.strip()
+            if not code or code.startswith("#"):
+                continue
+            if "Set-Content" in code and "SHA256SUMS" in code:
+                gen = True
+            if "Get-FileHash" in code and re.search(r"-Algorithm\s+SHA256\b", code):
+                hash_ok = True
+            if re.search(r"\bgh\s+release\s+upload\b", code) and "SHA256SUMS" in code:
+                up = True
+
+    if not gen:
+        problems.append(
+            "ci.yml 没有生成 SHA256SUMS 的语句（`Set-Content … SHA256SUMS`）："
+            "发布资产没有校验和，不签名的那一半代价就没被补上"
+        )
+    if not hash_ok:
+        problems.append("ci.yml 里没有 `Get-FileHash -Algorithm SHA256`：SHA256SUMS 的哈希来源不对")
+    if not up:
+        problems.append(
+            "ci.yml 没有 `gh release upload … SHA256SUMS`：清单生成了却没挂上 Release，"
+            "下载的人拿不到它"
+        )
+    return problems
 
 
 def check_changelog() -> None:
