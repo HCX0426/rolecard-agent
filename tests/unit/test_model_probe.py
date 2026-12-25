@@ -155,12 +155,20 @@ def test_list_model_rows_keeps_the_fields_the_gateway_adds(calls: Any) -> None:
                     "context_window": 400000,
                     "max_output_tokens": 128000,
                     "reasoning": True,
+                    "modalities": ["text", "image"],
                 },
                 {"id": "bare"},
                 {"no_id": True},
                 "not-a-dict",
                 # 类型不对的字段丢弃而不是让它们进响应模型（对端给什么由对端决定）。
-                {"id": "typed", "context_window": "128k", "reasoning": "yes", "display_name": ""},
+                {
+                    "id": "typed",
+                    "context_window": "128k",
+                    "reasoning": "yes",
+                    "display_name": "",
+                    "modalities": "image",
+                },
+                {"id": "empty-modal", "modalities": []},
             ]
         }
     }
@@ -173,13 +181,15 @@ def test_list_model_rows_keeps_the_fields_the_gateway_adds(calls: Any) -> None:
             "context_window": 400000,
             "max_output_tokens": 128000,
             "reasoning": True,
+            "modalities": ["text", "image"],
         },
         {"id": "bare"},
         {"id": "typed"},
+        {"id": "empty-modal"},
     ]
     assert len(calls.gets) == 1
     # 同一份响应，投影出前端表单要的 id 列表（顺序与行一致）。
-    assert list_models(_cloud())[0] == ["openai/gpt-5", "bare", "typed"]
+    assert list_models(_cloud())[0] == ["openai/gpt-5", "bare", "typed", "empty-modal"]
     assert len(calls.gets) == 2
 
 
@@ -241,6 +251,7 @@ def test_probe_tool_empty_reply_is_a_confident_no(calls: Any) -> None:
 
 def test_probe_vision_uploads_only_a_miniature_when_explicitly_asked(calls: Any) -> None:
     calls.replies = {
+        # 目录**不提模态**（老端点普遍如此）：没有白送的结论，只能真发一张图去问。
         "/models": {"data": [{"id": _cloud().model}]},
         "/chat/completions": {"choices": [{"message": {"content": "红色"}}]},
     }
@@ -251,6 +262,50 @@ def test_probe_vision_uploads_only_a_miniature_when_explicitly_asked(calls: Any)
     assert data_url.startswith("data:image/png;base64,")
     # 外发的就是那张 16×16 纯色图，不是任何用户内容（几百字节，没有任何想象空间）。
     assert len(data_url) < 400
+
+
+def test_probe_vision_declared_by_the_catalog_never_uploads_anything(calls: Any) -> None:
+    """目录声明了 `image` = 白送的结论：结论到手，图片一次都不发。
+
+    用户点那个按钮就是为了「这个模型吃不吃图」这一个比特；能白拿就不该真把一张图送出去。
+    """
+    calls.replies = {"/models": {"data": [{"id": _cloud().model, "modalities": ["text", "image"]}]}}
+    result = probe(_cloud())
+    assert (result.vision, result.vision_source) == (True, "free-metadata")
+    assert calls.posts == []
+    # 显式点名也一样：免费路径先命中，付费路径不再走到。
+    assert probe(_cloud(), test_vision=True).calls_used == 0
+    assert calls.posts == []
+
+
+def test_probe_vision_declined_by_the_catalog_is_a_free_no(calls: Any) -> None:
+    """目录只说收文本：结论是 `False`，但仍**不发**那张测试图（那会是白送一次数据外发）。
+
+    这条守的是红线：`test_vision=True` 是允许外发的授权，不是"必须外发"的义务。
+    """
+    calls.replies = {"/models": {"data": [{"id": _cloud().model, "modalities": ["text"]}]}}
+    result = probe(_cloud(), test_vision=True)
+    assert (result.vision, result.vision_source) == (False, "free-metadata")
+    assert result.calls_used == 0 and calls.posts == []
+    assert "modalities" in result.detail
+
+
+def test_probe_vision_reads_only_the_exact_model_row(calls: Any) -> None:
+    """模态**按 id 精确认**：清单里别的模型吃图，不代表这一个也吃。
+
+    把隔壁那个多模态模型的模态写到这一个上，会让 `call_model` 往纯文本模型塞图。
+    """
+    calls.replies = {
+        "/models": {
+            "data": [
+                {"id": "openai/gpt-5", "modalities": ["text", "image"]},
+                {"id": _cloud().model, "modalities": ["text"]},
+            ]
+        }
+    }
+    result = probe(_cloud())
+    assert result.model_listed is True and result.vision is None
+    assert result.vision_source == "not-tested"
 
 
 def test_probe_vision_rejection_is_a_confident_no(calls: Any) -> None:

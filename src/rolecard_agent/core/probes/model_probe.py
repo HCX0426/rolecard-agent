@@ -155,7 +155,8 @@ def resolve_target(
 
 #: 列表里**除了 id 之外**值得留下的字段。magpie 的 `/v1/models` 会多给这几件，别的
 #: OpenAI 兼容端点也可能给。原样透传整个对象会把对端内部字段漏进本项目契约、随它升级漂移，
-#: 所以只留选模型时用户真看得懂的：显示名、上下文窗口、最大输出、能不能开推理。
+#: 所以只留选模型时用户真看得懂的：显示名、上下文窗口、最大输出、能不能开推理、模态。
+#: 模态这一格不只是显示 —— 目录声明了 `image` 就等于白送一个视觉结论（见 `probe`）。
 #: `owned_by` 不收 —— 供应商身份本项目自己的凭据组里就有，透传一份别人的口径只会漂移。
 #:
 #: **推理档位（`reasoning_levels` / `supported_reasoning_levels`）刻意不收**：网关会列
@@ -199,6 +200,14 @@ def _model_row(raw: object, name_key: str) -> dict[str, object] | None:
             row[key] = value
     if isinstance(raw.get("reasoning"), bool):
         row["reasoning"] = raw["reasoning"]
+    # `modalities` 是网关白送的「这个模型吃不吃图」（官方 integrating.md「Models」）。
+    # 有了它就不必真发一张测试图 —— 那是红线动作，能省就省。类型在这里判掉：
+    # 对端给成字符串时，下游的 `in` 判断会按字符匹配，静默走错分支。
+    modalities = raw.get("modalities")
+    if isinstance(modalities, list):
+        kinds = [m for m in modalities if isinstance(m, str) and m]
+        if kinds:
+            row["modalities"] = kinds
     return row
 
 
@@ -387,16 +396,30 @@ def probe(
 
     本地（native/Ollama）的视觉结论来自 `/api/show` 元数据 —— **免费且不出机**，所以本地
     永远走这条，即使显式要求 `test_vision` 也不会上传图片；云端要测视觉就必须真发一张
-    16×16 测试图，那是红线动作，只有确认卡里点第二下才会发生。
+    16×16 测试图，那是红线动作，只有确认卡里点第二下才会发生 —— 除非目录已经声明了
+    `image` 模态，那种情况下结论免费到手，就不该再去点那第二下。
     """
-    names, error = list_models(target)
+    rows, error = list_model_rows(target)
     if error:
         return ProbeResult(reachable=False, detail=error, vision_source="not-tested")
+    names = [str(row["id"]) for row in rows]
     listed: bool | None = None
+    declared: bool | None = None
     if names:
         wanted = target.model.lower()
         got = {n.lower() for n in names}
         listed = wanted in got or wanted.split(":")[0] in {n.split(":")[0] for n in got}
+        # 目录里这一行自己说吃不吃图。按 id 认，**不按名字模糊匹配**：模糊匹配到隔壁那个
+        # 多模态模型的模态，等于把 A 的能力写到 B 上（`listed` 可以模糊，那是"在不在清单里"
+        # 的提示；能力写进配置是要拿去用的）。
+        for row in rows:
+            if str(row["id"]).lower() == wanted:
+                kinds = row.get("modalities")
+                # **没有这一格 ≠ 不收图**：老端点根本不报模态，把它当 `False` 会把
+                # `test_vision` 那次真探测也短路掉，结论从"测过"退化成"猜的"。
+                if isinstance(kinds, list):
+                    declared = "image" in kinds
+                break
     notes: list[str] = []
     if listed is False:
         notes.append("模型不在这个端点返回的列表里（中转站经常给不全，确认名称无误就能继续）")
@@ -407,6 +430,14 @@ def probe(
     vision_source = "not-tested"
     if target.style == "native":
         vision, vision_source = vision_capability(target.root, target.model), "free-metadata"
+    elif declared:
+        # 目录声明吃图 = 白送的结论，**不再发图**（用户点第二下按钮就为了这一个比特）。
+        vision, vision_source = True, "free-metadata"
+    elif declared is False and test_vision:
+        # 目录明确说只收文本：再发图只是把那句话验证一遍，省下这一发和那份数据外发。
+        vision = False
+        vision_source = "free-metadata"
+        notes.append("模型目录声明它不收图片（modalities 里没有 image），未发测试图")
     elif test_vision:
         vision, vdetail = probe_vision_with_image(target)
         calls += 1
