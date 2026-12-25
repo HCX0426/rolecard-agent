@@ -6841,7 +6841,7 @@
  },
  "info": {
   "title": "rolecard-agent 管理控制台",
-  "version": "0.7.1"
+  "version": "0.7.2"
  },
  "openapi": "3.1.0",
  "paths": {
