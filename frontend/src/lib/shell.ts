@@ -20,6 +20,23 @@ export interface ShellAttempt {
   reason?: string;
 }
 
+/**
+ * 更新偏好（壳侧的 `updater-prefs.json` 内容 + 两条只读读数）。
+ *
+ * 六个可写键与壳里的 `UpdaterPrefs` 一一对应；`prefsPath` 与 `intervals` 是**只读**的
+ * 上下文（偏好文件在哪、合法间隔有哪几档），页面拿来画 UI，不写回。
+ */
+export interface UpdaterPrefsView {
+  checkOnStartup: boolean;
+  autoDownload: boolean;
+  autoInstallOnQuit: boolean;
+  channel: "stable" | "beta";
+  checkIntervalMinutes: number;
+  mirror: string;
+  prefsPath: string;
+  intervals: number[];
+}
+
 export interface ShellBridge {
   backendUrl(): Promise<string>;
   backendReachable(): Promise<boolean>;
@@ -82,6 +99,12 @@ export interface ShellBridge {
   stopOllama(): Promise<ShellAttempt>;
   /** 系统目录选择器（D②-6）。取消 = null。**页面不给路径**，所以这不是一条"任意路径"口子。 */
   pickDirectory(): Promise<string | null>;
+  /**
+   * 更新偏好（设置→关于 的更新卡）。**可选**：旧壳没这两条 ⇒ 页面不画这张卡
+   * （新界面跑在旧壳里不该报错；与桌宠那些可选通道同一纪律）。
+   */
+  updaterPrefs?(): Promise<UpdaterPrefsView | null>;
+  setUpdaterPrefs?(patch: Partial<UpdaterPrefsView>): Promise<UpdaterPrefsView | null>;
 }
 
 declare global {

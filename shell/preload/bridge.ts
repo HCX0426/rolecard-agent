@@ -141,4 +141,11 @@ contextBridge.exposeInMainWorld("rolecardShell", {
   /** 用系统目录选择器挑一个目录；取消 = null。**不回传任何参数给主进程**：路径是用户
    *  在原生对话框里选的，不是页面给的，所以这条不构成"页面能指定任意路径"的口子。 */
   pickDirectory: (): Promise<string | null> => ipcRenderer.invoke("shell:pick-directory"),
+  // ---- 更新偏好（设置→关于 的更新卡） --------------------------------------------
+  // 为什么有这条：「下载镜像」此前只能手改 `updater-prefs.json`（托盘菜单承载不了 URL
+  // 输入，`type:"input"` 只在 macOS 有效），换机器装机时那条路基本走不通 —— 而其他机器
+  // 上恰恰是最需要镜像的地方。写侧只收偏好那六个键，主进程再过一遍白名单。
+  updaterPrefs: (): Promise<unknown> => ipcRenderer.invoke("shell:updater-prefs-get"),
+  setUpdaterPrefs: (patch: unknown): Promise<unknown> =>
+    ipcRenderer.invoke("shell:updater-prefs-set", patch),
 });

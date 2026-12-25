@@ -35,7 +35,13 @@ import {
   setPetContentRect,
 } from "./windows";
 import { createTray, type TrayHandle } from "./tray";
-import { createUpdater, runPostInstallCleanup, updaterAvailable, type Updater } from "./updater";
+import {
+  createUpdater,
+  runPostInstallCleanup,
+  updaterAvailable,
+  type Updater,
+  type UpdaterPrefs,
+} from "./updater";
 import { loadPetPrefs, savePetPrefs, type PetPrefs } from "./state";
 
 /** 后端的启动配置：打包态用随包的 `resources/rolecard-backend/`，开发态由 backend.ts
@@ -328,6 +334,27 @@ function boot(): void {
   ipcMain.handle("shell:backend-reachable", (event) => {
     if (!fromOwnWindow(event)) return;
     return serving();
+  });
+  // 更新偏好（设置→关于 的更新卡）：读 + 写两条。
+  //
+  // 为什么要有这条：此前「下载镜像」只能手改 `updater-prefs.json`（托盘菜单承载不了 URL
+  // 输入，`type:"input"` 只在 macOS 有效），于是"改镜像"这条路径在本机之外基本走不通 ——
+  // 而其他机器上恰恰是最需要它的地方。给了输入框之后还差一半：**页面得能看见改完的
+  // 实际值**，否则坏 URL 被悄悄打回直连时用户以为自己已经切到镜像（读数分裂）。
+  //
+  // 写侧只认白名单键（`setPrefsFromView` 里过滤），且归一化与落盘都走壳里那一份
+  // `setPrefs` —— 页面与托盘不各写一套。
+  ipcMain.handle("shell:updater-prefs-get", (event) => {
+    if (!fromOwnWindow(event)) return null;
+    if (!updater) return null;
+    // 先重读磁盘：用户可能刚在编辑器或托盘里改过，内存副本画出来就是旧值。
+    updater.reloadPrefs();
+    return updater.prefsView();
+  });
+  ipcMain.handle("shell:updater-prefs-set", (event, patch: unknown) => {
+    if (!fromOwnWindow(event)) return null;
+    if (!updater) return null;
+    return updater.setPrefsFromView(patch as Partial<UpdaterPrefs>);
   });
   ipcMain.handle("shell:open-session", (event, value: unknown) => {
     if (!fromOwnWindow(event)) return;

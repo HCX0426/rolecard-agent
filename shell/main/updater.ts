@@ -52,6 +52,7 @@ import {
   mirrorFeed,
   shouldAutoDownload,
   shouldHandoffQuitToInstall,
+  UPDATE_CHECK_INTERVALS,
   type ManualAction,
 } from "./updateFeedback";
 
@@ -106,6 +107,22 @@ export const UPDATER_PREF_DEFAULTS: UpdaterPrefs = {
   channel: "stable",
   checkIntervalMinutes: 360,
   mirror: "",
+};
+
+/**
+ * 页面（设置→关于 的更新卡）能看到的偏好快照：偏好本体 + 两条**页面改不了**的读数。
+ *
+ * 为什么要多这两条：`mirror` 是一个 URL，托盘菜单承载不了文本输入（`type:"input"` 只在
+ * macOS 有效，菜单一收就丢），此前只能「打开 JSON 文件手改」—— 那正是本仓反复栽的
+ * 「配置看着改了、实际空转」形状。给了输入框之后，用户改完要**当场看到它有没有被收下**
+ * （坏 URL 会被 `normalizeMirror` 悄悄打回直连），所以把归一化后的值与偏好文件路径一并
+ * 交出去：路径那条让「还是不对」的用户能直接翻到源头，而不是猜它存在哪。
+ */
+export type UpdaterPrefsView = UpdaterPrefs & {
+  /** 偏好文件绝对路径（页面只读，用来给用户指路；写它仍走 `setPrefs`）。 */
+  prefsPath: string;
+  /** 合法间隔档位，页面据此画下拉，不自己抄一份数字表。 */
+  intervals: readonly number[];
 };
 
 /** 更新偏好文件路径。导出给托盘用（「改镜像…」那条要把这个文件打开给用户改）。 */
@@ -307,6 +324,15 @@ export type Updater = {
    */
   reloadPrefs: () => UpdaterPrefs;
   setPrefs: (patch: Partial<UpdaterPrefs>) => void;
+  /**
+   * 页面那一侧的读写入口（IPC `shell:updater-prefs-get` / `-set` 落到这里）。
+   *
+   * `get` 先重读磁盘：用户可能刚在托盘或编辑器里改过，页面拿内存副本画出来的就是旧值
+   * （「界面说直连、实际走镜像」这种读数分裂）。`set` 与托盘走**同一个** `setPrefs`，
+   * 于是归一化、落盘、当场重排定时器只有一处实现，两个入口不会各说一套。
+   */
+  prefsView: () => UpdaterPrefsView;
+  setPrefsFromView: (patch: Partial<UpdaterPrefs>) => UpdaterPrefsView;
   check: (source?: "startup" | "manual") => void;
   download: () => void;
   install: () => Promise<void>;
@@ -651,27 +677,66 @@ export function createUpdater(options: UpdaterOptions): Updater {
     autoUpdater.quitAndInstall(true, true);
   };
 
+  /**
+   * 写偏好的唯一实现。托盘、页面两个入口都走它 —— 归一化、落盘、当场重排定时器、
+   * 写日志只有这一处，两个入口不会各说一套。
+   */
+  const setPrefs = (patch: Partial<UpdaterPrefs>): void => {
+    prefs = { ...prefs, ...patch };
+    prefs.checkIntervalMinutes = normalizeCheckInterval(prefs.checkIntervalMinutes);
+    prefs.mirror = normalizeMirror(prefs.mirror);
+    prefs.channel = prefs.channel === "beta" ? "beta" : "stable";
+    saveUpdaterPrefs(prefs);
+    applyPrefs();
+    rescheduleIfRunning(); // 改间隔当场生效（而不是等旧周期走完）
+    options.log(
+      `更新偏好：开机检查=${prefs.checkOnStartup} 间隔=${prefs.checkIntervalMinutes}分钟 ` +
+        `自动下载=${prefs.autoDownload} 退出时自动装=${prefs.autoInstallOnQuit} 通道=${prefs.channel} ` +
+        `镜像=${prefs.mirror === "" ? "直连" : prefs.mirror}`,
+    );
+  };
+
   return {
     state: () => current,
     onStateChange: (listener) => listeners.push(listener),
     prefs: () => ({ ...prefs }),
+    prefsView: () => ({
+      ...prefs,
+      prefsPath: updaterPrefsPath(),
+      intervals: UPDATE_CHECK_INTERVALS,
+    }),
+    setPrefsFromView: (patch) => {
+      // 页面与托盘**走同一条** `setPrefs`：归一化、落盘、当场重排定时器只有这一处实现，
+      // 两个入口不会各写一套（各写一套迟早会长歪 —— 那是本仓反复栽的「读数分裂」）。
+      // 页面传进来的键只有白名单这几个，其余一律忽略：IPC 是外部输入，不当输入就等于
+      // 让页面能改壳的内部字段。
+      const allowed: (keyof UpdaterPrefs)[] = [
+        "checkOnStartup",
+        "autoDownload",
+        "autoInstallOnQuit",
+        "channel",
+        "checkIntervalMinutes",
+        "mirror",
+      ];
+      const clean: Partial<UpdaterPrefs> = {};
+      for (const key of allowed) {
+        if (patch[key] !== undefined) {
+          (clean as Record<string, unknown>)[key] = patch[key];
+        }
+      }
+      setPrefs(clean);
+      return {
+        ...prefs,
+        prefsPath: updaterPrefsPath(),
+        intervals: UPDATE_CHECK_INTERVALS,
+      };
+    },
     reloadPrefs: () => {
       prefs = loadUpdaterPrefs();
       applyPrefs();
       return { ...prefs };
     },
-    setPrefs: (patch) => {
-      prefs = { ...prefs, ...patch };
-      prefs.checkIntervalMinutes = normalizeCheckInterval(prefs.checkIntervalMinutes);
-      saveUpdaterPrefs(prefs);
-      applyPrefs();
-      rescheduleIfRunning(); // 改间隔当场生效（而不是等旧周期走完）
-      options.log(
-        `更新偏好：开机检查=${prefs.checkOnStartup} 间隔=${prefs.checkIntervalMinutes}分钟 ` +
-          `自动下载=${prefs.autoDownload} 退出时自动装=${prefs.autoInstallOnQuit} 通道=${prefs.channel} ` +
-          `镜像=${prefs.mirror === "" ? "直连" : prefs.mirror}`,
-      );
-    },
+    setPrefs,
     check: (source = "manual") => {
       if (source === "manual") {
         // 立刻给一声"点到了"：检查要 1~3 秒（问 GitHub），这三秒里托盘菜单已收起，

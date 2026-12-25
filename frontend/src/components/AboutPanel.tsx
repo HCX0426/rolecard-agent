@@ -7,6 +7,7 @@ import { Button, Card } from "./ui";
 import { DiagnosticsCard } from "./DiagnosticsCard";
 import { ShellReleaseCard } from "./ShellReleaseCard";
 import { UpdateCheckCard } from "./UpdateCheckCard";
+import { UpdatePrefsCard } from "./UpdatePrefsCard";
 import { describeError } from "../lib/errors";
 import { useAppearance } from "../lib/appearance";
 
@@ -281,6 +282,9 @@ export function AboutPanel({
 
       {/* 检查更新（设计稿《更新机制与OCR随包》）：只读比对，判据在后端，这里照实画。 */}
       <UpdateCheckCard />
+
+      {/* 更新设置（下载镜像）：偏好住在壳里，所以这张卡只在桌面壳里出现。 */}
+      <UpdatePrefsCard />
 
       {/* 诊断（P2-②）：一键导出诊断包 —— 错误签名 + 双日志 + 版本指纹，报 bug 附带现场。 */}
       <DiagnosticsCard />
