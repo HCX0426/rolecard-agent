@@ -541,15 +541,11 @@ class KnowledgeBase:
         min_similarity: float = 0.0,
         sources_store: SourceProjection | None = None,
     ) -> None:
-        import chromadb
-
-        # 遥测显式关（R1031-21 隐私面）：产品卖点是"本地为底"，而 chromadb 默认带
-        # posthog 匿名遥测会尝试出网——断网机器只是静默失败，联网机器就真发了。
-        # 声明与实现一致：这里必须 Settings(anonymized_telemetry=False)。
-        self._client = chromadb.PersistentClient(
-            path=str(chroma_path),
-            settings=chromadb.Settings(anonymized_telemetry=False),
-        )
+        # **不在这里建 chroma 客户端**（开机提速，2026-12-23 实测）：`import chromadb`
+        # 1.0-1.1 s + `PersistentClient` 0.14 s 是启动期最大的一整块，而开机真正要用的
+        # 只有「集合名 → 分块数」一件事（见 `collection_counts`）。客户端推迟到首次
+        # 真正读写集合时由 `_client` 属性建 —— 那一刻必然已经有人要碰 chroma 本体。
+        self._chroma_client: Any | None = None
         # 落盘路径要留着（R1031-33 体积治理）：每个集合的真实字节住在
         # `<chroma_path>/<集合 uuid>/`（HNSW 的 data_level0.bin 那族文件）——
         # "知识库到底吃了多少盘"只有量目录才知道，`count()` 数的是段不是字节。
@@ -573,6 +569,35 @@ class KnowledgeBase:
         self._samples: list[dict[str, float]] = []
         self._samples_lock = threading.Lock()
 
+    @property
+    def _client(self) -> Any:
+        """chroma 客户端，**首次真正用到时才建**（开机提速；见 `__init__` 的说明）。
+
+        遥测显式关（R1031-21 隐私面）：产品卖点是"本地为底"，而 chromadb 默认带 posthog
+        匿名遥测会尝试出网——断网机器只是静默失败，联网机器就真发了。
+        """
+        if self._chroma_client is None:
+            import chromadb
+
+            self._chroma_client = chromadb.PersistentClient(
+                path=str(self._chroma_path),
+                settings=chromadb.Settings(anonymized_telemetry=False),
+            )
+        return self._chroma_client
+
+    def ensure_store(self) -> bool:
+        """库文件还没建过就当场建出来；已建过则**什么都不做**（返回建没建）。
+
+        为什么只在"文件不在"时动手（开机提速，2026-12-23 实测）：客户端本身懒建，
+        而新装机那一次总得有人把 `chroma.sqlite3` 落出来（`test_deep_health` 的
+        「启动后向量库就在」、以及装完就能用的预期都靠它）。判据用**文件在不在**而不是
+        "客户端建没建"：文件在 = 库已就绪，再起客户端纯属把 1.2 s 白花在开机上。
+        """
+        if (self._chroma_path / "chroma.sqlite3").is_file():
+            return False
+        self._client  # noqa: B018 - 建客户端即落库文件，这是本方法的全部作用
+        return True
+
     def close(self) -> None:
         """M1：释放嵌入/重排器持有的 httpx 连接（rebuild_runtime 换装旧实例时调用）。
 
@@ -582,6 +607,9 @@ class KnowledgeBase:
         所以从前每次热重建（存模型设置、换嵌入器、改「运行环境」）都在进程里留一格
         system：sqlite 句柄与后台建索引的线程池都常驻到进程结束。而 `R102-41` 那记
         `Nothing found on disk` 的复现形状正是"同一个进程里并存好几格 system"。
+
+        客户端没建过就没什么可摘（`_chroma_client is None`）—— 读 `_client` 会在关闭路径上
+        把它建出来，正是要避免的。
         """
         for obj in (self._embedder, self._reranker):
             if obj is not None and hasattr(obj, "close"):
@@ -589,10 +617,11 @@ class KnowledgeBase:
                     obj.close()
         # chroma 的 `ClientAPI` 存根上没写 `close`（本地 `Client` 运行时确有，实测会把进程级
         # 注册表里那一格摘干净），所以按能力探测而不是硬调 —— 换实现时这里不会炸。
-        close_chroma = getattr(self._client, "close", None)
+        close_chroma = getattr(self._chroma_client, "close", None)
         if callable(close_chroma):
             with contextlib.suppress(Exception):
                 close_chroma()
+        self._chroma_client = None
 
     def create_scope(self, scope: str) -> None:
         """新建一个**空**作用域集合（2026-10-24 知识库管理页的「新增知识库」）。
@@ -1113,8 +1142,39 @@ class KnowledgeBase:
         return out
 
     def collection_counts(self) -> list[tuple[str, int]]:
-        """(作用域, 分块数) 清单：概览与一次性种子共用同一事实面（chroma `count()`）。"""
-        return [(c.name, int(c.count())) for c in self._client.list_collections()]
+        """(作用域, 分块数) 清单：概览与一次性种子共用同一事实面（chroma 的账本）。
+
+        读法是**只读开 `chroma.sqlite3`**（`mode=ro`，与 `collection_bytes` /
+        `_segment_ledger` 同一族），不是 `client.list_collections()` + `count()` —— 后者要
+        先把整个 chroma 导进来、再起客户端（实测 1.2 s），而开机第一件事就是问这张表
+        （`heal_knowledge_sources` 的种子判据）。为什么账本与 `count()` 等值：一个集合的
+        分块 = 它全部 segment 下的 `embeddings` 行，实测（chromadb 1.5.9，本地 5 个集合
+        16/62/88/0/0 条）逐一对得上；而 `embeddings_queue` 在这个版本里**写路径已空转**
+        （本地库残留 586 行陈年队列、账本仍准），所以它不是这里要补的差额。
+        诚实边界同 `collection_bytes`：库还没建 / 表读不动 → 回空清单（当作"没有集合"，
+        种子不动作），不猜、不报错。
+        """
+        import sqlite3
+
+        catalog = self._chroma_path / "chroma.sqlite3"
+        if not catalog.is_file():
+            return []
+        try:
+            con = sqlite3.connect(f"file:{catalog.as_posix()}?mode=ro", uri=True)
+        except sqlite3.Error:
+            return []
+        try:
+            rows = con.execute(
+                "SELECT c.name, COUNT(e.id) FROM collections c"
+                " LEFT JOIN segments s ON s.collection = c.id"
+                " LEFT JOIN embeddings e ON e.segment_id = s.id"
+                " GROUP BY c.id ORDER BY c.name"
+            ).fetchall()
+        except sqlite3.Error:  # 表形状不是我们认识的那版 chroma —— 没量到，不是错
+            return []
+        finally:
+            con.close()
+        return [(str(name), int(count)) for name, count in rows]
 
     def collection_bytes(self) -> dict[str, int]:
         """作用域 → 磁盘字节（R1031-33 体积治理的读数面）。

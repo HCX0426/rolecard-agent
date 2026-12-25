@@ -83,6 +83,9 @@ def heal_knowledge_sources(
     判据：某作用域"投影里没有名字、chroma 里有分块" ⇒ 扫一次它的元数据回填；
     空集合反过来清掉投影里的残留行（自愈）。种子跑过之后这里只花 list + count + 点查。
     返回本次回填的行数（0 = 无事可做）；真回填过才 emit 迁移事件（`R102-64` 的口径）。
+
+    分块数走 `collection_counts()`（只读 sqlite 账本，不起 chroma），所以**没活干的开机不
+    导入 chromadb**；真需要回填时 `source_pairs` 才把客户端建出来 —— 那是存量库的一次性事。
     """
     store = KnowledgeSourceStore(conn)
     seeded = 0
@@ -492,6 +495,9 @@ def build_runtime(
         tracer=resolved_tracer,
     )
     knowledge = assembler.build_knowledge(effective, services, conn)
+    # 库文件没建过才建（新装机那一次）；建过的机器这里**不碰 chromadb**（开机提速：
+    # 客户端本身懒建，开机只读 sqlite 账本，见 `KnowledgeBase.ensure_store`）。
+    knowledge.ensure_store()
     # 投影表的一次性种子（`R102-55`）：存量分块（旁路导入的 lore、旧上传）回填来源清单。
     # 热重建不再跑：表在库里，换装知识库实例不影响它。
     heal_knowledge_sources(knowledge, conn, tracer=resolved_tracer)

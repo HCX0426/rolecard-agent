@@ -182,14 +182,19 @@ def _init_model(
 ) -> ChatLike:
     """Instantiate one backend. Imported lazily so the kernel imports without a provider.
 
+    顺序承重（2026-12-23 开机提速）：`settings.backend()` 的解析**先于** `init_chat_model`
+    的导入。未设置模型时它会抛 `ChatModelNotSet`，从前那一抛发生在导入之后 —— 每次开机都
+    白付一遍 langchain 供应商包的导入（实测 0.5 s），换来的是一个马上被 `build_runtime`
+    接住的异常。解析本身不碰任何供应商包，挪到前面不改变任何行为。
+
     超时是**显式带上**的：默认没有超时时，一个挂起的本地模型会让 SSE 对话与抽取无限等待
     ——不仅卡住请求，还会让 `with_fallbacks` 形同虚设（主模型既不返回也不失败，回退永远
     触发不了）。供应商目录化后 model_provider 只会是 "ollama"/"openai" 两类客户端，
     两者都接受 `timeout`，因此配置了就直接传。
     """
+    backend = settings.backend(backend_name)
     from langchain.chat_models import init_chat_model
 
-    backend = settings.backend(backend_name)
     kwargs: dict[str, Any] = {"model": backend.model}
     if backend.base_url:
         kwargs["base_url"] = backend.base_url
