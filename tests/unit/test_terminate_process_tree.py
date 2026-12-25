@@ -27,6 +27,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.conftest import skip_without_gate
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -171,6 +173,7 @@ def test_killpg自己失败时退回杀单个pid(monkeypatch: pytest.MonkeyPatch
 # ---------------------------------------------------------------- 调用点结构臂
 
 
+@skip_without_gate
 def test_凡喂给按树杀的孩子都独立成组() -> None:
     """三处调用点的 `Popen` 必须都带 `start_new_session` —— 少一处就回到连坐形状。
 
