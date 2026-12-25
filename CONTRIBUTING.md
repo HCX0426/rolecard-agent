@@ -258,7 +258,7 @@ pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
   `scripts/check_consistency.py` 会断言每一组 extras 与对应镜像文件的**约束逐条一致**，改了一边不改另一边会被拦下。
 - **锁文件（2026-10-07 起）**：`requirements/requirements.lock` 与 `requirements/requirements-runtime.lock` 由
   `pip-compile` 从镜像产出（刷新：`.venv\Scripts\python.exe -m piptools compile --output-file=requirements/requirements.lock requirements/requirements.txt requirements/requirements-api.txt requirements/requirements-rag.txt requirements/requirements-cloud.txt requirements/requirements-mcp.txt requirements/requirements-dev.txt`，runtime 锁去掉 dev 那份；生成后删掉本机 pip 配置写进来的 `--index-url`/`--trusted-host` 两行）。
-  CI / 镜像 / 打包臂只从锁安装；镜像与锁的覆盖关系钉在 `check_consistency.py` 的
+  CI / 打包臂只从锁安装；镜像与锁的覆盖关系钉在 `check_consistency.py` 的
   `LOCK_SURFACES`，由 `lockfile parity` 尺子逐约束对账。
 - **数据库有迁移，别再写"删库重建"**（本条 2026-09-25 订正"v1 不做迁移"；2026-10-02 再订正：
   下面三句教的是上一代机制——2026-10-02 订正）。现行机制分两层：
@@ -284,5 +284,5 @@ pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
 - ❌ 不要在两处维护依赖清单（依赖只在 `pyproject.toml` + 镜像 `requirements*.txt` 里维护；
   两把锁 `requirements/requirements.lock` / `requirements/requirements-runtime.lock` 是 `pip-compile` 的**产物**，
   改了镜像必须重新 compile 刷新——手改锁文件等于伪造事实面，`lockfile parity` 尺子会红）
-- ❌ 不要绕过锁安装（CI / 镜像 / 打包臂只从锁装；安装器用 pip 还是 uv 都行——见 §8.2
+- ❌ 不要绕过锁安装（CI / 打包臂只从锁装；安装器用 pip 还是 uv 都行——见 §8.2
   「安装器可以不同，锁必须同一把」）
