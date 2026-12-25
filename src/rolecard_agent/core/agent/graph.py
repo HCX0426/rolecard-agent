@@ -14,6 +14,7 @@ kernel testable without a running Ollama instance.
 from collections.abc import Callable
 from typing import Any, cast
 
+import httpx
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
@@ -36,6 +37,10 @@ from rolecard_agent.roles.service import RoleCardService
 
 MODEL_NODE = "model"
 TOOLS_NODE = "tools"
+
+#: OpenAI 兼容客户端共用的 http 池，**不读环境代理**（见 `_init_model` 里那段的理由）。
+#: 复用同一个 Client 也让多档降级共享连接池；上游的 SDK 各自持引用，本模块不关它。
+_NO_PROXY_HTTP = httpx.Client(trust_env=False)
 
 # 不配置时的步数上限（见 config.agent_max_steps 的说明）。留一个模块级常量是为了
 # 让**不持有 Settings** 的调用方（脚本、测试）也能拿到同一个默认值。
@@ -253,6 +258,17 @@ def _init_model(
             kwargs["client_kwargs"] = {"timeout": timeout}
         else:
             kwargs["timeout"] = timeout
+    # 两条路都**不许经手系统代理**：Ollama 问的是本机，OpenAI 兼容端点带着已存的 api_key
+    # （口径同 `base/outbound` 的 `trust_env=False`）。两个 SDK 都不看这个开关就自己去读
+    # 环境代理：`ollama.Client` 把 kwargs 原样递给底层 httpx，`ChatOpenAI` 走 `http_client`。
+    if style == "native":
+        kwargs.setdefault("client_kwargs", {})["trust_env"] = False
+    else:
+        kwargs["http_client"] = _NO_PROXY_HTTP
+        # langchain-openai 自己会往客户端里塞 TCP keepalive transport，那一下会让 httpx
+        # 关掉代理自动识别，并在装了代理的机器上打一条「已接管代理行为」的告警。我们本来就
+        # 不要代理，显式给空元组把这条路封死，省掉每次构造的告警。
+        kwargs["http_socket_options"] = ()
     # 角色卡的 temperature（构造期传入）：它对两类客户端都是**模型字段**，只能在
     # 实例化时设置。绝不能走 `.bind(temperature=...)` —— 实测 ChatOllama 会把调用期
     # kwargs 放进请求顶层而不是 `options`，Ollama 直接忽略（审查报告 P1-2）。

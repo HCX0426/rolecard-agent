@@ -59,7 +59,11 @@ def test_cloud_backend_still_uses_its_own_timeout_parameter() -> None:
 
 
 def test_no_timeout_configured_leaves_the_client_alone() -> None:
-    """0 = 显式不设超时（仅调试用）：不该凭空补一个值。"""
+    """0 = 显式不设超时（仅调试用）：不该凭空补一个超时值。
+
+    `client_kwargs` 里恒带 `trust_env=False`（不许经手系统代理，见 `base/outbound`），
+    那不是超时，所以这里只断言**没有** `timeout` 键。
+    """
     settings = Settings(
         model_default="a",
         model_backends={"a": ModelBackend(model="m-a", provider="ollama")},
@@ -67,5 +71,16 @@ def test_no_timeout_configured_leaves_the_client_alone() -> None:
     )
     model = graph._init_model(settings, "a")
 
-    assert graph._init_model(settings, "a").client_kwargs == {}  # type: ignore[attr-defined]
+    assert "timeout" not in model.client_kwargs  # type: ignore[attr-defined]
     assert _http_client_timeout(model).read is None
+
+
+def test_both_client_styles_ignore_the_system_proxy() -> None:
+    """带凭据的外发不许经手系统代理（口径同 `base/outbound`）：两个 SDK 各有一处开关。"""
+    native = graph._init_model(_settings("ollama"), "a")
+    assert native._client._client.trust_env is False  # type: ignore[attr-defined]
+
+    cloud = graph._init_model(
+        _settings("siliconflow", base_url="https://api.example.com/v1", api_key="sk-x"), "a"
+    )
+    assert cloud.http_client.trust_env is False  # type: ignore[attr-defined]
