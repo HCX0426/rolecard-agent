@@ -1,39 +1,65 @@
-name: 打包臂（Windows 安装包，手动触发）
+name: 打包臂（Windows 安装包；推 v* tag 发 GitHub Release，手动触发只产 artifact）
 
-# 本仓定位：单机自用、不上公网、每台机器装一份、无容器、不发版。CI 只剩**一条臂**：
-# 手动点按钮打一发安装包。这不是省事，是 2026-12-26 实测出来的账：
+# 本仓定位：单机自用、不上公网、每台机器装一份、无容器。CI 只有**一条臂** —— 在干净的
+# Windows runner 上从零装依赖、打包、核对产物。触发两条路，产物去向不同：
 #
-# **2026-11-24 起这套 workflow 一次都没真正跑成过。** 根因不在 YAML：`.gitmodules` 指着私有
-# `dev-skills`，而本仓是**公开仓** —— `actions/checkout` 无权克隆子模块，`changes` job 6 秒红，
-# 依赖它的 `gate` / `frontend` / `windows-test` / `windows-release` 全部 skipped。35 连败、
-# 零次绿。也就是说那四条臂从此**没有在量任何东西**，而徽章一直挂着红。
+# - **推 `v*` tag**（2026-12-25 起）：`--publish always` 让 electron-builder 建 Release，把
+#   安装包（名字形如 `rolecard-agent-0.7.1-x64.exe`，版本取自 `shell/package.json`）与
+#   `latest.yml` 传上去。这就是「从 GitHub Release 下载安装包、分发到几台机器」的那条路；
+#   壳的自动更新读同一份 `latest.yml`，因此它也跟着活了。
+#   **注意 tag 必须是新的**：`v0.7.0` / `v0.7.1` 早已在远端（发版链断掉之前打的），
+#   `git push origin v0.7.1` 是"Everything up-to-date"、不会触发 workflow。第一次走这条路
+#   要先跑 `scripts/tools/bump_version.py` 升到 0.7.2（或更高）再推新 tag。
+# - **手动 dispatch**（`build_windows=true`）：`--publish never`，只产 artifact —— 试打不污染
+#   Release 列表。两条路都保留 `upload-artifact` 兜底（Release 传失败也能从 artifact 拿包）。
 #
-# 修法不是"把子模块塞进公开仓"（那是把私有的通用层泄出去），而是按用户定过的口径落地：
-# **项目不再吸收通用层更新**，通用 runner 从本机 `dev-skills/` 直接调用。于是本文件
-# **自包含、零子模块、零 gate.py**：
+# 为什么没有恢复 0eb46f6b 删掉的那份 `release.yml`（342 行）：它带子模块与 ghcr 镜像，而本仓
+# 早就**零子模块**（见下）、容器也随公网形态退役。今天需要的只有「打一个 Windows 包、传上
+# Release」，一个文件一个 job 就够 —— 再加第二条臂只是同一个东西的第二个家。
+#
+# 下面这段历史留着，因为它解释了本文件为什么**自包含、零 gate.py**：
+#
+# **2026-11-24 起那套 push 触发的 workflow 一次都没真正跑成过。** 根因不在 YAML：`.gitmodules`
+# 指着私有 `dev-skills`，而本仓是**公开仓** —— `actions/checkout` 无权克隆子模块，`changes`
+# job 6 秒红，依赖它的 `gate` / `frontend` / `windows-test` / `windows-release` 全部 skipped。
+# 35 连败、零次绿。修法不是"把子模块塞进公开仓"（那是把私有的通用层泄出去），而是按用户定过
+# 的口径落地：**项目不再吸收通用层更新**，通用 runner 从本机 `dev-skills/` 直接调用。
 #
 # - 门禁（ruff / mypy / pytest / consistency / 契约 / parity / 依赖审计 / 密钥扫描 …）由
 #   `dev-skills/scripts/gate.py --manifest gate-manifest.json` 在本机跑，快档日常、`--full`
 #   提交前与发布前 —— 本地跑比 runner 快、还能拿到真 OCR / 真 ADB / 真 Windows 分支。
+#   所以**远端仍然不替你把关**：普通 push 不触发这里，只有 tag 与手动点按钮才跑。
 # - 前端（tsc / eslint / vitest / dist 同步 / 壳的四条判据）同理，本机 full 档全覆盖。
-# - 这条臂只做本机**做不了**的那一件：在干净的 Windows runner 上从零装依赖、打包、核对产物。
-#   本机打一发要两小时且会污染工作树，runner 上是一次性的。
+# - 这条臂只做本机**做不了**的那一件：从零装依赖、打包、核对产物、上传。本机打一发要两小时
+#   且会污染工作树，runner 上是一次性的。
 #
 # 用户 2026-12-26 的原话：「冗余、过时的钩子和 CI、测试都删了」。删掉的部分不是"不重要"，
 # 是**已经在本地逐字覆盖**的部分 —— 留着只会每天烧一遍 runner 分钟，然后在 skipped 里躺着。
+#
+# **不做代码签名**（明确决定，不是遗漏）：证书与时间戳服务的成本，跟"这台机器上装一次"的
+# 收益不对等。代价是用户第一次跑安装包会撞 SmartScreen「未知发布者」，点「更多信息 → 仍要
+# 运行」即可；自动更新那条路的完整性由 electron-updater 校验 `latest.yml` 里的 sha512，
+# 与 Authenticode 是两回事，缺签名不影响它。
 
 on:
-  # 只手动触发。没有 push / PR / schedule：push 上跑的那几条臂今天全是 skipped 或恒红，
-  # 而它们的判据在本地 `--full` 里一格不少。paths-ignore / concurrency 随 push 一起删。
+  # 推 tag 即发版 —— 唯一那条发布路。
+  push:
+    tags:
+      - "v*"
+  # 手动点按钮试打一发：只产 artifact，不建 Release（理由见上）。
+  # 普通 push / PR / schedule 都不触发：那几条臂今天全是 skipped 或恒红，而它们的判据在
+  # 本地 `--full` 里一格不少。paths-ignore / concurrency 随 push 一起删。
   workflow_dispatch:
     inputs:
       build_windows:
-        description: "打一发 Windows 安装包（产物进 artifact，不装进任何机器）"
+        description: "打一发 Windows 安装包（只进 artifact，不建 Release）"
         type: boolean
         default: true
 
 permissions:
-  contents: read
+  # 建 Release 与上传资产要写权限。仓默认是 read（公开仓的 fork PR 拿不到写），所以这一行
+  # 不是可选的：少了它，`--publish always` 死在 403，而不是"token 缺失"那种更好认的报错。
+  contents: write
 
 env:
   PYTHONIOENCODING: utf-8 # 中文与「▶」在管道输出上会撞 GBK
@@ -41,11 +67,14 @@ env:
 
 jobs:
   installer:
-    name: 发布链（Windows 安装包，只在手动触发时跑）
-    # 手动点名才跑，默认给 true（这个文件今天只剩这一个用途，点它就是要包）。
+    name: 发布链（Windows 安装包：tag 发 Release，手动只产 artifact）
+    # 两种触发都要进：tag push 上没有 `inputs.build_windows`（那是 dispatch 才有的上下文，
+    # 求值成空串，直接写 `if: ${{ inputs.build_windows }}` 会让 tag 那条路**静默跳过整个 job**
+    # —— 症状是 Release 列表里什么都没有，而 workflow 显示绿色）。所以先判事件类型：
+    # tag 一律跑；dispatch 看那个勾。
     # 从前这条挂 `needs: [gate, frontend]`，那两条臂已删 —— 它们守的"dist 是不是旧的"
     # 在本机 full 档的「dist 入库同步」那步守着，而打出来的包要不要用是人的决定。
-    if: ${{ inputs.build_windows }}
+    if: ${{ github.event_name == 'push' || inputs.build_windows }}
     runs-on: windows-latest
     # Windows runner 的分钟按 Linux 的 2× 计费，而产物不参与"CI 绿不绿"—— 它是**待发的那个包**。
     # 预算按各步实测给：装依赖 ≈3 分钟、PyInstaller ≈2~3 分钟（本机实测）、
@@ -106,6 +135,24 @@ jobs:
           if (-not (Test-Path frontend/dist/index.html)) {
             throw "入库的 frontend/dist 不见了 —— ②（build_sidecar）会直接拒绝出产物"
           }
+
+      - name: 版本闸：tag 与 shell/package.json 必须是同一个版本
+        # 安装包文件名里的版本来自 `shell/package.json`，而 Release 的 tag 是推的人手打的。
+        # 两者不一致的症状最难查：包**打出来了**、Release **也建了**、自动更新还**照常工作**
+        # —— 只是那台机器装完报的版本号跟 tag 对不上，且 feed 里的 "latest" 其实是旧号
+        # （electron-updater 比 version 大小，同名 tag 复推会把它判成"已是最新"而不更新）。
+        # 所以这一闸排在打包**之前**：号不对就一分钟内红，不烧十几分钟再出一个发错的包。
+        # 手动 dispatch 没有 tag，这一步整步跳过 —— 试打不受影响。
+        if: ${{ github.event_name == 'push' }}
+        shell: pwsh
+        run: |
+          $pkg = (Get-Content shell/package.json -Raw | ConvertFrom-Json).version
+          $tag = "${{ github.ref_name }}"
+          $want = $tag -replace '^v', ''
+          if ($pkg -ne $want) {
+            throw "tag $tag 与 shell/package.json 的 version=$pkg 对不上 —— 安装包文件名会带着 $pkg 出去，而这个 Release 挂在 $tag 上。先跑 scripts\tools\bump_version.py 把四处版本一起改到 $want，再重打 tag。"
+          }
+          Write-Host "版本闸过：tag $tag == shell/package.json $pkg"
 
       - name: 打随包后端（②）
         run: python scripts/build_sidecar.py
@@ -168,16 +215,33 @@ jobs:
         working-directory: shell
         # 两条命令之间**逐条查退出码**（pwsh 里 `a; b` 只认最后一条的返回码，于是 `npm ci`
         # 失败被后面那条盖掉，报出来是"electron-builder 找不到目录"这种指错地方的红）。
-        # `--publish never`：加了 publish 段之后 electron-builder 在 CI 上会**当场尝试上传
-        # Release**，而这条 job 没有 GH_TOKEN —— 死法：`GitHubPublisher: token is not set`。
-        # 这里**只产 artifact、不建 Release**：本仓单机自用、不发版，要升级就在本机重打一次、
-        # 重装一次（存量 feed 停在 v0.7.1，不再更新）。
+        #
+        # `--publish` 按触发走，**一种机制两档用法**（不另写 `gh release create` —— 两套上传
+        # 就是同一件事的两个家，迟早一边忘了改）：
+        #   tag push   → `always`：electron-builder 按 `electron-builder.yml` 的 publish 段
+        #                （provider: github, owner/repo）建 Release 并上传 exe + latest.yml
+        #                + blockmap。tag 名由它自己拼（`v` 前缀 + `shell/package.json` 的
+        #                version），不是读 `github.ref_name` —— 版本闸那一步就是为这个而设。
+        #                Release 类型由 yml 里的 `releaseType: release` 决定（默认是 draft，
+        #                draft 对未登录访客不可见，等于没发），别在这里另加 `--config.*`。
+        #   dispatch   → `never`：试打不污染 Release 列表。
+        # `GH_TOKEN` 只在 always 那条路上需要（publish 段一在，electron-builder 就会去拿
+        # token；缺了它死法明确：`GitHubPublisher: token is not set`）。用 `secrets.GITHUB_TOKEN`
+        # 就够：它由 Actions 自动注入、作用域是本仓、job 一结束就失效，**不需要建任何 secret**。
+        # 不按触发条件设成空串：`publish=never` 那条路根本不碰 publisher，多一个条件表达式
+        # 只会多一处要跟着 `if:` 一起改的地方。
         # 读 PublishManager.js 核实过 never 不砍清单：latest.yml 与包内 app-update.yml 的产出
         # 都不看 isPublish，只看 publish 配置在不在。
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { throw "npm ci 失败（exit=$LASTEXITCODE）—— 后面那步不该跑" }
-          npm run package -- --publish never
+          if ("${{ github.event_name }}" -eq "push") {
+            npm run package -- --publish always
+          } else {
+            npm run package -- --publish never
+          }
           if ($LASTEXITCODE -ne 0) { throw "electron-builder 失败（exit=$LASTEXITCODE）" }
 
       - name: 产物核对并上传
@@ -208,7 +272,8 @@ jobs:
           Write-Host "安装包 $($files[0].Name) = $mb MB（ocr-worker 与 backend 点名在场，latest.yml 在场）"
 
       # 这条 job **不装进 runner**（装完还要起壳窗看健康，那是本机 install_package.ps1 的活，
-      # 规矩见 docs/开发流程.md）。产物进 artifact，人要装就下载它再跑那条脚本。
+      # 规矩见 docs/开发流程.md）。产物进 artifact 是**兜底**：tag 那条路上 Release 才是主分发
+      # 口（别的机器从 Release 下载），artifact 只在"Release 那一步红了"时还能拿到同一个包。
       - uses: actions/upload-artifact@v5
         with:
           name: rolecard-agent-installer

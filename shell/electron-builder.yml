@@ -15,14 +15,27 @@ copyright: ""
 # provider: github 时它去 <owner>/<repo> 的 Releases 找 latest.yml。
 # 这一行同时让 `npm run package` 在 shell/release/ 里**产出** latest.yml（元数据清单），
 # 缺 latest.yml 的症状是"检查更新永远报找不到更新"而不报错 —— 与 B1 那族"静默失效的防线"
-# 同一个形状。2026-12-23 起本仓单机自用、不发版（tag 发布链已删），这段保留只为让包内
-# 产物形状与更新链代码继续成立：自动更新恒报「已是最新」，要升级就重新装一次。
+# 同一个形状。2026-12-25 起发布链回来了（推 `v*` tag 触发 ci.yml 的 `--publish always`）：
+# electron-builder 用这一段建 Release，把安装包与 latest.yml 传上去 —— 于是"从 GitHub Release
+# 下载安装包装到另一台机器"和"壳里点检查更新"走的是同一个事实面，不需要第二处配置。
+# 手动 dispatch 那条路用 `--publish never`，同一段配置照旧只产清单不上传。
 # owner/repo 与 UPDATE_REPO（config.py）指的是同一个仓库；两处形状不同（yml 要拆开写），
 # 一致性由门禁的 version/single-source 家族看着 —— 见 scripts/consistency 里的 update feed 断言。
 publish:
   provider: github
   owner: HCX0426
   repo: rolecard-agent
+  # 必须是 release，不能留默认值。electron-builder 的默认 releaseType 是 **draft**
+  # （scheme.json 里写明 "By default draft release will be created"）：draft 的 Release
+  # 在 Releases 页面对**未登录的人不可见**、API 列表里也只有带 token 才看得到 ——
+  # 症状正是"workflow 绿了、上传日志也全绿，但另一台机器打开 Releases 页什么都下不到"。
+  # 这不是可调项，是这条发布路的成败所在。
+  releaseType: release
+  # 必须是 release，不能留默认值。electron-builder 的默认 releaseType 是 **draft**
+  # （scheme.json 里写明 "By default draft release will be created"）：draft 的 Release
+  # 在 Releases 页面对**未登录的人不可见**、API 列表里也只有带 token 才看得到 ——
+  # 症状正是"workflow 绿了、上传日志也全绿，但另一台机器打开 Releases 页什么都下不到"。
+  # 这不是可调项，是这条发布路的成败所在。
 
 directories:
   output: release
