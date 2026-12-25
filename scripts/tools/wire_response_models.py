@@ -43,10 +43,12 @@ WIRING: dict[str, tuple[str, str]] = {
     "/api/rag/metrics": ("RagMetricsView", "console.py"),
     "/api/reachouts": ("ReachoutsView", "reachouts.py"),
     "/api/sessions": ("SessionsView", "sessions.py"),
-    "/api/settings/memory": ("SettingsMemoryView", "settings.py"),
-    "/api/settings/model-providers": ("ModelProvidersView", "settings.py"),
-    "/api/settings/models": ("ModelSettingsView", "settings.py"),
-    "/api/settings/runtime": ("RuntimeSettingsView", "settings.py"),
+    # settings 组按职责拆成四个模块（2026-12-25），`settings.py` 只剩聚合壳；
+    # 接线要指到**端点真正住的文件**，否则这个工具改不到它。
+    "/api/settings/memory": ("SettingsMemoryView", "settings_memory.py"),
+    "/api/settings/model-providers": ("ModelProvidersView", "settings_models.py"),
+    "/api/settings/models": ("ModelSettingsView", "settings_models.py"),
+    "/api/settings/runtime": ("RuntimeSettingsView", "settings_runtime.py"),
     "/api/shell-release": ("ShellReleaseView", "shell_release.py"),
     "/api/update-check": ("UpdateCheckView", "shell_release.py"),
     "/api/sync/inventory": ("SyncInventoryView", "sync.py"),

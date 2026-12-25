@@ -11,7 +11,7 @@
   `:465` `effective_settings` 交给 `assembler.build_graph`。
 - 运行期合成：`core/assembler.py:217`（每轮图重建时调 `effective_settings`）。
 - 迁移：`core/storage/migrations.py:37` 的 `shape.model_backend_provider_layers` 步骤调 `migrate_to_provider_layers`。
-- HTTP：`api/routers/settings.py`（读写主入口）、`api/routers/services.py`（服务端点页签）、`api/routers/sync.py`、
+- HTTP：`api/routers/settings_models.py`（读写主入口）、`api/routers/services.py`（服务端点页签）、`api/routers/sync.py`、
   `api/routers/sessions.py`、`api/routers/local_service.py`、`api/deps.py:155`（`AppContext.model_settings`）。
 - 探测：`core/probes/model_probe.py`、`core/probes/service_probe.py`、`core/telemetry/probes.py`（都只用 `client_style` 这类规则函数）。
 

@@ -1,7 +1,7 @@
-"""路由分包：把 `main.py` 曾经内联的端点按职责拆成 16 个 router 模块（各导出一个 `router`）。
+"""路由分包：把 `main.py` 曾经内联的端点按职责拆成 16 组 router（各导出一个 `router`）。
 
 分组原则按"谁会一起改"而不是按 URL 前缀：
-  roles / settings / services / mcp / workspace / approvals —— 管理面配置
+  roles / settings（四个子模块 + 聚合壳）/ services / mcp / workspace / approvals —— 管理面配置
   sessions / chat 相关 —— 会话与对话（含上传，因为上传是"往会话里塞东西"）
   domains —— 域注册表与通用记录通路（`/api/domains/{id}/records`，原 `records` 组已并入）
   console / health / local_service / sync / reachouts / pets / appearance / shell_release

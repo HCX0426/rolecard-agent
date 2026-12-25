@@ -979,8 +979,9 @@ def get_session_messages(
     }
 
 
-# PromptEnhanceBody / enhance_prompt 搬去了 `api/routers/settings.py`（2026-10-24 冗余
-# 清单：它是无状态的模型工具调用，与"会话"毫无关系 —— 长在这里是杂物间的开始）。
+# PromptEnhanceBody / enhance_prompt 搬去了 `api/routers/settings_probes.py`（2026-10-24 冗余
+# 清单：它是无状态的模型工具调用，与"会话"毫无关系 —— 长在这里是杂物间的开始；
+# 2026-12-25 设置组拆模块后它落在"问一次端点"那一组）。
 
 
 @router.get(

@@ -40,7 +40,7 @@ class FieldSpec:
 
     **展示元数据住这里（单注册表）**：`label` / `note` / `group` / `show` 与
     `kind == "ro"` 让「运行环境」页的分组与行**由注册表派生**。从前页面的行清单在
-    `api/routers/settings.py` 手抄了第三遍（字段、env 键、分组标签各一份），新增一个
+    `api/routers/settings_runtime.py` 手抄了第三遍（字段、env 键、分组标签各一份），新增一个
     配置项要改三处、漏改哪一处都只表现为"页面缺一行"而没有任何信号。
 
     * `kind == "ro"` = 只读展示行（随进程构建，改了要重启）：进注册表只为让视图有据可派；
