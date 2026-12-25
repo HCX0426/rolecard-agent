@@ -17,7 +17,7 @@
 
 跑法：
     .venv\\Scripts\\python.exe scripts/check_root_purity.py            # 默认查安装根
-    .venv\\Scripts\\python.exe scripts/check_root_purity.py --root D:\\别的根
+    .venv\\Scripts\\python.exe scripts/check_root_purity.py --root <别的根>
 """
 
 from __future__ import annotations

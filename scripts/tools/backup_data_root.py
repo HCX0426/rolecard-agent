@@ -11,7 +11,7 @@ zip 含 API key 的敏感物警示 R1031-23）都写在 core 的模块 docstring
     .venv\\Scripts\\python.exe scripts\\tools\\backup_data_root.py --dest build
     # 还原（R1031-15 的另一半：备份是可消费的）—— 目标必须是空目录/不存在
     .venv\\Scripts\\python.exe scripts\\tools\\backup_data_root.py \\
-        --restore build/backup-liveroot-xxx.zip --into D:\\rc-new
+        --restore build/backup-liveroot-xxx.zip --into <新数据根>
 
 幂等：备份每次落一个新时间戳的 zip（不覆盖旧备份）。
 """
