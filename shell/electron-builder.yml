@@ -31,11 +31,6 @@ publish:
   # 症状正是"workflow 绿了、上传日志也全绿，但另一台机器打开 Releases 页什么都下不到"。
   # 这不是可调项，是这条发布路的成败所在。
   releaseType: release
-  # 必须是 release，不能留默认值。electron-builder 的默认 releaseType 是 **draft**
-  # （scheme.json 里写明 "By default draft release will be created"）：draft 的 Release
-  # 在 Releases 页面对**未登录的人不可见**、API 列表里也只有带 token 才看得到 ——
-  # 症状正是"workflow 绿了、上传日志也全绿，但另一台机器打开 Releases 页什么都下不到"。
-  # 这不是可调项，是这条发布路的成败所在。
 
 directories:
   output: release
