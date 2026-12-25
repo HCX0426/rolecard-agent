@@ -50,6 +50,11 @@ class _ForwardingModule(types.ModuleType):
     命名空间** —— 只改 `checks`（聚合面）或只改 `.core`（对象持有者），`check_app_icon_frames`
     读到的仍是它自己模块里那个旧 `ROOT`。所以：凡是名字出现在这些模块里的，逐个写过去；
     一个都没有才落在本模块（main/CHECKS 等自己的名字）。
+
+    `runtime` 那一族又往下按主题分了一层（`consistency.runtime.{single_source,ui,gate_io,
+    project}`）：**真正读 `ROOT` 的是子包里的模块**，`checks_runtime` 现在只是再导出薄壳、
+    自己并不持有 `ROOT`。所以列表里要连子模块一起写 —— 少写一个，替身就打不到那一侧，
+    `test_app_icon_corners.py` 会假绿（它断言"白底那一版必须判红"，打不到就永远判绿）。
     """
 
     def _targets(self) -> list:
@@ -65,6 +70,13 @@ class _ForwardingModule(types.ModuleType):
             "checks_install",
             "checks_meta",
             "checks_runtime",
+            "runtime",
+            "runtime._ast",
+            "runtime._shared",
+            "runtime.gate_io",
+            "runtime.project",
+            "runtime.single_source",
+            "runtime.ui",
             "checks_storage",
         ):
             try:

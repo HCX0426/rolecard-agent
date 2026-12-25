@@ -44,9 +44,16 @@ def _src(rel: str) -> str:
 
 
 def test_一致性尺子的扫描集合也锁形状() -> None:
-    src = _src("scripts/consistency/checks_runtime.py")
-    assert '"core.quotepath=false"' in src, (
-        "checks_runtime 的 ls-files 没锁形状：中文命名的 .py/.toml 会静默不进扫描集合"
+    # 扫整包而不是单个文件：这条字面量已经随 check 搬过一次家（checks_runtime →
+    # runtime/single_source），钉死路径只会让下次搬家再来改一次测试。
+    hits = [
+        path.relative_to(ROOT).as_posix()
+        for path in sorted((ROOT / "scripts/consistency").rglob("*.py"))
+        if '"core.quotepath=false"' in path.read_text(encoding="utf-8")
+    ]
+    assert hits, (
+        "scripts/consistency 里没有 `core.quotepath=false` 了："
+        "中文命名的 .py/.toml 会静默不进扫描集合"
     )
 
 
