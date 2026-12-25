@@ -115,7 +115,7 @@ python -m venv .venv
 - **一致性核查**：`scripts/check_consistency.py` 跑一组自定义断言（判据表在
   `scripts/consistency/registry.py` 的 `CHECKS`，条数以它输出的 `assertions:` 行为准 ——
   一个判据函数可以出多条断言，别把函数数当条数），
-  每次 push（CI）+ 阶段末门禁快档（退出码可用于 CI）。它守的是「文档与代码不同步」这件事本身：
+  阶段末门禁快档（普通 push 不触发 CI）。它守的是「文档与代码不同步」这件事本身：
   文档链接可达、版本号四处一致、读数不进散文、依赖方向不倒挂、能力矩阵与实际路由对得上。
 - **依赖方向**：`import-linter` 机器校验分层不被绕过。`core/` 内不出现任何领域专有名词，
   这条同样由断言盯着，不是靠 code review 的自觉。
