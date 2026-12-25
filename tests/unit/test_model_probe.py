@@ -134,6 +134,18 @@ def test_list_models_cloud_sends_bearer(calls: Any) -> None:
     assert calls.gets[0][1] == {"Authorization": "Bearer sk-shared"}
 
 
+def test_route_group_ids_pass_through_verbatim(calls: Any) -> None:
+    """`group/<id>` 是网关的路由组，**整个字符串就是 model id**，原样发。
+
+    别给它加前缀校验、别剥成 `<id>`、也别按组名推「免费」——「免费」是网关侧的
+    provider/账号选择策略，组名怎么起属用户配置。将来有人在这条链上加个
+    `startswith("group/")` 分支，这条用例就是那道回归闸。
+    """
+    calls.replies = {"/models": {"data": [{"id": "group/fast"}, {"id": "gpt-x"}]}}
+    names, error = list_models(_cloud())
+    assert names == ["group/fast", "gpt-x"] and error == ""
+
+
 def test_list_models_reports_failure_as_text(calls: Any) -> None:
     calls.replies = {"/models": _Response({"detail": "bad key"}, status_code=401)}
     names, error = list_models(_cloud())
