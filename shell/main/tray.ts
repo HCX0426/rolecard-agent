@@ -4,11 +4,11 @@
  * 「关闭控制台」= 隐藏而不是退出（桌宠与后端继续活着）—— 这是一只宠物，
  * 关掉窗口不该让它消失；真要退出走托盘的「退出」，那条路会回收后端进程。
  */
-import { Menu, MenuItem, Tray, app, nativeImage, type MenuItemConstructorOptions } from "electron";
+import { Menu, MenuItem, Tray, app, nativeImage, shell, type MenuItemConstructorOptions } from "electron";
 import path from "node:path";
 
 import type { PetPrefs } from "./state";
-import type { Updater } from "./updater";
+import { updaterPrefsPath, type Updater } from "./updater";
 
 const ICON = path.join(__dirname, "..", "..", "build", "icon.ico");
 
@@ -250,7 +250,9 @@ function updateMenuItems(
   // 自动更新的三档开关（用户 2026-10-14 要的）。做成**逐级放开**而不是一个总开关，
   // 理由写在 updater.ts 的 UpdaterPrefs 注释里：检查/下载/装 三件事的打扰程度差着量级，
   // 一个开关管三件等于"允许开机查一下"顺手买下"它会自己重启我的程序"。
-  const prefs = updater.prefs();
+  // 每次展开菜单都从磁盘重读：镜像是手改 `updater-prefs.json` 的（见下面「改镜像」那条），
+  // 不重读的话改完得重启才生效。菜单每次展开都重建模板，所以这里就是"展开"这个时机。
+  const prefs = updater.reloadPrefs();
   const toggle = (label: string, key: "checkOnStartup" | "autoDownload" | "autoInstallOnQuit"): MenuItemConstructorOptions => ({
     label,
     type: "checkbox",
@@ -311,6 +313,38 @@ function updateMenuItems(
           },
         }),
       ),
+      new MenuItem({ type: "separator" }),
+      // 下载镜像（用户 2026-12-27 要的，对齐 magpie 的 `update mirror <prefix>`）。
+      // 托盘菜单承载不了 URL 输入（`type:"input"` 只在 macOS 有效，且菜单一收就丢），
+      // 也没有 `dialog.showInputBox` 这种 API（那是 vscode 的）。所以给两步：
+      //   ①「直连 GitHub」一键回到默认（覆盖绝大多数切换场景：镜像挂了要退回）；
+      //   ②「改镜像…」打开 `updater-prefs.json`，用户改完 `mirror` 键后从子菜单重选
+      //     一次（菜单打开时才重读偏好，`refresh()` 就是这么来的）。
+      // 不在托盘里做编辑弹窗，是为了不引一个只为这条 URL 存在的模态组件。
+      new MenuItem({ label: `下载镜像：${prefs.mirror === "" ? "直连 GitHub" : prefs.mirror}`, enabled: false }),
+      {
+        label: "直连 GitHub",
+        type: "radio",
+        checked: prefs.mirror === "",
+        click: () => {
+          updater.setPrefs({ mirror: "" });
+          refresh();
+          announceSetting("下载镜像", "直连");
+        },
+      },
+      {
+        label: "改镜像（打开偏好文件）…",
+        click: () => {
+          // 文件可能还没被写过（用户从没改过偏好）：先落一次盘，否则打开的是一条空路径。
+          updater.setPrefs({});
+          // 打不开只是没帮上忙，不打断（与偏好读写同一条：坏文件不该拦住启动）。
+          // 用 `shell.openPath`（系统默认程序）而不是 `openExternal("file://…")`：
+          // 后者要 URL 编码，带空格的用户名目录会打不开。
+          void shell.openPath(updaterPrefsPath()).then((error) => {
+            if (error !== "") announceSetting("打开更新偏好失败", error);
+          });
+        },
+      },
     ]),
   });
   return items;

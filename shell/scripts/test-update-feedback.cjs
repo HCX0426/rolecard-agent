@@ -18,6 +18,8 @@ const {
   failureTitle,
   isCheckTerminal,
   normalizeCheckInterval,
+  normalizeMirror,
+  mirrorFeed,
   shouldAutoDownload,
   shouldHandoffQuitToInstall,
   UPDATE_CHECK_INTERVALS,
@@ -222,6 +224,39 @@ check("自动下载节流：开关关着 / 已下载好 ⇒ 一下都不下", ()
     shouldAutoDownload({ autoDownload: true, alreadyReady: true, lastDownloadAt: null, now }),
     false,
   );
+});
+
+check("下载镜像：只收 http(s) 且能解析，尾部斜杠去掉", () => {
+  assert.equal(normalizeMirror("https://mirror.example.com/rolecard/"), "https://mirror.example.com/rolecard");
+  assert.equal(normalizeMirror("  http://10.0.0.2:8080/u/  "), "http://10.0.0.2:8080/u");
+  assert.equal(normalizeMirror("https://mirror.example.com"), "https://mirror.example.com");
+});
+
+check("下载镜像：坏值一律回空串（= 直连），坏偏好不许让更新彻底不可用", () => {
+  assert.equal(normalizeMirror(""), "");
+  assert.equal(normalizeMirror("   "), "");
+  assert.equal(normalizeMirror(42), "");
+  assert.equal(normalizeMirror(null), "");
+  assert.equal(normalizeMirror("not a url"), "");
+  assert.equal(normalizeMirror("/relative/path"), "");
+  // file: 会把更新源变成任意本地路径 —— 等于让偏好文件决定装什么。
+  assert.equal(normalizeMirror("file:///C:/tmp/feed"), "");
+  assert.equal(normalizeMirror("ftp://mirror.example.com"), "");
+});
+
+check("下载镜像：空串走 github provider，非空走 generic（不是换 host）", () => {
+  assert.deepEqual(mirrorFeed(""), { provider: "github" });
+  assert.deepEqual(mirrorFeed("https://m.example.com/x"), {
+    provider: "generic",
+    url: "https://m.example.com/x",
+  });
+});
+
+check("下载镜像：清单名与直连同一套（Windows 无平台前缀）", () => {
+  // 镜像要铺的就是 <prefix>/latest.yml + <prefix>/beta.yml，与 GitHubProvider 取的名一致；
+  // 这条钉住 GenericProvider 用的同一个 util.getChannelFilename。
+  assert.equal(getChannelFilename("latest"), "latest.yml");
+  assert.equal(getChannelFilename("beta"), "beta.yml");
 });
 
 console.log(`\n更新链判据：${pass}/${pass + fail}${fail ? " 有失败" : ""}`);

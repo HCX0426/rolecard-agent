@@ -167,6 +167,57 @@ export function normalizeCheckInterval(value: unknown): number {
 /** 自动下载的日节流窗口：开着的机器一天最多自己下一次（magpie 同款）。 */
 export const AUTO_DOWNLOAD_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * 下载镜像前缀（magpie 的 `update mirror <prefix>` 同款），空串 = 直连 GitHub。
+ *
+ * 为什么走 GenericProvider 而不是给 GitHubProvider 换个 host：`setFeedURL({provider:"github",
+ * host, protocol})` 看着能覆盖，但 `GitHubProvider.js:26` 的 `computeGithubBasePath` 对任何
+ * 非 github.com 的 host 都会拼出 `/api/v3/repos/<owner>/<repo>/releases/latest`（GitHub
+ * Enterprise 形状），于是镜像必须同时假冒 GitHub Enterprise 的 API 与 Atom feed —— 一个
+ * 只做「转发 Release 资产」的国内镜像根本过不了这一关。
+ *
+ * 换成 GenericProvider 后形状是纯静态的（`GenericProvider.js` 逐行核过）：
+ *   - 清单 = `<prefix>/<channel>.yml`，Windows 无平台后缀（`Provider.js:40` 原话
+ *     "for windows we use channel name without platform specifier"），`channel` 仍由
+ *     `applyPrefs` 映射成 latest/beta —— 与直连那档完全同一套文件名；
+ *   - 安装包 = `<prefix>/` + `latest.yml` 里的 `path`（electron-builder 写进去的就是
+ *     `<artifactName>`，仓根 `electron-builder.yml` 的 `artifactName` 保证它与 Release
+ *     资产同名）→ `newUrlFromBase(path, baseUrl)` 拼成 `<prefix>/<artifactName>`；
+ *   - sha512 仍按清单校验（`Provider.js:127` 起 `resolveFiles` 先拒无校验和的条目）。
+ * 所以镜像只要做到「把 Release 的资产原样铺在一个目录下」就行，不需要会讲 GitHub API。
+ *
+ * 代价如实写：没有 Atom feed 也就没有 Release Notes（`GenericProvider` 不填 releaseName/
+ * releaseNotes）。一个装不上更新的机器要 release notes 没有意义，这条换掉 API 兼容。
+ *
+ * 坏值一律回空串（= 直连）：坏偏好不该让更新彻底不可用，与间隔/通道同一条纪律。
+ */
+export function normalizeMirror(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (trimmed === "") return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return "";
+  }
+  // 只收 http(s)：`file:` 会把更新源变成任意本地路径（等于让偏好文件决定装什么）。
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+  // 去掉尾部斜杠，免得拼出 `//latest.yml`。
+  return trimmed.replace(/\/+$/, "");
+}
+
+/** 镜像下更新器要知道的三件套（拼 feed URL 与日志用）。 */
+export type MirrorFeed = { provider: "generic"; url: string } | { provider: "github" };
+
+/**
+ * 偏好 → `setFeedURL` 的参数。空镜像返回 github（= 用打包时写进 `app-update.yml` 的
+ * owner/repo，与发布链同一个事实面），非空返回 generic。
+ */
+export function mirrorFeed(mirror: string): MirrorFeed {
+  return mirror === "" ? { provider: "github" } : { provider: "generic", url: mirror };
+}
+
 export type AutoDownloadInput = {
   autoDownload: boolean;
   /** 状态机已经拿着下载好的包（`ready`）—— 再下一次只是白耗带宽。 */

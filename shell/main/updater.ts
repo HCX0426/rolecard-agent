@@ -48,6 +48,8 @@ import {
   failureTitle,
   isCheckTerminal,
   normalizeCheckInterval,
+  normalizeMirror,
+  mirrorFeed,
   shouldAutoDownload,
   shouldHandoffQuitToInstall,
   type ManualAction,
@@ -89,6 +91,12 @@ export type UpdaterPrefs = {
    * "这中间发的那版"。两者打扰程度一样（都只是只读请求），所以都默认开。
    */
   checkIntervalMinutes: number;
+  /**
+   * 下载镜像前缀（magpie 的 `update mirror <prefix>` 同款），空串 = 直连 GitHub。
+   * 合法值见 `updateFeedback.normalizeMirror`（只收 http(s)），默认空。
+   * 判据与「为什么换 GenericProvider 而不是换 host」都在那个函数上。
+   */
+  mirror: string;
 };
 
 export const UPDATER_PREF_DEFAULTS: UpdaterPrefs = {
@@ -97,9 +105,11 @@ export const UPDATER_PREF_DEFAULTS: UpdaterPrefs = {
   autoInstallOnQuit: false,
   channel: "stable",
   checkIntervalMinutes: 360,
+  mirror: "",
 };
 
-function updaterPrefsFile(): string {
+/** 更新偏好文件路径。导出给托盘用（「改镜像…」那条要把这个文件打开给用户改）。 */
+export function updaterPrefsPath(): string {
   return path.join(app.getPath("userData"), "updater-prefs.json");
 }
 
@@ -136,7 +146,7 @@ function saveLastDownloadAt(stamp: number): void {
 export function loadUpdaterPrefs(): UpdaterPrefs {
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(updaterPrefsFile(), "utf8"));
+    raw = JSON.parse(readFileSync(updaterPrefsPath(), "utf8"));
   } catch {
     return { ...UPDATER_PREF_DEFAULTS };
   }
@@ -152,13 +162,14 @@ export function loadUpdaterPrefs(): UpdaterPrefs {
     autoInstallOnQuit: flag("autoInstallOnQuit"),
     channel,
     checkIntervalMinutes: normalizeCheckInterval(o.checkIntervalMinutes),
+    mirror: normalizeMirror(o.mirror),
   };
 }
 
 function saveUpdaterPrefs(prefs: UpdaterPrefs): void {
   try {
-    mkdirSync(path.dirname(updaterPrefsFile()), { recursive: true });
-    writeFileSync(updaterPrefsFile(), JSON.stringify(prefs), "utf8");
+    mkdirSync(path.dirname(updaterPrefsPath()), { recursive: true });
+    writeFileSync(updaterPrefsPath(), JSON.stringify(prefs), "utf8");
   } catch (error) {
     // 存不下只是下次回到默认，不该打断用户（与窗口位置/桌宠偏好同一句理由）。
     console.warn(`[shell] 更新偏好没存下：${String(error)}`);
@@ -287,6 +298,14 @@ export type Updater = {
   state: () => UpdaterState;
   onStateChange: (listener: (state: UpdaterState) => void) => void;
   prefs: () => UpdaterPrefs;
+  /**
+   * 从磁盘重读偏好并立即生效（托盘每次展开菜单都调一次）。
+   *
+   * 为什么需要：下载镜像是一个 URL，托盘菜单放不下文本输入（见 `tray.ts` 那条注释），
+   * 用户是**手改 `updater-prefs.json`** 的 —— 只写盘不重读的话，改完要重启应用才生效，
+   * 而那正是"配置看着改了、实际空转"的典型形状。挂在菜单展开上，改完再点开菜单就看到新值。
+   */
+  reloadPrefs: () => UpdaterPrefs;
   setPrefs: (patch: Partial<UpdaterPrefs>) => void;
   check: (source?: "startup" | "manual") => void;
   download: () => void;
@@ -378,9 +397,12 @@ export function runPostInstallCleanup(log: (text: string) => void): void {
 
 export function createUpdater(options: UpdaterOptions): Updater {
   let current: UpdaterState = { kind: "idle" };
-  let prefs = loadUpdaterPrefs();
   /** 装正在跑：挡住"退出触发的第二次装"（quitAndInstall 自己会走 quit 链）。 */
   let installing = false;
+  // 偏好提到最前：`applyPrefs` 在 createUpdater 里被调了不止一次（挂定时检查、托盘展开重读），
+  // 而它读的 `prefs` 必须已经在 TDZ 之外。原先它声明在 `applyPrefs()` 那行之前，靠调用
+  // 顺序侥幸；`reloadPrefs` 把这个假设挑明了，索性挪到所有使用者之前。
+  let prefs = loadUpdaterPrefs();
   /**
    * 这一次装是不是**退出触发**的（托盘「重启并更新」直接调 install() 时是 false）。
    *
@@ -467,6 +489,18 @@ export function createUpdater(options: UpdaterOptions): Updater {
     // "Allow fallback to latest.yml"）→ 每次检查必报 ERR_UPDATER_CHANNEL_FILE_NOT_FOUND。
     autoUpdater.channel = prefs.channel === "beta" ? "beta" : "latest";
     autoUpdater.allowPrerelease = prefs.channel === "beta";
+    // 下载镜像：每次 setPrefs 都重设一遍 feed（判据与形状推导见 updateFeedback.normalizeMirror）。
+    // **必须显式回设 github**，不能「镜像清空就什么都不做」—— `setFeedURL` 是替换不是叠加，
+    // 否则用户从镜像切回直连后，这次进程的后续检查还在问旧镜像。
+    // 也**不能**靠 `autoUpdater.setFeedURL` 之外的时机：换 provider 后 electron-updater 不重读
+    // `app-update.yml`，所以这条是唯一入口。
+    const feed = mirrorFeed(prefs.mirror);
+    if (feed.provider === "generic") {
+      autoUpdater.setFeedURL({ provider: "generic", url: feed.url });
+    } else {
+      // 直连：owner/repo 与打包时写进 app-update.yml 的那段同源（electron-builder.yml 的 publish）。
+      autoUpdater.setFeedURL({ provider: "github", owner: "HCX0426", repo: "rolecard-agent" });
+    }
   };
   applyPrefs();
   autoUpdater.logger = null; // 日志走 options.log（shell.log 唯一写入口），不给 updater 另开一份
@@ -620,6 +654,11 @@ export function createUpdater(options: UpdaterOptions): Updater {
     state: () => current,
     onStateChange: (listener) => listeners.push(listener),
     prefs: () => ({ ...prefs }),
+    reloadPrefs: () => {
+      prefs = loadUpdaterPrefs();
+      applyPrefs();
+      return { ...prefs };
+    },
     setPrefs: (patch) => {
       prefs = { ...prefs, ...patch };
       prefs.checkIntervalMinutes = normalizeCheckInterval(prefs.checkIntervalMinutes);
@@ -628,7 +667,8 @@ export function createUpdater(options: UpdaterOptions): Updater {
       rescheduleIfRunning(); // 改间隔当场生效（而不是等旧周期走完）
       options.log(
         `更新偏好：开机检查=${prefs.checkOnStartup} 间隔=${prefs.checkIntervalMinutes}分钟 ` +
-          `自动下载=${prefs.autoDownload} 退出时自动装=${prefs.autoInstallOnQuit} 通道=${prefs.channel}`,
+          `自动下载=${prefs.autoDownload} 退出时自动装=${prefs.autoInstallOnQuit} 通道=${prefs.channel} ` +
+          `镜像=${prefs.mirror === "" ? "直连" : prefs.mirror}`,
       );
     },
     check: (source = "manual") => {
