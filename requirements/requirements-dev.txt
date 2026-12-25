@@ -18,8 +18,7 @@ httpx>=0.27
 # 依赖漏洞扫描（2026-10-04 快照「CI 无 pip-audit」那一格）：跑法
 # `python scripts/tools/audit_deps.py`（扫当前环境，对照 dependency-audit-allowlist.json）。
 # 刻意**不是**一条用例：它要出网问 OSV，而本仓铁律是测试全离线。2026-10-07 锁文件落地后
-# 接成过 **CI 红线**：清单 gate-manifest.json 的「依赖审计」步（mode=full，从前 --ci 每次 push
-# 都跑、刻意不列进 ci_skip）。2026-12-25 起 push 不触发 CI，它退回本机 `--full` 的一步。
+# 接成过 **CI 红线**：清单 gate-manifest.json 的「依赖审计」步（mode=full，本机 `--full` 跑）。
 pip-audit>=2.10
 # 桌面打包（PyInstaller，随包后端 sidecar）：从前住 requirements-package.txt，锁文件落地
 # 那一轮收进 dev 族 —— 它是构建工具不是运行树，且 windows 打包臂本来就装着 dev。

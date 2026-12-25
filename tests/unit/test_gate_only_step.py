@@ -66,7 +66,7 @@ def test_hitting_a_step_this_tier_filters_out_is_not_green(tmp_path: Path) -> No
     assert "门禁全过" not in proc.stdout
 
 
-@pytest.mark.parametrize("flags", [(), ("--fast",), ("--full",), ("--ci",)])
+@pytest.mark.parametrize("flags", [(), ("--fast",), ("--full",)])
 def test_真实清单在任何档位都选得出步骤(tmp_path: Path, flags: tuple[str, ...]) -> None:
     """反向对照：守卫不许把正常档位也判成零步。
 

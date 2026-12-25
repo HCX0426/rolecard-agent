@@ -390,12 +390,8 @@ def check_gate_step_lists_aligned() -> None:
     **先断言步骤清单非空**再算缺口；判据走 `json` 而不是正则/AST 扒文本，注释与说明文字
     进不了读数。
 
-    `ci_skip` 这一格**刻意不再单列判据**：它从前是"另一处点名名单"，拼错的名字在那一步
-    其实没跳过 CI；现在它是步骤自己身上的布尔位，写错只可能是 `"true"` 字符串这种
-    **类型错** —— 那正是 `_load_manifest` 每次跑门禁都会拒掉的一类，尺子再钉一遍只是
-    同一句断言换个主人。数量的"有没有真进 CI"从前另由 `test_ci_deadline_layers.py`
-    按 ci.yml 实读；那份 ci.yml 已于 2026-12-25 瘦成一条手动打包臂、那个测试同批删除，
-    所以**这里只剩"清单自身完整"这一半**。
+    清单自身完整就是这一格的全部判据：name 唯一 / mode / 开关类型由 runner 每次跑门禁时校验，
+    这里不抄第二遍。本仓 CI 只剩 tag 打包臂、不跑门禁，也不再声明 `ci_skip`。
     """
     manifest = ROOT / "gate-manifest.json"
     offenders: list[str] = []
@@ -429,13 +425,12 @@ def check_gate_step_lists_aligned() -> None:
             elif not isinstance(step["timeout"], (int, float)) or isinstance(step["timeout"], bool):
                 offenders.append(f"步骤「{name}」的 timeout 不是数字：{step['timeout']!r}")
     names = [str(s.get("name", "")) for s in steps]
-    ci_skip_n = sum(1 for s in steps if s.get("ci_skip"))
     out(
         "gate step lists aligned",
         not offenders,
         "; ".join(offenders[:5])
         if offenders
-        else f"{len(names)} 步全带 command 与显式 timeout，其中 {ci_skip_n} 步标了 ci_skip"
+        else f"{len(names)} 步全带 command 与显式 timeout"
         "（name 唯一 / mode / 开关类型由 runner 每次跑门禁时校验，这里不抄第二遍）",
     )
     if offenders:
