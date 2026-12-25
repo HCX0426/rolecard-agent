@@ -321,8 +321,12 @@ def check_update_feed() -> None:
     真的把 latest.yml 产出来（electron-builder.yml 里 nsis 不许被加 `differentialPackage: false`
     那类会关掉清单的开关），且 `ci.yml` 的打包臂要把它打进 artifact。
 
-    2026-12-23 起发布链已删（`release.yml` 不再存在），所以这里只钉"清单能产出来"，
-    不再钉"传进 Release"——上传那一步已经没有了。
+    2026-12-25 起发布链回来了，但**不是** 2026-12-23 删掉的那份 `release.yml`（它带子模块与
+    ghcr，本仓早就零子模块、也没有容器形态了）：tag 触发 `ci.yml` 的那一条臂，
+    `--publish always` 让 electron-builder 自己建 Release。于是这条断言也要补齐另一半 ——
+    从前只钉"清单产得出来"，因为上传那一步不存在；现在钉"上传那一步真的被接上"，
+    否则症状同样是静默的：清单产了、artifact 也传了，而 **Release 里没有它**，
+    消费端的自动更新永远看不到新版本。
     """
     problems: list[str] = []
 
@@ -407,19 +411,39 @@ def check_update_feed() -> None:
     if len(present) > 1:
         problems.append(f"三处 feed 仓库不是同一个：{values}")
 
-    # 发布链已删，只剩一半：latest.yml 要产得出来（yml 不许关掉差量清单）。
+    # 清单要产得出来（yml 不许关掉差量清单）。
     if yml_path.exists():
         yml_text = read_text(yml_path, errors="strict")
         if re.search(r"(?m)^\s*differentialPackage:\s*false", yml_text):
             problems.append("electron-builder.yml 写了 differentialPackage:false，会停掉清单")
+        # electron-builder 的 releaseType 默认是 **draft**（scheme.json 的 GithubOptions 里写着
+        # "By default draft release will be created"）。draft 的 Release 对未登录访客不可见、
+        # API 列表也只在带 token 时看得到 —— 症状是 workflow 绿、上传日志全绿，而另一台机器
+        # 打开 Releases 页什么都下不到。这条路的成败就在这一行，所以钉死它。
+        if not re.search(r"(?m)^\s{2}releaseType:\s*release\s*$", yml_text):
+            problems.append(
+                "electron-builder.yml 的 publish 段没写 `releaseType: release`："
+                "默认是 draft，Release 建了但访客看不见"
+            )
     # 2026-11-04 收编（见 check_updater_channel_feed_wiring 注）：「文本出现 latest.yml」能被
-    # 注释喂绿，所以钉的是产清单那行本身。2026-12-23 起本仓单机自用不发版，ci.yml 是唯一
-    # 发布臂（release.yml 已删），闸行退化为「清单仍被产出」——更新链代码保留，只是恒无新版本。
-    # 2026-12-25 起那份 ci.yml 只剩一条手动打包臂：本行仍在，但**只有你点按钮打包时才被真跑一次**，
-    # 所以它是"清单还产得出来"的最后一个哨兵，不是每次提交的闸。
+    # 注释喂绿，所以钉的是产清单那行本身。2026-12-25 起 ci.yml 是唯一发布臂，两条触发路：
+    # 推 `v*` tag（`--publish always`，建 Release 并上传）与手动 dispatch（`--publish never`，
+    # 只产 artifact）。这三行钉的正是那条 tag 路的三块骨头：
+    #   ① 触发器里有 push.tags —— 少了它，推送 tag 什么都不会发生；
+    #   ② `--publish always` —— 少了它，包只进 artifact，Release 列表永远空着；
+    #   ③ `contents: write` —— 少了它，上传死在 403 而不是"token 缺失"那种更好认的红。
+    # 三条都只判"字在不在"，但每一条单独缺都会让发布链**静默半死**，所以值得各占一行。
     ci_text = read_text((ROOT / ".github" / "workflows" / "ci.yml"), errors="strict")
     if "latest.yml" not in ci_text:
         problems.append("ci.yml 缺「latest.yml」：feed 清单没人产，检查更新会静默失灵")
+    if not re.search(r"(?m)^\s+push:\s*$", ci_text) or not re.search(
+        r"(?m)^\s+-\s*['\"]?v\*", ci_text
+    ):
+        problems.append("ci.yml 的 on: 里没有 push.tags v*：推 tag 不触发打包，Release 永远空着")
+    if "--publish always" not in ci_text:
+        problems.append("ci.yml 没有 `--publish always`：包只进 artifact，Release 列表不增")
+    if not re.search(r"(?m)^permissions:\s*\n(?:\s*#.*\n)*\s+contents:\s*write\s*$", ci_text):
+        problems.append("ci.yml 缺 `permissions: contents: write`：建 Release 缺了死在 403")
 
     # 壳的依赖：electron-updater 必须在 shell/package.json 的 dependencies（不是 devDependencies
     # —— 它是运行期 require 的，打进 asar 的那份靠它）。
@@ -434,7 +458,10 @@ def check_update_feed() -> None:
         not problems,
         "; ".join(problems)
         if problems
-        else f"三处 feed 同指 {cfg_repo}｜latest.yml 由 ci.yml 点名｜updater 在 dependencies",
+        else (
+            f"三处 feed 同指 {cfg_repo}｜latest.yml 由 ci.yml 产出并在 tag 上发布"
+            "｜updater 在 dependencies"
+        ),
     )
     if problems:
         fails.append(f"update feed out of sync: {problems}")
@@ -444,8 +471,9 @@ def check_changelog() -> None:
     """当前版本必须在 `CHANGELOG.md` 里有一节 —— "tag 与 CHANGELOG 节共存"的本地代理。
 
     2026-10-04 快照「版本四处手抄、无 CHANGELOG」那一格的验收是"bump 0.4.0 后四处一致
-    门禁绿；tag 与 CHANGELOG 节共存"。tag 那一半归发布链（本机既没有 tag 也没有可推的
-    远端），能在门禁里判的是另一半：**改了号就得有那一节**。没有这条尺子，
+    门禁绿；tag 与 CHANGELOG 节共存"。tag 那一半归发布链（2026-12-25 起推 `v*` tag 触发
+    `ci.yml` 发 Release；这条尺子不查 git 里有没有 tag —— 门禁要能在没克隆完整历史的
+    环境里跑），能在门禁里判的是另一半：**改了号就得有那一节**。没有这条尺子，
     `bump_version.py` 生成的草稿只是"好心"，而好心拦不住"只改号、不写变更史" ——
     847 条提交零变更史就是这么长出来的。
 
