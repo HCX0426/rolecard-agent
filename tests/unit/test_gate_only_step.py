@@ -26,11 +26,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.unit.conftest import run_gate
+from tests.unit.conftest import run_gate, skip_without_gate
 
 ROOT = Path(__file__).resolve().parents[2]
 GATE = ROOT / "dev-skills" / "scripts" / "gate.py"
 PY = sys.executable
+pytestmark = skip_without_gate
 
 
 def test_a_typo_in_step_is_a_loud_failure_not_green(tmp_path: Path) -> None:

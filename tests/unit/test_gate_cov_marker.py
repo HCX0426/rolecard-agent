@@ -29,8 +29,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.conftest import skip_without_gate
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "dev-skills" / "scripts" / "gate.py"
+pytestmark = skip_without_gate
 
 
 def _load():
@@ -43,7 +46,7 @@ def _load():
     return module
 
 
-gate = _load()
+gate = _load() if SCRIPT.is_file() else None
 
 
 def _cfg(**over: object) -> dict:

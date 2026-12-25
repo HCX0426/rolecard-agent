@@ -31,8 +31,11 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.conftest import skip_without_gate
+
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "gate-manifest.json"
+pytestmark = skip_without_gate
 
 
 def _load_gate():

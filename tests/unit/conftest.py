@@ -18,8 +18,14 @@ import pathlib
 import subprocess
 import sys
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GATE = ROOT / "dev-skills" / "scripts" / "gate.py"
+skip_without_gate = pytest.mark.skipif(
+    not GATE.is_file(),
+    reason="dev-skills 子模块未检出（公开仓 CI 不拉私有子模块）",
+)
 
 
 def run_gate(tmp_path: pathlib.Path, steps: list[dict], *flags: str) -> subprocess.CompletedProcess:

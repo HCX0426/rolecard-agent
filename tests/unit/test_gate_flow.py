@@ -33,10 +33,11 @@ from __future__ import annotations
 import pathlib
 import sys
 
-from tests.unit.conftest import run_gate
+from tests.unit.conftest import run_gate, skip_without_gate
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PY = sys.executable
+pytestmark = skip_without_gate
 
 
 def _script(tmp_path: pathlib.Path, name: str, body: str) -> str:
