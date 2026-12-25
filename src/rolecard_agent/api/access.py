@@ -35,7 +35,7 @@ PUBLIC = "public"
 USER = "user"
 OPERATOR = "operator"
 
-#: 必须免鉴权的探活端点（容器 healthcheck / 反代；也在默认 `AUTH_EXEMPT_PATHS` 里）。
+#: 必须免鉴权的探活端点（桌面壳与启动看门狗要探；也在默认 `AUTH_EXEMPT_PATHS` 里）。
 PUBLIC_EXACT: tuple[str, ...] = ("/api/health",)
 
 #: 会公开整个端点结构与参数模型的文档路由 —— 它们不在 `/api/` 下，但**不**算 public。

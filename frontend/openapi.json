@@ -7459,7 +7459,7 @@
   },
   "/api/health": {
    "get": {
-    "description": "探活：容器 healthcheck 与反代探活用，**必须免鉴权**（默认在 `AUTH_EXEMPT_PATHS` 里）。\n\n只回状态、当前认证档位、**这份代码是从哪个 commit 打的**，以及这一进程读的\n**数据根**（A-4：两份数据根 + `DATA_ROOT` 搬家并存，\"探活绿但数据不对\"要能从\n这一格直接归因到目录）—— 便于部署后确认\"认证到底开没开\"、\"跑着的是哪一版\"与\n\"读的是哪份数据\"，不含任何凭证信息。\n\n`build` 那一格是 10-01 补的（台账 `R28-56`）：`probe_package_artifact.py` 那三层判据里，\n① 比前端哈希、② 比刚构建的 exe 字节，一次**纯后端**改动会让 ① 一字不差地绿而 ② 在没有\n`build/sidecar` 时比不了 —— 于是\"全绿\"证明不了\"屏幕上的后端是最新那一笔\"。事实烤进产物之后，\n定版只需要问这一个字段。开发态现取 `git rev-parse HEAD` 与工作树脏旗；打不出来说 `unknown`，\n**不猜**（猜出来的相等比红更难查）。",
+    "description": "探活：桌面壳、安装器与启动看门狗用，**必须免鉴权**（默认在 `AUTH_EXEMPT_PATHS` 里）。\n\n只回状态、当前认证档位、**这份代码是从哪个 commit 打的**，以及这一进程读的\n**数据根**（A-4：两份数据根 + `DATA_ROOT` 搬家并存，\"探活绿但数据不对\"要能从\n这一格直接归因到目录）—— 便于部署后确认\"认证到底开没开\"、\"跑着的是哪一版\"与\n\"读的是哪份数据\"，不含任何凭证信息。\n\n`build` 那一格是 10-01 补的（台账 `R28-56`）：`probe_package_artifact.py` 那三层判据里，\n① 比前端哈希、② 比刚构建的 exe 字节，一次**纯后端**改动会让 ① 一字不差地绿而 ② 在没有\n`build/sidecar` 时比不了 —— 于是\"全绿\"证明不了\"屏幕上的后端是最新那一笔\"。事实烤进产物之后，\n定版只需要问这一个字段。开发态现取 `git rev-parse HEAD` 与工作树脏旗；打不出来说 `unknown`，\n**不猜**（猜出来的相等比红更难查）。",
     "operationId": "health_api_health_get",
     "responses": {
      "200": {
@@ -7478,7 +7478,7 @@
   },
   "/api/health/deep": {
    "get": {
-    "description": "真依赖开不开：sqlite `quick_check` / chroma 心跳 / 模型配置存在性。\n\n**红的时候回 503**：编排器与告警只看状态码就能判\"起不来了\"，表照样放在 body 里给人看\n（`status=degraded` 与逐项 detail）。`/api/health` 那条不受影响 —— 它答的是另一个问题\n（进程活着没有），这正是两格分开的理由：chroma 目录坏了，容器**不应该**因此被反复重启。",
+    "description": "真依赖开不开：sqlite `quick_check` / chroma 心跳 / 模型配置存在性。\n\n**红的时候回 503**：桌面壳的看门狗与告警只看状态码就能判\"起不来了\"，表照样放在 body 里给人看\n（`status=degraded` 与逐项 detail）。`/api/health` 那条不受影响 —— 它答的是另一个问题\n（进程活着没有），这正是两格分开的理由：chroma 目录坏了，**不应该**因此被反复重启。",
     "operationId": "health_deep_api_health_deep_get",
     "responses": {
      "200": {

@@ -297,7 +297,7 @@ export interface paths {
         };
         /**
          * Health
-         * @description 探活：容器 healthcheck 与反代探活用，**必须免鉴权**（默认在 `AUTH_EXEMPT_PATHS` 里）。
+         * @description 探活：桌面壳、安装器与启动看门狗用，**必须免鉴权**（默认在 `AUTH_EXEMPT_PATHS` 里）。
          *
          *     只回状态、当前认证档位、**这份代码是从哪个 commit 打的**，以及这一进程读的
          *     **数据根**（A-4：两份数据根 + `DATA_ROOT` 搬家并存，"探活绿但数据不对"要能从
@@ -330,9 +330,9 @@ export interface paths {
          * Health Deep
          * @description 真依赖开不开：sqlite `quick_check` / chroma 心跳 / 模型配置存在性。
          *
-         *     **红的时候回 503**：编排器与告警只看状态码就能判"起不来了"，表照样放在 body 里给人看
+         *     **红的时候回 503**：桌面壳的看门狗与告警只看状态码就能判"起不来了"，表照样放在 body 里给人看
          *     （`status=degraded` 与逐项 detail）。`/api/health` 那条不受影响 —— 它答的是另一个问题
-         *     （进程活着没有），这正是两格分开的理由：chroma 目录坏了，容器**不应该**因此被反复重启。
+         *     （进程活着没有），这正是两格分开的理由：chroma 目录坏了，**不应该**因此被反复重启。
          */
         get: operations["health_deep_api_health_deep_get"];
         put?: never;

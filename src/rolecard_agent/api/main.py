@@ -204,9 +204,10 @@ def create_app(
     实例化真实后端（Ollama 或任意 OpenAI 兼容端点），构造是惰性的，不会在启动时连网。
     """
     env_settings = Settings.from_env()
-    # 公网暴露护栏（P0-3）：非回环地址绑定 + 无鉴权 = 任何人可改配置 / 自批命令 / 浏览全盘。
-    # run_api.py 默认绑 127.0.0.1（本地安全）；Docker 绑 0.0.0.0 时若没开 AUTH_MODE，直接拒绝
-    # 启动 —— 把"忘记配鉴权就公网裸奔"变成起不来的硬失败，而不是默默暴露。
+    # 暴露护栏（P0-3）：非回环地址绑定 + 无鉴权 = 任何人可改配置 / 自批命令 / 浏览全盘。
+    # run_api.py 默认绑 127.0.0.1（本机自用，安全）。本项目只有单机形态、不经反向代理，但
+    # 有人手改 `RUN_API_HOST` 绑到网卡上时若没开 AUTH_MODE，直接拒绝启动 —— 把"忘记配鉴权
+    # 就裸奔"变成起不来的硬失败，而不是默默暴露。
     bind_host = os.environ.get("RUN_API_HOST", "127.0.0.1")
     if (
         bind_host not in ("127.0.0.1", "localhost", "::1")
@@ -215,7 +216,7 @@ def create_app(
     ):
         raise RuntimeError(
             f"拒绝启动：绑定地址 {bind_host!r} 非回环，但 AUTH_MODE=off（无鉴权）。"
-            "公网部署请设 AUTH_MODE=on，或改绑 127.0.0.1 经反向代理转发。"
+            "本项目是单机形态，请改绑 127.0.0.1；确需绑定网卡则先设 AUTH_MODE=on。"
         )
 
     runtime = build_runtime(
@@ -466,7 +467,7 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> object:
-        """探活：容器 healthcheck 与反代探活用，**必须免鉴权**（默认在 `AUTH_EXEMPT_PATHS` 里）。
+        """探活：桌面壳、安装器与启动看门狗用，**必须免鉴权**（默认在 `AUTH_EXEMPT_PATHS` 里）。
 
         只回状态、当前认证档位、**这份代码是从哪个 commit 打的**，以及这一进程读的
         **数据根**（A-4：两份数据根 + `DATA_ROOT` 搬家并存，"探活绿但数据不对"要能从

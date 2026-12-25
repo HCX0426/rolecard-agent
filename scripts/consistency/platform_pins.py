@@ -2,7 +2,7 @@
 
 事故形状：两把锁由 `pip-compile` 在 **Windows** 上解析（P1-12 拍板「Windows-first，锁在
 生成机平台解析」），而 pip-compile 写传递依赖时**把上游的环境标记整个丢掉**。同一把锁被
-Linux 消费（CI 门禁、镜像、发布链）时第一步就撞墙，CI 日志原文：
+非 Windows 环境消费（CI 的锁校验臂；当时还有已退役的镜像臂）时第一步就撞墙，CI 日志原文：
 
     ERROR: Could not find a version that satisfies the requirement pywin32==312
     ERROR: No matching distribution found for pywin32==312   (from versions: none)

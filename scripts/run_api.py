@@ -143,7 +143,7 @@ def force_utf8_stdio() -> None:
     主动开口那句静默原因（`S-8` 的日志出口）与启动横幅。
 
     修在**生产端**而不是让壳改成"解不开就当 GBK"：谁接管都按 UTF-8 说得清自己，dev 终端、
-    PowerShell、Electron、Docker 四条路共用一份行为。`errors="replace"` 是为了让编码问题
+    PowerShell、Electron 三条路共用一份行为。`errors="replace"` 是为了让编码问题
     永远只是掉个别字符，不再像 `R26-24` 那次把整次打包的退出码带崩。
     """
     for stream in (sys.stdout, sys.stderr):
@@ -168,8 +168,8 @@ def main() -> None:
     parent_watch.start()
     import uvicorn
 
-    # 默认绑 127.0.0.1（演示绝不裸奔公网）。RUN_API_HOST 可覆盖（如反向代理场景绑 0.0.0.0），
-    # 但 create_app 有护栏：非回环 + AUTH_MODE=off 会拒绝启动 —— 换绑不会绕过鉴权。
+    # 默认绑 127.0.0.1（单机安装不出机器）。RUN_API_HOST 可覆盖，但 create_app 有护栏：
+    # 非回环 + AUTH_MODE=off 会拒绝启动 —— 换绑不会绕过鉴权。
     host = os.environ.get("RUN_API_HOST", "127.0.0.1")
     port = int(os.environ.get("RUN_API_PORT", "8000"))
     print(f"rolecard-agent 控制台: http://{host}:{port}/", flush=True)

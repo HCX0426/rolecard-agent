@@ -187,7 +187,6 @@ python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?
 | --- | --- | --- | --- |
 | `.venv` | 主服务（M1~M4 全部） | 3.13 | **现在** |
 | `.venv-ocr` | RapidOCR 独立环境 | 3.13 | v2.2 |
-| 容器 | 部署 | — | v2.4 |
 
 **为什么 OCR 必须单独一个环境**：OCR 引擎会拉入 `opencv`（本机实测 113 MB）、`onnxruntime` 与一批
 二进制依赖，装进主环境会显著拖慢每次依赖解析，并让主服务的升级被它锁住。它本来就该是独立进程。
@@ -281,7 +280,7 @@ pip config set global.index-url https://pypi.tuna.tsinghua.edu.cn/simple
 ### 8.6 不要做的事
 
 - ❌ 不要把 OCR 依赖装进 `.venv`
-- ❌ 不要把 `.venv` 当部署产物（部署走容器）
+- ❌ 不要把 `.venv` 当部署产物（部署走 NSIS 安装包；本仓没有容器这一档）
 - ❌ 不要在两处维护依赖清单（依赖只在 `pyproject.toml` + 镜像 `requirements*.txt` 里维护；
   两把锁 `requirements/requirements.lock` / `requirements/requirements-runtime.lock` 是 `pip-compile` 的**产物**，
   改了镜像必须重新 compile 刷新——手改锁文件等于伪造事实面，`lockfile parity` 尺子会红）

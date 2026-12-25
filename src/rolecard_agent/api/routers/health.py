@@ -41,9 +41,9 @@ def require_operator(actor: Actor = Depends(get_actor)) -> Actor:
 def health_deep(ctx: AppContext = Depends(get_context)) -> object:
     """真依赖开不开：sqlite `quick_check` / chroma 心跳 / 模型配置存在性。
 
-    **红的时候回 503**：编排器与告警只看状态码就能判"起不来了"，表照样放在 body 里给人看
+    **红的时候回 503**：桌面壳的看门狗与告警只看状态码就能判"起不来了"，表照样放在 body 里给人看
     （`status=degraded` 与逐项 detail）。`/api/health` 那条不受影响 —— 它答的是另一个问题
-    （进程活着没有），这正是两格分开的理由：chroma 目录坏了，容器**不应该**因此被反复重启。
+    （进程活着没有），这正是两格分开的理由：chroma 目录坏了，**不应该**因此被反复重启。
     """
     settings = ctx.settings
     backends: list[dict[str, object]] | None

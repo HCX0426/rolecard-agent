@@ -22,7 +22,7 @@ rem (check_installer_scope 的 docstring, R28-11/R28-12/R28-53) - a lock cures v
 rem drift, not a missing family, and that remains the rulers' job.
 ".venv\Scripts\python.exe" -m pip install -r requirements/requirements-runtime.lock || goto :fail
 
-echo [3/5] frontend: npm ci + build  (dist/ is what the server hosts)
+echo [3/5] frontend: npm ci + build  (dist/ is what the bundled backend serves)
 pushd frontend
 call npm ci || goto :fail
 call npm run build || goto :fail

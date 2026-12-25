@@ -1,7 +1,7 @@
 """Env-driven configuration.
 
-Same codebase, three deployment topologies - only the config differs:
-  A all-local | B app on cloud + model at home | C all-cloud.
+One deployment shape: a single-machine desktop install. The only switch that resembles an
+"environment" is `DEBUG`; there is no dev/prod split and no server mode.
 Ollama exposes BOTH an OpenAI-compatible endpoint (/v1/chat/completions) and a native one
 (/api/chat); provider decides which style is used - `ollama` speaks native (base_url WITHOUT
 /v1), `openai` speaks OpenAI-compatible (base_url WITH /v1). A "local model" and a "cloud API"
