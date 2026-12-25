@@ -92,7 +92,7 @@ electron-updater 的 blockmap 差分只对**逐字节稳定**的部分有效。�
 
 读源码 + 实测把"哪些是临时文件、能不能删"钉成三类，处置各不相同（判据在
 `shell/main/updateCacheCleanup.ts`，十五条读数由 `shell/scripts/test-update-cache-cleanup.cjs`
-真跑，进 full 门禁与 frontend job）：
+真跑，是本机 full 门禁的「壳升级清理判据」那一步 —— 2026-12-25 起 CI 没有 frontend job 了）：
 
 | 东西 | 处置 | 依据 |
 |---|---|---|
@@ -221,7 +221,8 @@ stable.yml 桥吃到正式版**。桥只服务存量老壳、新壳读 latest.ym
       `--publish never`（读 PublishManager.js 核实 never 不砍 latest.yml/app-update.yml）
       ——发布链删掉后，这一句成了**唯一**挡上传的保险，没有第二道闸了。
 - [x] H. 升级后自动清临时文件（§3.4，用户 10-13 追加）：`updateCacheCleanup.ts` 纯函数 +
-      十五条真跑读数进 full 门禁与 frontend job；对真实缓存目录实测不误删差量基线
+      十五条真跑读数进 full 门禁（「壳升级清理判据」步；CI 的 frontend job 已删）；
+      对真实缓存目录实测不误删差量基线
 - [x] I. 三档自动更新开关（§3.5，用户 10-14 追加）：`updater-prefs.json` + 托盘子菜单 +
        `before-quit` 接 `onQuitAttempt`；**顺带修掉 `quitAndInstall(false,…)` 不传 `/S`
        的静默安装 bug**（读 BaseUpdater.js/NsisUpdater.js 源码 + 打包版真起一次实测）

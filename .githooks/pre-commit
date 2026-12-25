@@ -1,6 +1,7 @@
 #!/bin/sh
 # 本地即时拦截（L0）：2026-10-04 审查快照「dist 入库」条 + P4「pre-commit 扩容」。
-# CI 上由 frontend job 的回写 bot 与 check_dist_sync 兜底，这一半拦在本机提交的瞬间。
+# 本仓 2026-12-25 起没有自动触发的 CI（唯一那条臂是手动打包），
+# 所以这一半不再有远端兜底：漂移由本机 full 档的「dist 入库同步」步把着。
 #
 # 启用（每台克隆机一次性）：
 #     git config core.hooksPath .githooks
@@ -12,14 +13,14 @@
 #   「只拦拦得住的、A 组必须前置」两条）。ruff 抓的错误类没理由等 fast 档
 #   的 135s（2026-12-22 实测，唯一出处见 gate-manifest.json 的 _readings）。
 #   不挂的：pytest(120s)/consistency(40s)/mypy，理由见 quality-gates/SKILL.md §7（拦得住的才挂）。
-#   mypy 已从本钩子移除（2026-12-25）：它与 gate-manifest 的 mypy 步是同一份判据，冷缓存 ~13s
-#   全花在重复验证上；类型错由门禁拦，不必在提交门口再拦一次。
+#   第三道 mypy 已移除（2026-12-25）：它与 gate-manifest 的 mypy 步是同一份判据，
+#   冷缓存 ~13s 全花在重复验证上；类型错由门禁拦，不必在提交门口再拦一次。
 #   预算实测：ruff 两连 ~1s；读数未入库，勿在文档再抄。
 #
 # B 组 dist 重建（原有条）：动了前端源码而 dist 没跟着重建 ⇒ 当场重建并把 dist add 进提交。
 #   只在**检出漂移时**才动手（先跑 check_dist_sync.py，绿就直接放行）——多数提交本就带着
 #   同步好的 dist，没必要为它跑一次 vite 构建。
-#   没装 npm 才提醒放行（本机没工具，拦了也白拦 —— CI 还有两道兜底）；构建失败一律拦：
+#   没装 npm 才提醒放行（本机没工具，拦了也白拦 —— 漂移留给 full 档的「dist 入库同步」）；构建失败一律拦：
 #   vite emptyOutDir 先清 dist 再写，半途崩了盘上就是残面，放行等于把残面入库。
 #
 # ⚠ A 组必须排在 B 组那个没有前端改动就 exit 0 的早退之前（顺序判据见
@@ -46,7 +47,7 @@ if [ -n "$STAGED_PY" ]; then
   }
 fi
 
-# ── A 组：静态三连（暂存文件作用域）──────────────────────────────────────────
+# ── A 组：静态二连（暂存文件作用域）──────────────────────────────────────────
 if [ -n "$STAGED_PY" ]; then
   # shellcheck disable=SC2086  # 词分割是刻意的：文件列表进参数
   if ! "$PYBIN" -m ruff check $STAGED_PY; then
@@ -91,7 +92,7 @@ export TMPDIR="$HTEMP" TEMP="$HTEMP" TMP="$HTEMP"
 
 echo "pre-commit：前端源码有改动，重建 dist ..."
 (cd frontend && npm run build >/dev/null) || {
-  echo "pre-commit：构建失败 —— 本次提交拦下（dist 已被清空、不可信；CI 的 check_dist_sync 也会兜）"
+  echo "pre-commit：构建失败 —— 本次提交拦下（dist 已被清空、不可信；重建后 full 档的「dist 入库同步」会再判一次）"
   exit 1
 }
 
