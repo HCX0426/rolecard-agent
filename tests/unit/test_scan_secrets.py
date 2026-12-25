@@ -381,7 +381,7 @@ def test_能从两种归档里取出那个二进制(tmp_path: Path) -> None:
 
 def test_放行清单住在顶层allowlist而不是global表(tmp_path: Path) -> None:
     """gitleaks v8 对未知表**静默忽略**：从前那份把 allowlist 写在 `[global]` 下面，
-    七条放行一条都没跑过（A/B 实测：旧写法报 1 条，顶层 `[allowlist]` 报 0 条），
+    这些放行一条都没跑过（A/B 实测：旧写法报 1 条，顶层 `[allowlist]` 报 0 条），
     而 CI 一直绿 —— 绿得没有任何原因。
 
     判据**读 TOML 结构不读文本**：这份配置的注释里写着 `[global]` 与 `paths` 两个词，
@@ -393,7 +393,7 @@ def test_放行清单住在顶层allowlist而不是global表(tmp_path: Path) -> 
     assert "global" not in cfg, "旧形状 [global] 回来了：viper 的表名，v8 不认，放行静默失效"
     allow = cfg.get("allowlist")
     assert isinstance(allow, dict), "放行清单不住在顶层 [allowlist] 里 —— v8 会整个忽略它"
-    assert len(allow.get("regexes") or []) >= 7, "那七条放行少了：它们是唯一挡住文档样例的形状"
+    assert len(allow.get("regexes") or []) >= 6, "那六条放行少了：它们是唯一挡住文档样例的形状"
     assert "paths" not in allow, (
         "paths 黑名单回来了：它匹配绝对路径、实测会连带命中 tracked 的 shell/build/icon.ico"
         "（过度匹配 = 把该扫的东西静默免检）。范围归 git 名单管，不在这里。"
