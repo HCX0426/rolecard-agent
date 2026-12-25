@@ -66,9 +66,9 @@ allowed = true
     '''api_key"?\s*[:=]\s*""?''',
     # 文档/示例里的公开 endpoint（不含任何 key）：deepseek / siliconflow / saucenao / arxiv / wikipedia。
     '''https?://(api\.deepseek\.com|api\.siliconflow\.cn|siliconflow|saucenao\.com|arxiv\.org|wikipedia\.org)[^\s"']*''',
-    # CI 里出现的假凭证（docker job / release 的 ci-user:ci-pass、sk-ci-not-a-real-key）：
-    # 这些是测试夹具，绝不可当真。
-    '''(ci-user|ci-pass|sk-ci-not-a-real-key|operator:ci)''',
+    # 假凭证豁免只在夹具字面量确实存在时才写。原先为 docker job / release 留的那串
+    # （ci-user:ci-pass、sk-ci-not-a-real-key、operator:ci）随容器臂删除已全仓零命中，
+    # 留着就是给将来真泄漏留的口子，故一并删掉。
     # 数据 URL 占位（前端/测试里 image_search 的 data:image/...;base64,XXXX 形），长 base64 块
     # 会触发 private-key / base64 规则，但这是内嵌图片、不是密钥。
     '''data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+''',
