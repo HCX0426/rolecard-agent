@@ -4518,6 +4518,8 @@ export interface components {
             has_update: boolean | null;
             /** Latest */
             latest: unknown;
+            /** Notes */
+            notes: unknown;
             /** Size Bytes */
             size_bytes: unknown;
             /** Source */

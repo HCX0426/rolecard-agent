@@ -6589,6 +6589,9 @@
      "latest": {
       "title": "Latest"
      },
+     "notes": {
+      "title": "Notes"
+     },
      "size_bytes": {
       "title": "Size Bytes"
      },
@@ -6615,7 +6618,8 @@
      "url",
      "file_name",
      "size_bytes",
-     "error"
+     "error",
+     "notes"
     ],
     "title": "UpdateCheckViewRoot",
     "type": "object"

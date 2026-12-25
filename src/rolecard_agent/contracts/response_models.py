@@ -1806,6 +1806,7 @@ class UpdateCheckViewRoot(BaseModel):
     file_name: Any
     size_bytes: Any
     error: Any
+    notes: Any
 
 
 class OrphanUploadsViewRoot(BaseModel):

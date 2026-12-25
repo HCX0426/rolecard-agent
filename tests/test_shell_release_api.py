@@ -165,10 +165,17 @@ def test_update_check_github_via_injected_fetcher(
     """没有本地产物时走 GitHub：测试注入 fetcher，端点级也不出网。"""
     monkeypatch.setattr(
         "rolecard_agent.core.update_check.github_fetcher",
-        lambda: lambda url: {"tag_name": "v9.9.9", "html_url": "https://gh/o/r/tag/v9.9.9"},
+        lambda: (
+            lambda url: {
+                "tag_name": "v9.9.9",
+                "html_url": "https://gh/o/r/tag/v9.9.9",
+                "body": "接口形状：更新说明随读数下发",
+            }
+        ),
     )
     body = _update_client(tmp_path, update_repo="o/r").get("/api/update-check").json()
     assert body["source"] == "github" and body["latest"] == "9.9.9" and body["has_update"] is True
+    assert body["notes"] == "接口形状：更新说明随读数下发"
 
 
 def test_update_check_current_version_is_api_version(

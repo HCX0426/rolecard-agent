@@ -86,6 +86,34 @@ def test_github_source_with_injected_fetcher() -> None:
     assert info.url == "https://github.com/o/r/releases/tag/v0.5.0"
 
 
+def test_github_notes_carried_and_truncated() -> None:
+    long_body = "A" * 700
+    info = check_update(
+        current="0.4.1",
+        enabled=True,
+        repo="notes/long",
+        fetcher=lambda url: {"tag_name": "v0.5.0", "body": long_body},
+    )
+    assert info.notes == "A" * 600 + "…"
+    assert len(info.to_api()["notes"]) == 601
+
+    short = check_update(
+        current="0.4.1",
+        enabled=True,
+        repo="notes/short",
+        fetcher=lambda url: {"tag_name": "v0.5.0", "body": "短说明"},
+    )
+    assert short.notes == "短说明"
+
+    empty = check_update(
+        current="0.4.1",
+        enabled=True,
+        repo="notes/empty",
+        fetcher=lambda url: {"tag_name": "v0.5.0", "body": ""},
+    )
+    assert empty.notes is None
+
+
 @pytest.mark.parametrize("tag", ["", "nightly"])
 def test_github_tag_not_a_version_reports_not_comparable(tag: str) -> None:
     info = check_update(

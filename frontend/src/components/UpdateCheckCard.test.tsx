@@ -31,6 +31,7 @@ function info(overrides: Partial<UpdateCheck> = {}): UpdateCheck {
     file_name: null,
     size_bytes: null,
     error: null,
+    notes: null,
     ...overrides,
   };
 }
@@ -62,6 +63,14 @@ describe("UpdateCheckCard", () => {
     expect(link.getAttribute("href")).toBe("https://github.com/o/r/releases/tag/v0.5.0");
     // 外站链接必须带 noreferrer（新标签打开是刻意设计，但别把来源泄给外站）
     expect(link.getAttribute("rel")).toBe("noreferrer");
+  });
+
+  it("有更新且带更新说明：显示说明文本", async () => {
+    apiMock.getUpdateCheck.mockResolvedValue(
+      info({ latest: "0.5.0", has_update: true, notes: "修复更新卡\n新增设置项" }),
+    );
+    await mount();
+    expect(screen.getByText(/修复更新卡\s+新增设置项/)).toBeTruthy();
   });
 
   it("本地托管源有更新：链接走站内下载端点，不带 target=_blank", async () => {

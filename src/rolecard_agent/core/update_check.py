@@ -49,6 +49,9 @@ _RELEASE_PAGE = "https://github.com/{repo}/releases/latest"
 #: tag 前缀的 v：v0.4.1 与 0.4.1 是同一个版本，比较前都剥掉。
 _TAG_V = re.compile(r"^v(?=\d)")
 
+#: 更新卡只放短摘要，全文仍在发布页；截断口径只在这里定一处。
+_NOTES_LIMIT = 600
+
 
 def parse_version(text: str) -> tuple[int, ...]:
     """`"0.4.1"` / `"v0.4.1"` → `(0, 4, 1, 1)`；预发布号（P10④ 起 version parity 允许
@@ -96,6 +99,8 @@ class UpdateInfo:
     file_name: str | None = None
     size_bytes: int | None = None
     error: str | None = None
+    #: GitHub release body 的截断摘要；本地源与出错路径为 None。
+    notes: str | None = None
 
     def to_api(self) -> dict[str, object]:
         return {
@@ -107,6 +112,7 @@ class UpdateInfo:
             "file_name": self.file_name,
             "size_bytes": self.size_bytes,
             "error": self.error,
+            "notes": self.notes,
         }
 
 
@@ -200,6 +206,13 @@ def _humanize_fetch_error(exc: Exception) -> str:
     return f"问 GitHub 失败：{kind}: {text[:160]}"
 
 
+def _summary_of(body: dict[str, Any]) -> str | None:
+    raw = str(body.get("body") or "")
+    if not raw:
+        return None
+    return raw[:_NOTES_LIMIT] + ("…" if len(raw) > _NOTES_LIMIT else "")
+
+
 def check_update(
     *,
     current: str,
@@ -252,6 +265,7 @@ def check_update(
         has_update=_has_update(latest_tuple, current),
         source="github",
         url=str(body.get("html_url") or _RELEASE_PAGE.format(repo=repo)),
+        notes=_summary_of(body),
     )
     _cache_put(key, info)
     return info

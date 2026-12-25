@@ -28,4 +28,5 @@ export interface UpdateCheck {
   file_name: string | null;
   size_bytes: number | null;
   error: string | null;
+  notes: string | null;
 }

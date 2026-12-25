@@ -59,6 +59,9 @@ export function UpdateCheckCard() {
         {info.source === "release_dir" && "（和本机托管的安装包比）"}
         {info.source === "github" && "（和 GitHub 发布比）"}
       </p>
+      {info.has_update && info.notes && (
+        <p className="mt-2 whitespace-pre-line text-xs text-slate-500">{info.notes}</p>
+      )}
       {info.has_update && info.url && (
         <a
           href={info.url}
