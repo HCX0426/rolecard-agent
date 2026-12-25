@@ -345,14 +345,14 @@ function boot(): void {
   // 写侧只认白名单键（`setPrefsFromView` 里过滤），且归一化与落盘都走壳里那一份
   // `setPrefs` —— 页面与托盘不各写一套。
   ipcMain.handle("shell:updater-prefs-get", (event) => {
-    if (!fromOwnWindow(event)) return null;
+    if (!fromOwnWindow(event)) return;
     if (!updater) return null;
     // 先重读磁盘：用户可能刚在编辑器或托盘里改过，内存副本画出来就是旧值。
     updater.reloadPrefs();
     return updater.prefsView();
   });
   ipcMain.handle("shell:updater-prefs-set", (event, patch: unknown) => {
-    if (!fromOwnWindow(event)) return null;
+    if (!fromOwnWindow(event)) return;
     if (!updater) return null;
     return updater.setPrefsFromView(patch as Partial<UpdaterPrefs>);
   });

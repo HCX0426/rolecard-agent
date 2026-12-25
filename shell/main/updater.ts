@@ -40,6 +40,7 @@ import net from "node:net";
 import path from "node:path";
 
 import { cleanupConsumedPendingUpdate, snapshotsToEvict, type CleanupFs } from "./updateCacheCleanup";
+import { readJsonWithBackup, writeJsonAtomic } from "./jsonStore";
 import {
   abortFollowUp,
   abortFollowUpNotice,
@@ -142,18 +143,14 @@ function fetchedFile(): string {
 }
 
 function loadLastDownloadAt(): number | null {
-  try {
-    const raw = JSON.parse(readFileSync(fetchedFile(), "utf8")) as Record<string, unknown>;
-    return typeof raw.lastDownloadAt === "number" ? raw.lastDownloadAt : null;
-  } catch {
-    return null;
-  }
+  const raw = readJsonWithBackup(fetchedFile()) as Record<string, unknown> | null;
+  return raw !== null && typeof raw.lastDownloadAt === "number" ? raw.lastDownloadAt : null;
 }
 
 function saveLastDownloadAt(stamp: number): void {
   try {
     mkdirSync(path.dirname(fetchedFile()), { recursive: true });
-    writeFileSync(fetchedFile(), JSON.stringify({ lastDownloadAt: stamp }), "utf8");
+    writeJsonAtomic(fetchedFile(), { lastDownloadAt: stamp });
   } catch (error) {
     console.warn(`[shell] 自动下载节流时间没存下：${String(error)}`);
   }
@@ -161,12 +158,8 @@ function saveLastDownloadAt(stamp: number): void {
 
 /** 读不出 / 形状不对一律回默认（与桌宠偏好同一条纪律：坏文件不该拦住启动）。 */
 export function loadUpdaterPrefs(): UpdaterPrefs {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(updaterPrefsPath(), "utf8"));
-  } catch {
-    return { ...UPDATER_PREF_DEFAULTS };
-  }
+  const raw = readJsonWithBackup(updaterPrefsPath());
+  if (raw === null) return { ...UPDATER_PREF_DEFAULTS };
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   // 布尔键取子集（channel 是枚举，不进 flag 的 boolean 收窄）。
   const flag = (key: "checkOnStartup" | "autoDownload" | "autoInstallOnQuit") =>
@@ -186,7 +179,7 @@ export function loadUpdaterPrefs(): UpdaterPrefs {
 function saveUpdaterPrefs(prefs: UpdaterPrefs): void {
   try {
     mkdirSync(path.dirname(updaterPrefsPath()), { recursive: true });
-    writeFileSync(updaterPrefsPath(), JSON.stringify(prefs), "utf8");
+    writeJsonAtomic(updaterPrefsPath(), prefs);
   } catch (error) {
     // 存不下只是下次回到默认，不该打断用户（与窗口位置/桌宠偏好同一句理由）。
     console.warn(`[shell] 更新偏好没存下：${String(error)}`);

@@ -10,9 +10,10 @@
  * 那个错误位置存回去。
  */
 import { app, screen, type BrowserWindow, type Rectangle } from "electron";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { clampRectToWorkArea } from "./petDockGeometry";
+import { readJsonWithBackup, writeJsonAtomic } from "./jsonStore";
 
 type Saved = Record<string, Rectangle>;
 
@@ -90,18 +91,15 @@ function prefsFile(): string {
 }
 
 function load(): Saved {
-  try {
-    const parsed = JSON.parse(readFileSync(stateFile(), "utf8")) as unknown;
-    return parsed && typeof parsed === "object" ? (parsed as Saved) : {};
-  } catch {
-    return {}; // 首次运行 / 文件被手改坏：没有位置可言，用默认落点
-  }
+  const parsed = readJsonWithBackup(stateFile());
+  // 首次运行 / 文件被手改坏：没有位置可言，用默认落点
+  return parsed && typeof parsed === "object" ? (parsed as Saved) : {};
 }
 
 function save(states: Saved): void {
   try {
     mkdirSync(path.dirname(stateFile()), { recursive: true });
-    writeFileSync(stateFile(), JSON.stringify(states), "utf8");
+    writeJsonAtomic(stateFile(), states);
   } catch (error) {
     // 位置记不住不是故障，不值得弹窗打断用户；说一声就够。
     console.warn(`[shell] 窗口位置没存下：${String(error)}`);
@@ -166,12 +164,8 @@ export function trackBounds(
  *  `opacity` 夹进 [0.2, 1]：这个文件用户可以手改，而"整窗透明到看不见"会留下一扇
  *  点得着却找不着的置顶窗 —— 那是只能重装才能解的坑。 */
 export function loadPetPrefs(): PetPrefs {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(prefsFile(), "utf8"));
-  } catch {
-    return { ...PET_PREF_DEFAULTS };
-  }
+  const raw = readJsonWithBackup(prefsFile());
+  if (raw === null) return { ...PET_PREF_DEFAULTS };
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const flag = (key: "alwaysOnTop" | "showContent" | "dockEnabled" | "voice") =>
     typeof o[key] === "boolean" ? o[key] : PET_PREF_DEFAULTS[key];
@@ -201,7 +195,7 @@ export function loadPetPrefs(): PetPrefs {
 export function savePetPrefs(prefs: PetPrefs): void {
   try {
     mkdirSync(path.dirname(prefsFile()), { recursive: true });
-    writeFileSync(prefsFile(), JSON.stringify(prefs), "utf8");
+    writeJsonAtomic(prefsFile(), prefs);
   } catch (error) {
     console.warn(`[shell] 桌宠偏好没存下：${String(error)}`);
   }
