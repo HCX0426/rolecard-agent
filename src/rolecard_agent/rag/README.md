@@ -4,17 +4,18 @@
 
 ## 入口
 
-- `retriever.py:524` 的 `KnowledgeBase`：知识库的唯一门面（建集合、入库、检索、删除、统计）。
-- `retriever.py:1359` 的 `make_search_tool(kb, *, tracer=None) -> BaseTool`：把 KB 包成内核工具
+- `retriever.py` 的 `KnowledgeBase`：知识库的唯一门面（建集合、入库、检索、删除、统计）。
+- `retriever.py` 的 `make_search_tool(kb, *, tracer=None) -> BaseTool`：把 KB 包成内核工具
   `search_knowledge`。**检索是内核能力**——调用时按角色授权 scope，模型永远不能点名集合。
 - `parser.py:55` 的 `parse_document(path, *, ocr_python=None, backend=None) -> str`：任意文档 → 纯文本。
 - `ocr.py:309` 的 `select_ocr_backend(settings, *, order, endpoints, ...)`：按顺序挑 OCR 后端。
+- `text_and_models.py`：切块与嵌入/重排模型实现（由 `retriever.py` 兼容重导出）。
 
 ## 职责
 
-管：解析（PDF/DOCX/图片等）、OCR 后端选择与降级、切块（`chunk_text`，`:81`）、嵌入器与重排器工厂
-（`make_embedder`，`:250`；`make_reranker`，`:346`）、检索打分与相关性下限、`Hit` 结构、
-维度不匹配的翻译（`KnowledgeDimensionMismatch`，`:488`）。
+管：解析（PDF/DOCX/图片等）、OCR 后端选择与降级、切块与嵌入/重排模型
+（`text_and_models.py`）、Chroma 集合与检索编排、检索打分与相关性下限、`Hit` 结构、
+维度不匹配的翻译（`KnowledgeDimensionMismatch`）。
 
 不管：
 - 上传编排与入库事务 → `../core/README.md` 的 `ingest` 子包（`upload_service.py` 调本包）。
@@ -37,10 +38,12 @@
 `rag/__init__.py` 只有一行注释，**没有 `__all__`**（`errors.py:24` 有：`["OcrUnavailable", "ParseError"]`），按文件导入：
 
 - `retriever.KnowledgeBase`、`retriever.make_search_tool(kb, *, tracer=None) -> BaseTool`
-- `retriever.chunk_text(text, *, size, overlap) -> list[str]`、`retriever.Hit`、`retriever.SourceProjection`（协议）
-- `retriever.make_embedder(...)`、`retriever.make_reranker(...)`；实现类 `Embedder`（基类）、`HashEmbedder`、
+- `retriever.chunk_text(text, *, size, overlap) -> list[str]`（兼容重导出，定义处 `text_and_models`）、
+  `retriever.Hit`、`retriever.SourceProjection`（协议）
+- `retriever.make_embedder(...)`、`retriever.make_reranker(...)`（兼容重导出）；实现类 `Embedder`（基类）、`HashEmbedder`、
   `ChromaDefaultEmbedder`、`SiliconFlowEmbedder`、`SiliconFlowReranker`
 - `retriever.EmbedError`、`retriever.KnowledgeDimensionMismatch`
+- `text_and_models.chunk_text`、`make_embedder`、`make_reranker`、`Embedder`、`EmbedError` 等定义处
 - `parser.parse_document(path, *, ocr_python=None, backend=None) -> str`
 - `ocr.select_ocr_backend(...)`；`ocr.OcrBackend`（协议）、`LocalRapidOcrBackend`、`VisionModelBackend`、`CloudApiBackend`
 - `errors.OcrUnavailable`（`ParseError` 的子类，调用方 catch `ParseError` 即可覆盖两种失败）
