@@ -4,12 +4,19 @@
 > 触发：用户 2026-10-13 三连问（覆盖安装？检查更新按钮？增量/自动更新？）+ 一个
 > 顺带挖出的 P0（装机版根本没有本地 OCR）。**都要做**——都做了。
 >
-> **2026-12-23 起的前提变了**：本仓定位改为**单机自用、不上公网**，`release.yml` 发布链
-> 与 tag 发布一起退役（本稿下文提到的「两条打包臂」现在只剩 `ci.yml` 的手动 `installer`）。
-> 更新链的**代码全部保留**（`updater.ts` / `update_check.py` / `electron-builder.yml` 的 publish 段），
-> 但发布链已删、feed 停在退役前那一版（`v0.7.1`，与本仓当前版本相同），所以自动更新
-> **恒报「已是最新」**，不报错也不弹窗。要升级就重新打包 +
-> `install_package.ps1` 装一次；`check_update_feed` 仍守着「latest.yml 必须被产出」这条静默失效防线。
+> **前提变过两次，本稿结论以第二次为准**：
+>
+> 1. 2026-12-23：本仓定位改为**单机自用、不上公网**，`release.yml` 发布链与 tag 发布一起退役
+>    （下文提到的「两条打包臂」一度只剩 `ci.yml` 的手动 `installer`）。
+> 2. 2026-12-25：**发布路以另一个形状回来** —— `ci.yml` 加 `push.tags: v*` 触发器，
+>    `--publish always` 让 electron-builder 直接建 Release，安装包与 `latest.yml` 同一次上传。
+>    所以自动更新不再恒报「已是最新」：装好的机器点「检查更新」会拿到新 tag 那一版。
+>    手动 dispatch 仍是 `--publish never`，试打不污染 Release 列表。
+>
+> 更新链的**代码没改过一行**（`updater.ts` / `update_check.py` / `electron-builder.yml` 的 publish 段）——
+> 这正是当初"代码保留、只停发布链"的回报：路重新接通，更新链自己就活了。
+> `check_update_feed` 也从"只钉清单产得出来"补齐成"钉 tag 触发器 + `--publish always` +
+> `contents: write`"，任一缺了都让发布链静默半死。
 
 ---
 
@@ -219,7 +226,9 @@ stable.yml 桥吃到正式版**。桥只服务存量老壳、新壳读 latest.ym
       latest.yml 在场」）。第一次 dispatch（`38406037773`）红在 NSIS —— 那是
       publish 段让 electron-builder 在无 token 的 job 上尝试上传，`71ec11a` 修成
       `--publish never`（读 PublishManager.js 核实 never 不砍 latest.yml/app-update.yml）
-      ——发布链删掉后，这一句成了**唯一**挡上传的保险，没有第二道闸了。
+      ——当时发布链被删，这一句成了**唯一**挡上传的保险。**2026-12-25 起它只守着手动 dispatch
+      那条路**：tag 触发走 `--publish always`（这一版就是上面那条前提第 2 点的由来），
+      两档共用同一段 `publish` 配置，所以清单形状在两条路上是同一个。
 - [x] H. 升级后自动清临时文件（§3.4，用户 10-13 追加）：`updateCacheCleanup.ts` 纯函数 +
       十五条真跑读数进 full 门禁（「壳升级清理判据」步；CI 的 frontend job 已删）；
       对真实缓存目录实测不误删差量基线
