@@ -177,7 +177,7 @@ v0.5.1-beta.1 已发四版，完整链仍未被一次真升级走过；下一次
 —— 否则用户把"每天"改成"每 30 分钟"还得等满一天才等到第一次。没挂定时器时它不顺手挂上
 （那是 `startPeriodicCheck` 的活，`index.ts` 在窗口起来之后调一次）。
 
-**验证边界**：这两条的真跑证据是 `shell/scripts/test-update-feedback.cjs` 的 20 条判据
+**验证边界**：这两条的真跑证据是 `shell/scripts/test-update-feedback.cjs` 的 24 条判据
 （含间隔白名单、节流三态、开关关着/已下载好两档）；「定时器真的每 6 小时触发一次」
 只能靠真机挂机观察，不在自动化覆盖内。
 **（2026-11-05 追记）**：v0.6.0 发布（run 41968098454 四 job
@@ -208,6 +208,42 @@ basename 命名的坑，挂歪成 `stable_060.yml` 后删重传），老壳的�
 这条重试路本身就是判据（`cleanupConsumedPendingUpdate` 每次启动都跑，15/15 判据守着）。
 条目原文更新为：**真机升级验证已完成（0.5.1-beta.1 → 0.6.0，2026-11-05），老壳经
 stable.yml 桥吃到正式版**。桥只服务存量老壳、新壳读 latest.yml，留着无害。
+
+#### 3.5.2 下载镜像（用户 2026-12-27 追加，对齐 magpie 的 `update mirror <prefix>`）
+
+GitHub 在国内网络下常拉不动 281 MB 的整包。偏好键 `mirror`（`updater-prefs.json`，默认空 =
+直连）填一个前缀，之后**清单与安装包都走它**。
+
+| 项 | 直连（默认） | 镜像 |
+|---|---|---|
+| provider | `github` | `generic` |
+| 清单 | `<owner>/<repo>` Release 的 `latest.yml`（beta 档 `beta.yml`） | `<prefix>/latest.yml`（同 beta） |
+| 安装包 | Release 资产 | `<prefix>/<artifactName>` |
+| 校验 | 清单里的 sha512 | 同一份 sha512（`Provider.js` 的 `resolveFiles` 先拒无校验和的条目） |
+| Release Notes | 有 | **没有**（Atom feed 是 GitHub 专有） |
+
+**为什么是 GenericProvider，而不是给 GitHubProvider 换个 host**：`setFeedURL` 确实有
+`host`/`protocol` 两个覆盖点（`builder-util-runtime` 的 `githubUrl`），但
+`GitHubProvider.js` 的 `computeGithubBasePath` 对任何非 `github.com` 的 host 都会拼出
+`/api/v3/repos/<owner>/<repo>/releases/latest` —— 那是 GitHub Enterprise 的形状。镜像
+要么同时假冒 GHE 的 API 与 Atom feed，要么走 GenericProvider。选后者：**镜像只要把
+Release 资产原样铺在一个目录下**，不需要会讲 GitHub API。代价只是 Release Notes 没了。
+
+**镜像该铺什么**（一份最小镜像）：`latest.yml`、`<artifactName>`（`.exe`）、
+`<artifactName>.blockmap`（有就铺，差分下载用）。三个文件与 Release 里的逐字节相同即可
+——`latest.yml` 里的 `sha512` 就是校验依据，镜像改一个字节都会在安装前被拒。
+
+**在哪改**：托盘「自动更新设置 → 直连 GitHub / 改镜像（打开偏好文件）…」。托盘菜单承载
+不了 URL 输入（`type:"input"` 只在 macOS 有效），所以「改镜像」打开
+`%APPDATA%\rolecard-agent\updater-prefs.json` 让用户填 `mirror` 键。**每次展开菜单都从
+磁盘重读**（`updater.reloadPrefs()`），改完点开菜单就看到新值，不用重启应用。
+
+**坏值一律回直连**：`normalizeMirror` 只收能 `new URL()` 解析的 `http(s)` 地址，
+`file:` 与相对路径一律回空串 —— 坏偏好不该让更新彻底不可用，也不该让偏好文件决定装什么。
+
+**验证边界**：判据在 `test-update-feedback.cjs`（`normalizeMirror` 的三类坏值、
+`mirrorFeed` 的 provider 选择、清单名与直连同一套）。**「镜像真能供一次更新」没有被真跑
+过** —— 本机没有可用的镜像端点。第一次有人真用镜像时，按 §七 的链路验一次并回写本节。
 
 ---
 
