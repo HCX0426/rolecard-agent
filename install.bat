@@ -33,6 +33,7 @@ echo [4/5] database schema + built-in roles (idempotent)
 
 echo [5/5] done.
 echo       Next: run start.bat  -  console opens at http://127.0.0.1:8000/
+echo       (that port busy? set RUN_API_PORT before start.bat; the packaged app picks a free port itself)
 echo       Optional: requirements/requirements-ocr.txt needs its OWN venv (see that file first)
 echo       Local gate (dev-skills/scripts/gate.py) additionally wants requirements/requirements-dev.txt -
 echo       deliberately NOT part of a product install: dev deps (incl. PyInstaller)

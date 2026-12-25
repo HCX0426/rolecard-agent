@@ -589,8 +589,9 @@ export function createUpdater(options: UpdaterOptions): Updater {
    *   - 手点「重启并更新」⇒ 应用要继续活着，可后端此刻**已经被停了**（备份挪到停库之后
    *     ⇒ 中止路必然落在停库之后）⇒ 必须 `restartBackend()` 拉回来，否则修一个快照撕裂
    *     换来一个"应用活着但连不上后端"的新洞。
-   * `restartBackend()` 走 `backend.ensure()`：它幂等（端口有别人在应答就 already-serving，
-   * 不会双起），且现在会复位 `quitting`，拉回的后端不失去崩溃自愈（见 backend.ts）。
+   * `restartBackend()` 走 `backend.ensure()`：它幂等（端口上已是**本程序**的后端就连它、
+   * 是别的程序就换一个空闲口起自己的，不会双起也不会连错），且现在会复位 `quitting`，
+   * 拉回的后端不失去崩溃自愈（见 backend.ts::probe）。
    *
    * 顺序：读数在前、收尾在后。理由只有一条、且不依赖 `showErrorBox` 是否阻塞 JS 线程
    * （那是 Electron 文档没给到粒度、本机也核不到的事，不敢当依据写）：收尾那两步

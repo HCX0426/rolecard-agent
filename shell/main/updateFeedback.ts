@@ -125,8 +125,9 @@ export function shouldHandoffQuitToInstall(input: QuitHandoffInput): boolean {
  *     后端由 `before-quit` 的普通收尾处理，不在这儿拉（拉了立刻又被 stop 掉，白费）。
  *   - **手点「重启并更新」**（非 quitDriven）：应用要继续活着，可后端已被停 ⇒ 必须拉回来，
  *     否则用户看到"更新中止"对话框关掉后，应用活着但连不上后端。
- * `restartBackend` 走 `backend.ensure()`：它幂等（端口有别人在应答就 already-serving，
- * 不会双起），且现在会复位 `quitting`，拉回的后端不失去崩溃自愈（见 backend.ts）。
+ * `restartBackend` 走 `backend.ensure()`：它幂等（端口上已是本程序的后端就连它，是别的
+ * 程序就换一个空闲口起自己的，不会双起也不会连错），且现在会复位 `quitting`，拉回的后端
+ * 不失去崩溃自愈（见 backend.ts::probe）。
  *
  * 判据抽成纯函数是为了能被 node 直测（shell 没有测试框架）—— 这条分错档的后果是
  * "某个档位静默掉线"，typecheck 完全看不出来。

@@ -1,19 +1,31 @@
 /**
  * 本地后端进程的生命周期归属。
  *
- * 一条不可让的规矩：**只动本壳 spawn 出来的那个进程**。端口上已经有别人起的后端时，
+ * 一条不可让的规矩：**只动本壳 spawn 出来的那个进程**。端口上已经是本程序自己的后端时，
  * 壳连它、用它，退出时**不碰它** —— 用户手动开的实例被壳杀掉，是我们赔不起的事故。
  *
  * 硬杀/崩溃那条路不靠这里：后端自己有父进程看门狗（`core/parent_watch.py`，
  * 靠下面注入的 `ROLECARD_PARENT_PID`），壳没机会执行清理时它自己走。
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { createWriteStream, existsSync, renameSync, rmSync, statSync } from "node:fs";
-import { createConnection } from "node:net";
+import {
+  createWriteStream,
+  existsSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { createConnection, createServer } from "node:net";
 import path from "node:path";
 
-/** 与 `run_api.py` 的默认绑定一致（开发期固定端口是团队约定，不靠换端口躲冲突）。 */
+/** 首选的端口：`run_api.py` 与开发期那几条脚本默认也在这儿。**它只是首选，不是事实**。 */
 export const DEFAULT_PORT = 8000;
+
+/** 首选端口被占时往上找几个。50 个足够越过"某人一口气开了十来个服务"这种形状；
+ *  找满还不空就退回首选端口，让后端的 bind 失败出声（而不是在 8000–8050 之间无尽头地跳）。 */
+const PORT_SCAN_SPAN = 50;
 
 function envPort(): number {
   const raw = process.env.ROLECARD_API_PORT;
@@ -21,8 +33,19 @@ function envPort(): number {
   return Number.isFinite(port) && port > 0 ? port : DEFAULT_PORT;
 }
 
+/**
+ * 本壳实际要用的端口 —— **唯一事实源**。
+ *
+ * 从前这里是"永远 8000"（注释自称"开发期固定端口是团队约定"）。那条约定在装机版上是错的：
+ * 别人机器上的 8000 被占是常事，而"被占"在这里会被当成"后端已经在跑了"，壳于是连上一个
+ * 陌生服务，着陆页探活全绿、界面却打不开。现在换成三步：显式配置 → 上次成功的端口 →
+ * 从首选往上找第一个空闲的，实际值记在这里，`endpoint()` / `consoleUrl()` / 子进程的
+ * `RUN_API_PORT` / updater 全读它。`probe()` 成功一次之后端口不再变，那些读点不会中途换数。
+ */
+let activePort = envPort();
+
 export function endpoint(): { host: string; port: number } {
-  return { host: "127.0.0.1", port: envPort() };
+  return { host: "127.0.0.1", port: activePort };
 }
 
 /**
@@ -85,9 +108,12 @@ export function normalizeConsoleUrl(
 
 /** 端口上有人应答吗。只做 TCP 层判定 —— 着陆页还要发真请求，两者语义不同。 */
 export function serving(timeoutMs = 300): Promise<boolean> {
-  const { host, port } = endpoint();
+  return portBusy(activePort, timeoutMs);
+}
+
+function portBusy(port: number, timeoutMs = 300): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = createConnection({ host, port });
+    const socket = createConnection({ host: "127.0.0.1", port });
     const done = (value: boolean) => {
       socket.destroy();
       resolve(value);
@@ -97,6 +123,125 @@ export function serving(timeoutMs = 300): Promise<boolean> {
     socket.once("timeout", () => done(false));
     socket.once("error", () => done(false));
   });
+}
+
+/** 这个端口上答的**是不是本程序的后端**：问一次免鉴权的 `/api/health`，看 `status` 是不是 `ok`。
+ *  只回 200 不够（任何网页服务都可能 200），只连得上更不够。超时压得很短 —— 探活串在启动路上。 */
+async function ours(port: number, timeoutMs = 1500): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return false;
+    const body = (await res.json()) as { status?: unknown };
+    return body.status === "ok";
+  } catch {
+    // 连不上 / 不是 JSON / 超时：都归"不是我们的"
+    return false;
+  }
+}
+
+/** 试绑一下这个端口：能绑 = 空着（绑完立刻放）。比"先连一下看有没有人答"可靠 ——
+ *  连接判定看不见防火墙/保留端口那一类失败，而它们恰恰会让子进程 bind 不上。 */
+function canBind(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => {
+      server.close(() => resolve(true));
+    });
+  });
+}
+
+export type Probe = {
+  /** 探完之后实际用的端口（`endpoint().port` 读的就是它）。 */
+  port: number;
+  /** 本壳 spawn 之前端口上就已有**本程序**的后端 ⇒ 连它、退出时不动它。 */
+  already: boolean;
+  /** 首选端口被占、改用了别的端口时的解释（要落日志、要能看见）；没换端口就是 null。 */
+  moved: string | null;
+};
+
+/** 上次成功用的端口（壳指过来的那份小 JSON；没有 / 坏了 / 形状不对都当"没记过"）。 */
+function rememberedPort(file: string | undefined): number | null {
+  if (!file || !existsSync(file)) return null;
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as { port?: unknown };
+    const port = typeof raw.port === "number" ? raw.port : NaN;
+    return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
+  } catch {
+    // 写了一半 / 被别的东西占了名字：当没记过，下次成功时会重写
+    return null;
+  }
+}
+
+/** 记下这次真正用上的端口。写不进去只记一行 —— 记不住端口是"下次多跳一格"，不是故障。 */
+function rememberPort(file: string | undefined, port: number, log?: (line: string) => void): void {
+  if (!file) return;
+  try {
+    writeFileSync(file, `${JSON.stringify({ port })}\n`, "utf8");
+  } catch (error) {
+    log?.(`[shell] 端口记不下来（${file}）：${String(error).slice(0, 120)}`);
+  }
+}
+
+/**
+ * 定端口（`ensure()` 的第一步，`Backend` 之外不调）。
+ *
+ * 三步，顺序就是优先级：
+ *   ① `ROLECARD_API_PORT` 显式给了：**照它用**，壳不另找 —— 只在它被占时把话说明白。
+ *      显式配置的人要的是"就这个口"，替他换掉比连不上更难查。
+ *   ② 端口上已经有本程序的后端（`/api/health` 认得出）：直接用它，不管它是哪儿来的 ——
+ *      开发态那条"先起后端、再起壳"就是靠这条成立的，壳不该再 spawn 第二个。
+ *   ③ 从首选往上找第一个空着的端口。被占用的是**别的程序**，不去连它。
+ */
+async function probe(
+  options: BackendOptions,
+): Promise<Probe> {
+  const log = options.log;
+  const saved = rememberedPort(options.portFile);
+  if (process.env.ROLECARD_API_PORT) {
+    const wanted = envPort();
+    activePort = wanted;
+    const already = await ours(wanted);
+    if (!already && (await portBusy(wanted))) {
+      log?.(
+        `[shell] ROLECARD_API_PORT=${wanted} 上答的不是本程序的后端（/api/health 不对）——` +
+          `不换端口、也不连它；后端起不来时换一个 ROLECARD_API_PORT 再来`,
+      );
+    }
+    return { port: wanted, already, moved: null };
+  }
+
+  // 记下的端口只是**候选**：它可能早被别的程序拿走了，所以照样要试绑。
+  const wanted = [saved, DEFAULT_PORT].filter((port): port is number => port !== null && port > 0);
+  const scan = Array.from({ length: PORT_SCAN_SPAN }, (_, i) => DEFAULT_PORT + i + 1);
+  let skipped: number[] = [];
+  for (const port of [...wanted, ...scan]) {
+    if (await canBind(port)) {
+      const moved =
+        skipped.length > 0
+          ? `端口 ${skipped.join("、")} 被别的程序占着，后端改用 ${port}`
+          : null;
+      activePort = port;
+      if (moved) log?.(`[shell] ${moved}`);
+      return { port, already: false, moved };
+    }
+    if (await ours(port)) {
+      // 本程序自己的后端已经在跑（用户手起的那份，或开发态的常驻后端）：连它、不动它。
+      // 壳从不起第二个 —— 两份后端共用一个库比连不上更糟。
+      activePort = port;
+      return { port, already: true, moved: null };
+    }
+    skipped = [...skipped, port];
+  }
+  // 整段都不空：回到首选端口，让子进程 bind 失败并把原因写进 backend.log（不无限往上找）。
+  activePort = DEFAULT_PORT;
+  log?.(
+    `[shell] 端口 ${DEFAULT_PORT}–${DEFAULT_PORT + PORT_SCAN_SPAN} 都不空，仍按 ${DEFAULT_PORT} 起；` +
+      `起不来的原因在 backend.log`,
+  );
+  return { port: DEFAULT_PORT, already: false, moved: null };
 }
 
 /**
@@ -130,6 +275,9 @@ export type BackendOptions = {
   cwd?: string;
   /** 意外退出/重启决策的对外留痕（壳传 logLine 进来落 shell.log；不传就只打控制台）。 */
   log?: (line: string) => void;
+  /** 上次成功用的端口记在这个文件里（壳传用户数据目录下的一份小 JSON）。
+   *  不传 = 不记忆：开发态每次从 8000 找起，免得开发机被一份陈旧记录带跑。 */
+  portFile?: string;
 };
 
 function backendCommand(
@@ -162,8 +310,9 @@ function backendCommand(
 }
 
 export type Outcome =
-  | { kind: "already-serving" }
-  | { kind: "spawned"; pid: number }
+  /** `moved`：这次换了端口时那句人话（没换就是 null）。调用方要落日志、要让界面看得见。 */
+  | { kind: "already-serving"; port: number; moved: string | null }
+  | { kind: "spawned"; pid: number; port: number; moved: string | null }
   | { kind: "failed"; reason: string };
 
 export class Backend {
@@ -185,7 +334,7 @@ export class Backend {
     private readonly options: BackendOptions & { logFile?: string } = {},
   ) {}
 
-  /** 端口没人应就拉起后端；已有人应就直接连。不等就绪 —— 着陆页自己重试。 */
+  /** 端口空着就拉起后端；已是本程序的后端就直接连。不等就绪 —— 着陆页自己重试。 */
   async ensure(): Promise<Outcome> {
     // `ensure()` 的语义是"我此刻要有一个后端在跑" ⇒ 复位 `stop()` 留下的我方回收旗子。
     // 不复位的话，被 `stopBackend()` 停掉、随后升级中止又拉回来的那个后端会带着
@@ -193,7 +342,11 @@ export class Backend {
     // "崩了不会自愈"的裸奔进程 = 把一次临时中止换来一个更糟的长期状态。
     // 开机启动与开发态启动重试循环里 quitting 本就是 false，这句是 no-op。
     this.quitting = false;
-    if (await serving()) return { kind: "already-serving" };    const command = backendCommand(this.options);
+    // 端口在这里定，**不是**在模块加载时定：`probe()` 要试绑、要问 /api/health，
+    // 而这两件事只有到了真要起后端那一刻才有意义（托盘/更新器可能在更早的地方问地址）。
+    const picked = await probe(this.options);
+    if (picked.already) return { kind: "already-serving", port: picked.port, moved: null };
+    const command = backendCommand(this.options);
     if (!command) {
       return {
         kind: "failed",
@@ -213,6 +366,7 @@ export class Backend {
         ...process.env,
         // 端口必须**同时**告诉子进程：run_api.py 认的是它自己的 RUN_API_PORT。
         // 不设就是"后端起在 8000、壳在探 8011"这种谁都没错却连不上的事故。
+        // 读的是 `endpoint()`：`probe()` 刚写好的那个实际端口，壳与后端只有这一个数。
         RUN_API_PORT: String(endpoint().port),
         // 父进程看门狗的输入：壳被硬杀/崩溃时后端自己走（见本文件顶部注释）。
         ROLECARD_PARENT_PID: String(process.pid),
@@ -251,7 +405,10 @@ export class Backend {
     this.echoToConsole(child);
     this.spawnedAt = Date.now();
     this.child = child;
-    return { kind: "spawned", pid: child.pid };
+    // 只记 spawn 成功的那个端口：连上别人（已是本程序）的那份不归本壳管，
+    // 下次启动它要是没了，我们不该被一份"上次连的是 8012"的记录带偏。
+    rememberPort(this.options.portFile, picked.port, this.options.log);
+    return { kind: "spawned", pid: child.pid, port: picked.port, moved: picked.moved };
   }
 
   /** 崩溃后按指数退避把后端拉回来：1s/2s/4s… 封顶 30s，连续 8 次不成就认输

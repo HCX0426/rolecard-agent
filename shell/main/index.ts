@@ -47,6 +47,10 @@ function backendOptions(): BackendOptions {
   const shared = {
     logFile: path.join(app.getPath("userData"), "backend.log"),
     log: logLine,
+    // 上次成功用的端口：**两种形态都记**，但只有打包态会真的用到它 —— 开发态的
+    // `ROLECARD_API_PORT` / 常驻后端比"上次那格"更该作数（`backend.ts::probe` 的优先级）。
+    // 落用户数据目录而不是安装目录：安装目录在别人机器上可能不可写。
+    portFile: path.join(app.getPath("userData"), "backend-port.json"),
   };
   if (!app.isPackaged) return shared;
   return {
@@ -160,14 +164,20 @@ if (app.isPackaged) app.setAppUserModelId("com.rolecardagent.desktop");
 function report(outcome: Outcome): void {
   switch (outcome.kind) {
     case "already-serving":
-      console.log(`[shell] ${endpoint().host}:${endpoint().port} 上已有后端（不是本壳起的）→ 直接连它，退出时不动它`);
+      console.log(
+        `[shell] ${endpoint().host}:${outcome.port} 上已有本程序的后端（不是本壳起的）→ 直接连它，退出时不动它`,
+      );
       break;
     case "spawned":
-      console.log(`[shell] 已拉起本地后端（pid ${outcome.pid}），退出时回收`);
+      console.log(`[shell] 已拉起本地后端（pid ${outcome.pid}，端口 ${outcome.port}），退出时回收`);
+      // 换了端口这件事**必须落 shell.log**：打包态没有终端，而"控制台为什么在 8012 上"
+      // 只有这一行说得清（着陆页也会显示这个地址，两边对得上才查得动）。
+      if (outcome.moved) logLine(outcome.moved);
       break;
     case "failed":
       // 不静默：着陆页会显示"没能启动"，但原因只有这里说得清。
       console.error(`[shell] 拉不起本地后端：${outcome.reason}`);
+      logLine(`拉不起本地后端：${outcome.reason}`);
       break;
   }
 }

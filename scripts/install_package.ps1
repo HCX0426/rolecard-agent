@@ -204,24 +204,51 @@ if ($a -ne $b) { throw ("installed BACKEND is not the fresh build (sha256 differ
 
 if (-not $NoLaunch) {
     Write-Host "[5/6] launching"
-    # 端口与壳同一条口径（`shell/main/backend.ts` 的 `envPort()`：`ROLECARD_API_PORT`，默认 8000）。
-    # 这里从前**写死 8000**，而开发态那条服务也在 8000（`docs/开发流程.md` 的"换后端=换库"那节
-    # 自陈过这个撞法）—— 于是 `health=200` 完全可能是**dev 那份后端**答的：验的从来不是刚装上的东西。
+    # 端口口径与壳一致，但**不能只认一个数**：`shell/main/backend.ts::probe()` 会先试
+    # `ROLECARD_API_PORT`（没设就是 8000），被别的程序占着就往上找第一个空闲端口，并把真正
+    # 用上的那个写进用户数据目录的 `backend-port.json`。所以这里每轮把"记下的端口"一起问，
+    # 谁答 200 谁就是这次的端口。从前写死 8000：装是装成功了，可在**一台 8000 被占的机器**上
+    # 验收必然报失败 —— 而"别的机器上 8000 被占"正是装机版的常态。
+    $userData = Join-Path $env:APPDATA "rolecard-agent"
+    $portFile = Join-Path $userData "backend-port.json"
     $apiPort = 8000
     if ($env:ROLECARD_API_PORT -and $env:ROLECARD_API_PORT -match '^\d+$') {
         $apiPort = [int]$env:ROLECARD_API_PORT
     }
-    $base = "http://127.0.0.1:$apiPort"
+    $preferred = $apiPort
+    $launchAt = Get-Date
     Start-Process -FilePath $installedExe | Out-Null
     # 轮询而不是睡死一个没被量过的 20 秒。
     $answer = $null
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Seconds 2
-        try {
-            $h = Invoke-WebRequest -Uri "$base/api/health" -UseBasicParsing -TimeoutSec 5
-            if ($h.StatusCode -eq 200) { $answer = $h.Content; break }
-        } catch { }
+        # 显式配了端口的人要的就是那个口（壳也不会替他换），只问它；没配才跟着壳换。
+        # 只认**这次启动之后**写下的那份记录：上一次安装留下的旧端口可能已被别的程序接手，
+        # 照它去问会拿到一个"别人答的 200"，反而把一次正常安装报成失败。
+        $candidates = @($preferred)
+        if (-not $env:ROLECARD_API_PORT -and (Test-Path $portFile)) {
+            try {
+                $written = (Get-Item -LiteralPath $portFile).LastWriteTime
+                if ($written -ge $launchAt.AddSeconds(-2)) {
+                    $saved = [int]((Get-Content -Raw -Encoding UTF8 $portFile | ConvertFrom-Json).port)
+                    if ($saved -gt 0 -and $saved -lt 65536 -and $saved -ne $preferred) { $candidates += $saved }
+                }
+            } catch {
+                # 写了一半 / 被别的东西占了名字：当没记过，下一轮再看
+            }
+        }
+        foreach ($candidate in $candidates) {
+            try {
+                $h = Invoke-WebRequest -Uri "http://127.0.0.1:$candidate/api/health" -UseBasicParsing -TimeoutSec 5
+                if ($h.StatusCode -eq 200) { $answer = $h.Content; $apiPort = $candidate; break }
+            } catch {
+                # 这个口没起来 / 起得慢：下一轮再来
+            }
+        }
+        if ($answer) { break }
     }
+    # 实际端口回填给后面所有 URL：换过口这件事必须由读数体现，不能默认它还在首选端口上。
+    $base = "http://127.0.0.1:$apiPort"
     if (-not $answer) {
         # **先取证再死**（2026-10-10 实测：自动化上下文里 Start-Process 起壳会秒退——
         # 0 退出、零日志、无崩溃记录，而上面那句 throw 只说"没答"，现场一点不留）。
@@ -233,7 +260,6 @@ if (-not $NoLaunch) {
         Write-Host "      [诊断] 60s 内 :$apiPort 无人应答 —— 现场："
         Write-Host "      [诊断] ① 安装目录下存活进程数 = $($alive.Count)"
         $alive | ForEach-Object { Write-Host "      [诊断]    pid=$($_.ProcessId) $($_.Name)" }
-        $userData = Join-Path $env:APPDATA "rolecard-agent"
         foreach ($logName in "shell.log", "backend.log") {
             $logPath = Join-Path $userData $logName
             if (Test-Path $logPath) {
