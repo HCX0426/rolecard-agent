@@ -339,6 +339,12 @@ export const api = {
         includeMemory ? `?include_memory=${includeMemory}` : ""
       }`,
     ),
+  /** 随包示例卡（`public/st-cards/` 里的静态文件，后端静态托管）。
+   *  2026-12-27 收进 api 层：此前 `RolesPage` 里是一句裸 `fetch` —— 与 `lib/limits.ts`
+   *  修过的同一类问题（没有超时、错误不归一、失败只得到一句 `res.ok` 判断）。
+   *  静态文件同样走统一 transport：状态码、错误文案、断网归一都只有一处。 */
+  fetchSampleCard: async (file: string): Promise<Blob> =>
+    (await requestBlob("GET", `/st-cards/${encodeURIComponent(file)}`)).blob,
 };
 
 // ---- 契约类型的再导出面（P3-1 第四刀：类型按路由域住在隔壁文件，接口面留在这里）

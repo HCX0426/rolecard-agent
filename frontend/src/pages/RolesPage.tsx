@@ -134,9 +134,8 @@ export default function RolesPage({
 
   async function importSample(file: string) {
     try {
-      const res = await fetch(`/st-cards/${file}`);
-      if (!res.ok) throw new Error(`示例卡取不到（HTTP ${res.status}）`);
-      const blob = await res.blob();
+      // 走 api 层而不是裸 fetch：状态码与失败文案归一在 transport 一处（同 lib/limits.ts 那条收口）。
+      const blob = await api.fetchSampleCard(file);
       await importCard(new File([blob], file, { type: "application/json" }));
       setShowSamples(false);
     } catch (e) {
