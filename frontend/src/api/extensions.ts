@@ -10,10 +10,9 @@
  *  生成的 `DomainsViewItem` 退化成 `additionalProperties: true`（一个空对象）。
  *  这里按 `/api/domains` 的**运行时真相**手写两格 —— 后端 `list_domains` 恒给这两个键，
  *  与采样期有没有域无关。 */
-export interface DomainInfo {
-  id: string;
-  display_name: string;
-}
+import type { components } from "./schema.gen";
+
+export type DomainInfo = components["schemas"]["McpServersViewServersItem"];
 
 /** 工具目录里的一行（内核与域两类共用这个形状：name + description + 可选 domain）。
  *
