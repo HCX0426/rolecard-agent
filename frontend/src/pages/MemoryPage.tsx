@@ -13,18 +13,27 @@
 // 怎么保证没改行为：正文从 components/MemoryPanel.tsx **逐字搬来**（两卡的状态与处理器、
 // JSX、注释一字未动）；`SettingsPage.test.tsx` 里记忆族的用例整体迁来 `MemoryPage.test.tsx`
 // （render 目标换成 `<MemoryPage />`，断言不动），用例数搬走而非删除。
+//
+// 2026-12-27 再拆一层（行为不变）：这张卡原来 352 行、整页 951 行，改一条记忆的行内编辑
+// 要在一张长卡里翻到它那 113 行。两块纯展示各搬去 `pages/memory/`：
+//   · `MergeBar`  —— 合并工具条（选中了几条、改合并后的句子、点合并）；
+//   · `MemoryList` —— 逐条列表（钉住 / 要紧程度 / 行内改 / 删除）。
+// **state 一律不搬**：`editingId` / `editDraft` / `mergePick` / `mergeDraft` / `itemBusy`
+// 与 `mem` / `memDraft` 留在这里往下传 —— `withItems` 那一族成功后要同时改这些 state 与
+// 页面顶部的桶视图（作用域 / 分层），搬进子组件就断开了。哪些块**故意不抽**见文件末尾注释。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type RoleCard, type RuntimePayload, type MemoryPayload, type MemoryItem } from "../api";
 import { useConfirm } from "../hooks/useConfirm";
 import { Button, Card, Notice, Switch } from "../components/ui";
 import { failureStatus } from "../lib/errors";
+import MemoryList from "./memory/MemoryList";
+import MergeBar from "./memory/MergeBar";
 import {
   CADENCES,
   CATEGORY_META,
   categoryLabel,
   importanceLabel,
   MAX_FACT,
-  sourceLabel,
 } from "../lib/memoryLabels";
 
 // 响应契约（R1031-30）：GET/PUT `/api/settings/memory` 的精确手模在 `api/memory.ts`
@@ -728,167 +737,31 @@ export default function MemoryPage() {
             记住
           </Button>
         </div>
-        {/* 合并那条工具条只在选了东西时长出来（平时列表就是列表，不摆一排永远用不上的控件）。 */}
-        {picked.length > 0 && (
-          <div className="mt-2 rounded-lg border border-slate-300 bg-slate-100/70 px-2.5 py-2 text-xs dark:border-white/15 dark:bg-white/5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-600">
-                已选 {picked.length} 条{picked.length < 2 ? " —— 再选一条就能合并" : ""}
-              </span>
-              <button
-                onClick={() => setMergePick([])}
-                className="shrink-0 rounded px-1.5 py-0.5 text-11 text-slate-500 hover:text-slate-700"
-              >
-                取消选择
-              </button>
-            </div>
-            {picked.length === 2 && (
-              <>
-                <label className="mt-1.5 block text-11 text-slate-500">
-                  合并成一条（先勾的那条留下，含它"用过几次"与钉住状态）
-                  {/* 钉住状态不跟着搬：留下的永远是先勾那条，所以"先勾了个没钉住的、
-                      后勾的钉住了"这个顺序会让钉住悄悄掉档 —— 说清楚比偷偷换更好。 */}
-                  {!picked[0].pinned && picked[1].pinned && (
-                    <span className="mt-0.5 block text-amber-600 dark:text-amber-400">
-                      注意：会留下「未钉住」的那条，钉住状态不跟着搬。要反过来留，先取消选择、
-                      再按你想要的顺序重选一遍。
-                    </span>
-                  )}
-                </label>
-                <textarea
-                  value={mergeDraft}
-                  onChange={(e) => setMergeDraft(e.target.value)}
-                  rows={2}
-                  maxLength={MAX_FACT}
-                  aria-label="合并后的句子"
-                  className="mt-1 w-full resize-none rounded-lg border border-slate-200 bg-surface px-2 py-1.5 text-xs text-slate-700 focus:border-blue-400 focus:outline-none"
-                />
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="text-10 text-slate-400">
-                    {mergeDraft.length}/{MAX_FACT}
-                  </span>
-                  <Button variant="primary" onClick={doMerge} disabled={itemBusy}
-                    className="rounded-lg px-3 py-1 text-xs">
-                    合并（留 1 条）
-                  </Button>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-        <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto">
-          {(mem?.items ?? []).map((item) => (
-            <li
-              key={item.id}
-              className="group flex items-start gap-2 rounded-lg border border-slate-100 px-2 py-1.5 text-xs"
-            >
-              <input
-                type="checkbox"
-                checked={mergePick.includes(item.id)}
-                onChange={() => togglePick(item.id)}
-                disabled={itemBusy}
-                title="选来合并：一次合两条，先勾的那条留下"
-                aria-label={`选择这条记忆用于合并`}
-                className="mt-1 shrink-0"
-              />
-              {editingId === item.id ? (
-                // 行内编辑：整行换成输入框 + 计数器 + 取消/保存。不做 contenteditable ——
-                // 那一套会让"点哪儿算编辑、点哪儿算勾选"变成猜，而字数上限也没地方显示。
-                <span className="min-w-0 flex-1">
-                  <input
-                    value={editDraft}
-                    onChange={(e) => setEditDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") saveEdit(item);
-                      if (e.key === "Escape") cancelEdit();
-                    }}
-                    maxLength={MAX_FACT}
-                    disabled={itemBusy}
-                    aria-label="改这条记忆"
-                    className="w-full rounded-lg border border-slate-200 bg-surface px-2 py-1 text-xs text-slate-700 focus:border-blue-400 focus:outline-none"
-                  />
-                  <span className="mt-1 flex items-center justify-between gap-2">
-                    <span className="text-10 text-slate-400">
-                      {editDraft.length}/{MAX_FACT}
-                      {/* 超上限后端是**截断**不是报错，所以这里提前说一声。 */}
-                      {editDraft.length >= MAX_FACT ? " · 再打会被截断" : ""}
-                    </span>
-                    <span className="flex shrink-0 gap-1.5">
-                      <button
-                        onClick={cancelEdit}
-                        className="rounded px-1.5 py-0.5 text-11 text-slate-500 hover:text-slate-700"
-                      >
-                        取消
-                      </button>
-                      <Button variant="primary" onClick={() => saveEdit(item)} disabled={itemBusy || !editDraft.trim()}
-                        className="rounded px-2 py-0.5 text-11">
-                        保存
-                      </Button>
-                    </span>
-                  </span>
-                </span>
-              ) : (
-                <>
-                  <span className="min-w-0 flex-1 break-words text-slate-700">
-                    {item.text}
-                    {/* 元信息收干净（2026-10-31，dsh 生态共识：界面呈现"记忆是什么、归哪一轨"，
-                    来源与命中次数是内部统计 → 收进 title 悬停）。要紧程度是真实生效的档位
-                    （注入带【要紧】标记），保留常显——键盘/触屏也能改，不再 hover 才出现。 */}
-                    <span
-                      className="mt-0.5 block text-10 text-slate-400"
-                      title={`来源：${sourceLabel(item.source)} · 注入过 ${item.hit_count} 次`}
-                    >
-                      {categoryLabel(item.category ?? "longterm")}
-                      {item.pinned ? " · 已钉住" : ""}
-                      <label className="ml-1.5 inline-flex items-center gap-1">
-                        <select
-                          value={String(item.importance ?? 1)}
-                          disabled={itemBusy}
-                          onChange={(e) => void setItemImportance(item, Number(e.target.value))}
-                          aria-label="要紧程度"
-                          title={
-                            "要紧 = 注入时带【要紧】标记、排序里权重最高；次要 = 活跃数超限时最先被退役（不删）。\n" +
-                            "与「钉住」是两件事：钉住完全不进淘汰与整理，这一档只管还在池里时排多前。"
-                          }
-                          className="rounded border border-slate-200 bg-surface px-1 py-0 text-10 text-slate-600"
-                        >
-                          {[0, 1, 2].map((tier) => (
-                            <option key={tier} value={tier}>
-                              {importanceLabel(tier)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </span>
-                  </span>
-                  <button
-                    onClick={() => startEdit(item)}
-                    disabled={itemBusy}
-                    title="改这条的文字（事实对、话说错了就用它，不用删了重记）"
-                    className="shrink-0 rounded px-1.5 py-0.5 text-11 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
-                  >
-                    改
-                  </button>
-                  <button
-                    onClick={() => void togglePin(item)}
-                    disabled={itemBusy}
-                    title={item.pinned ? "取消钉住（允许被淘汰/整理）" : "钉住（不参与淘汰与整理）"}
-                    className="shrink-0 rounded px-1.5 py-0.5 text-11 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
-                  >
-                    {item.pinned ? "取消钉住" : "钉住"}
-                  </button>
-                  <button
-                    onClick={() => void removeItem(item)}
-                    disabled={itemBusy}
-                    className="shrink-0 rounded px-1.5 py-0.5 text-11 text-slate-500 hover:text-red-600 dark:hover:text-red-400"
-                  >
-                    删除
-                  </button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
+        {/* 合并工具条与逐条列表各自成块（2026-12-27 从这张卡里抽出，见 pages/memory/）：
+            state 与请求都留在这里，两块只收 props。 */}
+        <MergeBar
+          picked={picked}
+          draft={mergeDraft}
+          onDraftChange={setMergeDraft}
+          onClear={() => setMergePick([])}
+          onMerge={doMerge}
+          busy={itemBusy}
+        />
+        <MemoryList
+          items={mem?.items ?? []}
+          editingId={editingId}
+          editDraft={editDraft}
+          onEditDraftChange={setEditDraft}
+          onStartEdit={startEdit}
+          onCancelEdit={cancelEdit}
+          onSaveEdit={saveEdit}
+          mergePick={mergePick}
+          onTogglePick={togglePick}
+          onSetImportance={setItemImportance}
+          onTogglePin={togglePin}
+          onRemove={removeItem}
+          itemBusy={itemBusy}
+        />
         {mem?.over_limit && (
           <p className="mt-1.5 text-11 text-amber-600 dark:text-amber-400">
             活跃记忆已达上限（{mem.active_count}/{mem.limit}）—— 最弱的已被退役（没删，可撤销）。
@@ -949,3 +822,21 @@ export default function MemoryPage() {
     </div>
   );
 }
+
+// 哪些块**故意没抽**（2026-12-27 拆分时逐块判断，理由都是"抽了就要改行为或断线"）：
+//
+//   · 页头（标题 + 注入总闸药丸 + 读桶失败重试）—— 这页的英雄元素，与 `toggleMemory` /
+//     `loadErr` / `retryLoad` 一一绑定；抽出去只剩一个 props 更长的壳，读的人反而要跳一次。
+//   · 作用域 select + 「整理记忆」按钮 —— `consolidateNow` 要同时改 `mem` / `memDraft` /
+//     `memMsg`，且"整理"是对当前桶的动作，和作用域 state 是同一件事。
+//   · 分层标签条 + 每层注入开关 —— `changeMemLayer` 会先走未保存确认再 `resetBucketView()`，
+//     把 `memDraft` 一起清；抽走等于把"草稿与层绑定"这条隐式契约拆到两个文件里。
+//   · 新增一条的输入框 —— 三行 JSX + 一个 `addFact`，抽出去是纯搬运，不值一个新文件。
+//   · 加载骨架 —— 与 `memLoading` 同生，`role="status"` 的可观察证据留在测试里，抽走只增间接层。
+//   · 超限提示 + 「原文视图 / 整段编辑」textarea + 底部保存/清空/字数 —— 它们共用 `memDraft`
+//     这**同一份**草稿（底部「保存」发的就是 textarea 里那段），与页级"当前看哪一层"耦合；
+//     且底部那行消息（`memMsg` / `memErr`）是整页的操作回执，不属于任何一块列表。
+//
+// `MemoryPage:452` 的渲染期派生 state（`seededPickKey`）与 `:496` 的 effect 是既有写法，
+// 本次拆分**原样保留**：前者是官方认可的"渲染期按 key 重置"，后者 lint 把 effect 里 await
+// 之后的 setState 算成了同步 setState（误报）。两处都动不得 —— 动了就是改行为。
