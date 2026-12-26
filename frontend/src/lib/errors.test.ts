@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../api";
-import { describeError, failureStatus } from "../lib/errors";
+import { describeError, failureStatus, savedButNotLive } from "../lib/errors";
 
 describe("describeError 的分档", () => {
   it("status=0 且 kind=network：底层英文不透传，给一句可行动的话", () => {
@@ -52,5 +52,33 @@ describe("describeError 的分档", () => {
     expect(failureStatus("角色列表加载", new Error("boom"), "（先用兜底开场白）")).toBe(
       "角色列表加载失败：boom（先用兜底开场白）",
     );
+  });
+
+  describe("savedButNotLive：后端说「存下了、没装上」时界面不许再喊已生效", () => {
+    // 这一族从前的形状：后端写库成功、热重建抛异常 → 回 500 → 界面喊"保存失败"，
+    // 用户重试撞「已存在」。后端改回成功后，前端必须认这个字段，否则话说反。
+    it("reloaded:false 且带原因 ⇒ 给一句「已保存，但没装上」+ 原因", () => {
+      const msg = savedButNotLive({
+        reloaded: false,
+        reload_error: "没有任何可用的嵌入端点",
+      });
+      expect(msg).toContain("配置已保存");
+      expect(msg).toContain("没装上");
+      expect(msg).toContain("没有任何可用的嵌入端点");
+    });
+
+    it("原因缺失或空串 ⇒ 说「原因未给出」，而不是渲染出一个空冒号", () => {
+      expect(savedButNotLive({ reloaded: false })).toContain("原因未给出");
+      expect(savedButNotLive({ reloaded: false, reload_error: "   " })).toContain("原因未给出");
+    });
+
+    it("成功回执（没有这两个键 / reloaded:true）⇒ null，调用方照旧说「已保存」", () => {
+      expect(savedButNotLive({})).toBeNull();
+      expect(savedButNotLive({ reloaded: true })).toBeNull();
+      // 非对象（null / 字符串 / undefined）不许炸 —— 这个函数会在每个保存点被调用。
+      expect(savedButNotLive(null)).toBeNull();
+      expect(savedButNotLive("ok")).toBeNull();
+      expect(savedButNotLive(undefined)).toBeNull();
+    });
   });
 });

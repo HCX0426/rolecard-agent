@@ -9,7 +9,7 @@ import {
 } from "../api";
 import QuietLine from "./QuietLine";
 import { Card, Button } from "./ui";
-import { failureStatus } from "../lib/errors";
+import { failureStatus, savedButNotLive } from "../lib/errors";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 
 // ---------------------------------------------------------------- 运行环境（可改 + 只读混合）
@@ -100,10 +100,13 @@ export function RuntimePanel() {
     if (Object.keys(values).length === 0) return;
     setErr("");
     await run(async () => {
-      absorb(await api.put<RuntimePayload>("/api/settings/runtime", { values }));
+      const payload = await api.put<RuntimePayload>("/api/settings/runtime", { values });
+      absorb(payload);
       // 静默状态要跟着刷一次：改了「开口间隔」，那句"不足 N 分钟"与下一次的时刻都是它算的。
       void loadQuiet();
-      setSaved("已保存并生效");
+      // 覆盖值已经落库；但热重建可能失败（后端会把它降级成 `reloaded: false`）。
+      // 那种情况下喊「已保存并生效」是说反话 —— 用户会以为新值在跑，而其实没有。
+      setSaved(savedButNotLive(payload) ?? "已保存并生效");
       if (savedTimer.current) clearTimeout(savedTimer.current);
       savedTimer.current = setTimeout(() => setSaved(""), 3000);
     });

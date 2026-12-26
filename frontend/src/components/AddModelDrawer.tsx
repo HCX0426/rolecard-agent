@@ -19,7 +19,7 @@ import {
   type ProviderGroup,
 } from "../api";
 import { Button, Modal } from "./ui";
-import { describeError, failureStatus } from "../lib/errors";
+import { describeError, failureStatus, savedButNotLive } from "../lib/errors";
 
 /** 供应商来源：已配置的凭据组（沿用 key）或目录里的新供应商（要填 key）。 */
 type Source =
@@ -172,11 +172,20 @@ export function AddModelDrawer({
     setError("");
     setAddedWarning("");
     try {
-      const res = await api.post<{ added: { name: string } }>(
+      const res = await api.post<{ added: { name: string }; reloaded?: boolean; reload_error?: string }>(
         "/api/settings/models",
         target,
       );
       const name = res.added.name;
+      // 加进去了，但热重建失败：这台模型**暂时还用不了**。必须在这里说，否则用户以为
+      // 加完就能选它，下一轮对话却报错。后端从 500 降级成 200 + reloaded:false。
+      const notLive = savedButNotLive(res);
+      if (notLive) {
+        setAddedName(name);
+        setAddedWarning(`${notLive}。可先关闭本抽屉，修好之后再存一次。`);
+        onAdded(name);
+        return;
+      }
       if (probe && (probe.tools !== null || probe.vision !== null)) {
         try {
           await api.patch(`/api/settings/models/${name}/capabilities`, {

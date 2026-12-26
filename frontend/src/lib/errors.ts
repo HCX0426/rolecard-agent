@@ -45,3 +45,23 @@ export function describeError(e: unknown, fallback = "操作失败"): string {
 export function failureStatus(prefix: string, e: unknown, tail = ""): string {
   return `${prefix}失败：${describeError(e)}${tail}`;
 }
+
+/**
+ * 后端「存下了，但这次没装上」的回执 —— `{ reloaded: false, reload_error: "…" }`。
+ *
+ * 为什么要有这一层（2026-12-27）：每个设置端点的顺序都是「先写库（commit 已发生）、
+ * 再热重建」。重建抛异常时后端从前回 500，而**写入早已落库** —— 用户看到「保存失败」
+ * 就再点一次，于是撞「已存在」/「不存在」，配置却已经生效了。后端改成成功后把重载结果
+ * 放进响应体（见 `api/deps.py` 的 `reload_runtime`），前端这一侧就得**认这个字段**：
+ * 否则界面照样喊「已保存并生效」，说的仍是假话。
+ *
+ * 返回一句给用户的话（`null` = 一切正常，调用方照旧说"已保存"）。
+ */
+export function savedButNotLive(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const reloaded = (payload as { reloaded?: unknown }).reloaded;
+  if (reloaded !== false) return null;
+  const reason = (payload as { reload_error?: unknown }).reload_error;
+  const why = typeof reason === "string" && reason.trim() ? reason : "原因未给出";
+  return `配置已保存，但这次没装上：${why}（重启后生效，或修好上面这条再存一次）`;
+}
