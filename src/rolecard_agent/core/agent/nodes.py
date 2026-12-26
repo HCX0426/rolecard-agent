@@ -32,12 +32,11 @@ from rolecard_agent.base.scopes import role_knowledge_scopes_ctx, turn_image_ctx
 from rolecard_agent.base.text import text_of
 from rolecard_agent.config import Settings
 from rolecard_agent.core.agent.guard import check
-from rolecard_agent.core.agent.history import (  # noqa: F401 - re-export 旧导入面
-    _can_start_history,
-    trim_history,
-)
 from rolecard_agent.core.agent.history import (
     depth_insert_at as _depth_insert_at,
+)
+from rolecard_agent.core.agent.history import (  # noqa: F401 - re-export 旧导入面
+    trim_history,
 )
 from rolecard_agent.core.agent.message_shape import (  # noqa: F401 - re-export 旧导入面
     empty_stream_detail as _empty_stream_detail,
