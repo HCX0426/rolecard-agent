@@ -18,6 +18,9 @@ import { formatUtcNaive, localDateKey } from "../lib/quiet";
 import { Button, Modal, Notice } from "./ui";
 import { describeError } from '../lib/errors';
 
+/** 追加渲染的硬顶（300 条 = 10 页）。超了就裁掉最早的那些，见 `fetchPage`。 */
+const TIMELINE_MAX_ITEMS = 300;
+
 /** 顶部那个下拉：一个控件而不是四个开关 —— "对话"锚点单独看没有意义（§6.2）。 */
 const FILTERS: { key: string; label: string; kinds: string | null }[] = [
   { key: "all", label: "全部", kinds: null },
@@ -113,7 +116,14 @@ export default function TimelineDrawer({
       try {
         const page = await api.get<TimelinePage>(url);
         if (req !== reqRef.current) return;
-        setItems((prev) => (append ? [...prev, ...(page.items ?? [])] : (page.items ?? [])));
+        // 追加要有上限：每页 30 条、无裁剪时，一路点「加载更多」会把整个角色的时间线
+        // 全堆进 DOM（对照 `AuditPanel` 是固定 100 条单页）。超过上限就**从头部裁**：
+        // 用户往下翻时看的是最新那一段，砍掉最早的不影响阅读，而"越滚越卡"是实打实的。
+        setItems((prev) =>
+          append
+            ? [...prev, ...(page.items ?? [])].slice(-TIMELINE_MAX_ITEMS)
+            : (page.items ?? []),
+        );
         setCursor(page.next_cursor);
         setTruncated(page.truncated ?? false);
       } catch (e) {

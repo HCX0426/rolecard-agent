@@ -155,6 +155,36 @@ describe("TimelineDrawer 事件簿", () => {
     expect(screen.getByText("更早的一条")).toBeTruthy();
   });
 
+  it("追加有硬顶：一路「加载更多」不许把整条时间线都堆进 DOM", async () => {
+    // 每页 30 条、无裁剪时，一个写得久的角色能把上千条塞进这一个抽屉 —— 越滚越慢，
+    // 而用户往下翻时看的本来就是最新那一段。超过 300 条就从**头部**裁。
+    const PAGE = 30;
+    const TOTAL_PAGES = 12; // 12 × 30 = 360 条 > 300
+    let pageNo = 0;
+    apiMock.get.mockImplementation(async () => {
+      const start = pageNo * PAGE;
+      pageNo += 1;
+      return page(
+        Array.from({ length: PAGE }, (_, i) =>
+          ev({ text: `第${start + i}条`, ref_id: start + i }),
+        ),
+        { next_cursor: pageNo < TOTAL_PAGES ? `c|reachout|${pageNo}` : null },
+      );
+    });
+    renderDrawer();
+    await waitFor(() => expect(screen.getByText("第0条")).toBeTruthy());
+    for (let i = 1; i < TOTAL_PAGES; i += 1) {
+      fireEvent.click(screen.getByRole("button", { name: /加载更多/ }));
+      await waitFor(() => expect(pageNo).toBe(i + 1));
+    }
+    // 最新那段还在（第359条 = 最后一条）。
+    await waitFor(() => expect(screen.getByText("第359条")).toBeTruthy());
+    // 最早那些已经被裁掉（360 条里只留最后 300 条 ⇒ 第0条必须不在了）。
+    expect(screen.queryByText("第0条")).toBeNull();
+    expect(screen.queryByText("第59条")).toBeNull();
+    expect(screen.getByText("第60条")).toBeTruthy();
+  });
+
   it("有会话才给跳转，没有就不给死链（thread_id 由后端回落成 null）", async () => {
     const { onOpenThread } = renderDrawer();
     apiMock.get.mockResolvedValue(
