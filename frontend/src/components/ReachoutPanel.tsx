@@ -12,6 +12,7 @@
 // 显示各算一遍，改窗口时只有一边会跟着变。
 // 默认展开的规则偏向"别藏东西"：只有一条、或这一摞里有未读 → 直接摊开；
 // 只有**整摞都已读**才折起来 —— 折叠要解决的是旧消息糊成流水账，不是藏新消息。
+import { failureStatus } from "../lib/errors";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalBehavior } from "../hooks/useModalBehavior";
@@ -19,7 +20,6 @@ import { api, type ReachoutsPage, type ReachoutRow } from "../api";
 import { formatUtcNaive } from "../lib/quiet";
 import QuietLine from "./QuietLine";
 import { useConfirm } from "../hooks/useConfirm";
-import { describeError } from '../lib/errors';
 
 const DAY_MS = 86_400_000;
 
@@ -158,7 +158,7 @@ export default function ReachoutPanel({
         });
       })
       .catch((e) => {
-        if (seq === reqSeqRef.current) setErr(`加载失败：${describeError(e)}`);
+        if (seq === reqSeqRef.current) setErr(failureStatus("加载", e));
       })
       .finally(() => {
         if (seq === reqSeqRef.current) setLoading(false);
@@ -190,7 +190,7 @@ export default function ReachoutPanel({
       await api.deleteReachout(row.id ?? 0);
       await reload();
     } catch (e) {
-      setErr(`删除失败：${describeError(e)}`);
+      setErr(failureStatus("删除", e));
     }
   }
 
@@ -209,7 +209,7 @@ export default function ReachoutPanel({
       await api.clearReachouts(roleFilter ?? undefined);
       await reload();
     } catch (e) {
-      setErr(`清空失败：${describeError(e)}`);
+      setErr(failureStatus("清空", e));
     }
   }
 
@@ -233,7 +233,7 @@ export default function ReachoutPanel({
         setData(p);
         onUnreadChange(p.unread);
       } catch (e) {
-        setErr(`操作失败：${describeError(e)}`);
+        setErr(failureStatus("操作", e));
       }
       return;
     }

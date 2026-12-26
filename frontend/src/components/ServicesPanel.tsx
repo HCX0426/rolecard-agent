@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, USAGE_LABEL, type ModelSettings } from "../api";
 import type { ServiceCategoryView, ServiceEndpoint, ServicesView } from "../api";
 import { useConfirm } from "../hooks/useConfirm";
-import { describeError } from '../lib/errors';
+import { failureStatus } from "../lib/errors";
 
 // 载荷契约（ServiceEndpoint/ServiceCategoryView/ServicesView）住在 `api/services.ts`（`R102-22`）：
 // 那里自称"与后端契约一一对应"，契约测试也只读它 —— 组件本地声明等于契约的两张脸。
@@ -86,7 +86,7 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
       setProviders(s.providers ?? []);
       return true;
     } catch (e) {
-      setError(`加载失败：${describeError(e)}`);
+      setError(failureStatus("加载", e));
       return false;
     }
   }, []);
@@ -104,7 +104,7 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
     } catch (e) {
       // 探测失败不能报成"已重新检测"：如实说失败，下面照旧读回上一次的台账。
       ok = false;
-      setError(`重新检测失败：${describeError(e)}（下方是上一次的检测结果）`);
+      setError(failureStatus("重新检测", e, "（下方是上一次的检测结果）"));
     }
     // `load` 不再抛：失败时它自己把原因写进 error，这里只记"这一趟没全绿"。
     if (!(await load())) {
@@ -136,7 +136,7 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
     bootProbe.current ??= api.post("/api/services/probe").catch(() => {});
     bootProbe.current
       .then(() => load())
-      .catch((e) => setError(`加载失败：${describeError(e)}`));
+      .catch((e) => setError(failureStatus("加载", e)));
   }, [visible, load]);
 
   // 页签激活（隐藏→显示）时重取一次台账：面板常驻挂载，模型页刚删过模型/引用行，切回来
@@ -151,7 +151,7 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
       bootJustStarted.current = false;
       return; // 首次激活的台账由上面的 bootProbe 链负责，不重复读
     }
-    load().catch((e) => setError(`加载失败：${describeError(e)}`));
+    load().catch((e) => setError(failureStatus("加载", e)));
   }, [visible, load]);
 
   const run = async (id: string, fn: () => Promise<void>, okMsg: string) => {
@@ -167,7 +167,7 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
           : `${okMsg}，但列表没刷新出来· ${new Date().toLocaleTimeString()}`,
       );
     } catch (e) {
-      setError(`保存失败：${describeError(e)}`);
+      setError(failureStatus("保存", e));
     } finally {
       setBusy(null);
     }

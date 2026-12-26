@@ -45,7 +45,7 @@ import ThinkingPanel from "../components/chat/ThinkingPanel";
 // Markdown 渲染栈经 components/MarkdownLazy 懒加载（审计 #3）：栈本体约占本 chunk
 // 一半，只在第一条助手消息出现时才拉；这个页面不得再静态 import ../Markdown。
 import { MarkdownLazy } from "../components/MarkdownLazy";
-import { describeError, failureStatus } from '../lib/errors';
+import { describeError, failureStatus } from "../lib/errors";
 
 export default function ChatPage({
   deepThread = null,

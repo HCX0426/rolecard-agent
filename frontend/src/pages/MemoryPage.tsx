@@ -17,7 +17,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type RoleCard, type RuntimePayload, type MemoryPayload, type MemoryItem } from "../api";
 import { useConfirm } from "../hooks/useConfirm";
 import { Button, Card, Notice } from "../components/ui";
-import { describeError, failureStatus } from "../lib/errors";
+import { failureStatus } from "../lib/errors";
 import {
   CADENCES,
   CATEGORY_META,
@@ -124,7 +124,7 @@ export default function MemoryPage() {
       if (seq !== loadSeqRef.current) return;
       setMem(null);
       setMemDraft("");
-      setLoadErr(`加载失败：${describeError(e)}`);
+      setLoadErr(failureStatus("加载", e));
     } finally {
       if (seq === loadSeqRef.current) setMemLoading(false);
     }

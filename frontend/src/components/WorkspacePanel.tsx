@@ -13,7 +13,7 @@ import { api, type TreeResult, type WorkspaceDir } from "../api";
 import { Button } from "./ui";
 import { IconFolder } from "./icons";
 import { NativeDirPickerButton } from "./NativeDirPickerButton";
-import { describeError } from "../lib/errors";
+import { failureStatus } from "../lib/errors";
 import { formatBytes } from "../lib/bytes";
 
 export function WorkspacePanel({ roleId }: { roleId: string }) {
@@ -36,7 +36,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
       // 契约迁移后 path 可空（后端没给 = null）：草稿框以空串起步，与原"没设目录"同形。
       setWsDraft(d.path ?? "");
     } catch (e) {
-      setWsErr(`加载工作区失败：${describeError(e)}`);
+      setWsErr(failureStatus("加载工作区", e));
     } finally {
       setWsLoading(false);
     }
@@ -56,7 +56,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
       setWsDraft(d.path ?? "");
       setWsMsg("已保存（对该角色下一轮生效）");
     } catch (e) {
-      setWsErr(`保存失败：${describeError(e)}`);
+      setWsErr(failureStatus("保存", e));
     }
   }
 
@@ -69,7 +69,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
       setWsDraft(d.path ?? "");
       setWsMsg("已清除，跟随全局默认");
     } catch (e) {
-      setWsErr(`清除失败：${describeError(e)}`);
+      setWsErr(failureStatus("清除", e));
     }
   }
 
@@ -78,7 +78,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
     try {
       setTree(await api.browseTree(path));
     } catch (e) {
-      setTreeErr(`浏览失败：${describeError(e)}`);
+      setTreeErr(failureStatus("浏览", e));
     }
   }
 

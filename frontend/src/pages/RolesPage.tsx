@@ -15,7 +15,7 @@ import {
 import { useConfirm } from "../hooks/useConfirm";
 import { accentFor } from "../lib/accent";
 import { scopeError } from "../lib/roleScope";
-import { describeError } from '../lib/errors';
+import { describeError, failureStatus } from "../lib/errors";
 
 const EMPTY_FORM = {
   role_id: "",
@@ -138,7 +138,7 @@ export default function RolesPage({
       await importCard(new File([blob], file, { type: "application/json" }));
       setShowSamples(false);
     } catch (e) {
-      setStatus({ ok: false, msg: `示例卡导入失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("示例卡导入", e) });
       setShowSamples(false);
     }
   }
@@ -168,7 +168,7 @@ export default function RolesPage({
         }`,
       });
     } catch (e) {
-      setStatus({ ok: false, msg: `导入失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("导入", e) });
     } finally {
       setImporting(false);
       if (importInputRef.current) importInputRef.current.value = "";
@@ -192,7 +192,7 @@ export default function RolesPage({
     }
   }
   useEffect(() => {
-    load().catch((e) => setStatus({ ok: false, msg: `加载失败：${describeError(e)}` }));
+    load().catch((e) => setStatus({ ok: false, msg: failureStatus("加载", e) }));
     api.get<ToolCatalog>("/api/tools/catalog").then(setCatalog).catch(() => {});
     // 同 PetPage：形状不对就当没读到，那一格整条不出现（不给一个只能选默认的死下拉）。
     api
@@ -371,7 +371,7 @@ export default function RolesPage({
         setStatus({ ok: true, msg: `${action}角色 ${who}，但列表没刷新出来 —— 点「重试」` });
       }
     } catch (e) {
-      setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("保存", e) });
     }
   }
 
@@ -384,7 +384,7 @@ export default function RolesPage({
         msg: fresh ? `已删除 ${roleId}` : `已删除 ${roleId}，但列表没刷新出来 —— 点「重试」`,
       });
     } catch (e) {
-      setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("删除", e) });
     }
   }
 
@@ -406,7 +406,7 @@ export default function RolesPage({
         msg: `已导出 ${role.role_id}${withMemory ? "（含置顶记忆）" : ""}`,
       });
     } catch (e) {
-      setStatus({ ok: false, msg: `导出失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("导出", e) });
     }
   }
 

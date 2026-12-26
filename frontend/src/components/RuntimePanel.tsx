@@ -9,7 +9,7 @@ import {
 } from "../api";
 import QuietLine from "./QuietLine";
 import { Card, Button } from "./ui";
-import { describeError } from "../lib/errors";
+import { failureStatus } from "../lib/errors";
 import { useAsyncAction } from "../hooks/useAsyncAction";
 
 // ---------------------------------------------------------------- 运行环境（可改 + 只读混合）
@@ -62,7 +62,7 @@ export function RuntimePanel() {
     return api
       .get<RuntimePayload>("/api/settings/runtime")
       .then(absorb)
-      .catch((e) => setErr(`加载失败：${describeError(e)}`))
+      .catch((e) => setErr(failureStatus("加载", e)))
       .finally(() => setLoading(false));
   }, [absorb]);
 

@@ -21,7 +21,7 @@ import {
 import { AddModelDrawer } from "./AddModelDrawer";
 import { useConfirm } from "../hooks/useConfirm";
 import { Button, Card, Modal, Notice } from "./ui";
-import { describeError } from '../lib/errors';
+import { failureStatus } from "../lib/errors";
 
 type ProbeTarget = { group: ProviderGroup; row: ProviderModelRow };
 
@@ -44,7 +44,7 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
       setData(settings);
       return settings;
     } catch (e) {
-      setStatus({ ok: false, msg: `加载失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("加载", e) });
       return null;
     }
   }, []);
@@ -84,7 +84,7 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
           : `已删除 ${row.name}，但列表没刷新出来 —— 点「重新载入」`,
       });
     } catch (e) {
-      setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("删除", e) });
     }
   }
 
@@ -115,7 +115,7 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
           : `端点不通：${outcome.detail || "没有响应"}`,
       });
     } catch (e) {
-      setStatus({ ok: false, msg: `探测失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("探测", e) });
     } finally {
       setProbing(false);
     }

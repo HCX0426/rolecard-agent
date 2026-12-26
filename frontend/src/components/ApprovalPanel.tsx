@@ -14,7 +14,7 @@ import {
 } from "../api";
 import { formatBytes } from "../lib/bytes";
 import { formatUtcNaive } from "../lib/quiet";
-import { describeError } from "../lib/errors";
+import { failureStatus } from "../lib/errors";
 
 function StatusBadge({ status }: { status: ApprovalStatus }) {
   const style =
@@ -83,7 +83,7 @@ export default function ApprovalPanel({
       setData(p);
       onPendingChange(p.pending ?? 0);
     } catch (e) {
-      setErr(`加载失败：${describeError(e)}`);
+      setErr(failureStatus("加载", e));
     } finally {
       setLoading(false);
     }
@@ -117,7 +117,7 @@ export default function ApprovalPanel({
         return { ...prev, items, pending };
       });
     } catch (e) {
-      setErr(`操作失败：${describeError(e)}`);
+      setErr(failureStatus("操作", e));
     } finally {
       decidingRef.current.delete(id);
       setDeciding(new Set(decidingRef.current));

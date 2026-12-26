@@ -11,7 +11,7 @@
 // 折叠窗口（`reachout_merge_days`）是收件箱的显示口径：同一角色在一个窗口里的开口折成一行。
 import { useCallback, useEffect, useState } from "react";
 import { api, type RuntimePayload } from "../api";
-import { describeError } from "../lib/errors";
+import { failureStatus } from "../lib/errors";
 
 export function ReachoutMasterCard() {
   const [reachoutOn, setReachoutOn] = useState<boolean | null>(null);
@@ -47,7 +47,7 @@ export function ReachoutMasterCard() {
         reachoutOn ? "已关闭：所有角色都不会主动找你" : "已开启：还要在角色卡里勾「角色会主动找你」",
       );
     } catch (e) {
-      setErr(`保存失败：${describeError(e)}`);
+      setErr(failureStatus("保存", e));
     }
   }
 
@@ -61,7 +61,7 @@ export function ReachoutMasterCard() {
       setMergeDays(Number.parseInt(next, 10));
       setMsg(`收件箱已改为每 ${next} 天一摞`);
     } catch (e) {
-      setErr(`保存失败：${describeError(e)}`);
+      setErr(failureStatus("保存", e));
     }
   }
 

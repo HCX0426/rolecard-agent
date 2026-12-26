@@ -14,7 +14,7 @@ import {
   type McpTestResult,
 } from "../api";
 import { useConfirm } from "../hooks/useConfirm";
-import { describeError } from '../lib/errors';
+import { describeError, failureStatus } from "../lib/errors";
 
 /** 每行的连接态：交通灯 + 展开时显示的工具/错误。 */
 type RowTest = { phase: "idle" } | { phase: "testing" } | { phase: "done"; result: McpTestResult };
@@ -90,7 +90,7 @@ export function ExtensionPanel() {
       setLoaded(true);
       return true;
     } catch (e) {
-      setLoadErr(`加载失败：${describeError(e)}`);
+      setLoadErr(failureStatus("加载", e));
       return false;
     }
   }, []);
@@ -152,7 +152,7 @@ export function ExtensionPanel() {
       });
       void test(saved); // 添加即自动测；连不上保留该行、交通灯标红
     } catch (e) {
-      setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("保存", e) });
     } finally {
       setBusy(null);
     }
@@ -164,7 +164,7 @@ export function ExtensionPanel() {
       await api.patch(`/api/mcp/servers/${encodeURIComponent(s.id ?? "")}`, { enabled: !s.enabled });
       if (!(await load())) setStatus({ ok: true, msg: "开关已切换，但列表没刷新出来（见上方红条）" });
     } catch (e) {
-      setStatus({ ok: false, msg: `操作失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("操作", e) });
     } finally {
       setBusy(null);
     }
@@ -195,7 +195,7 @@ export function ExtensionPanel() {
         msg: fresh ? `已移除 ${s.display_name}。` : `已移除 ${s.display_name}，但列表没刷新出来（见上方红条）`,
       });
     } catch (e) {
-      setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("删除", e) });
     } finally {
       setBusy(null);
     }
@@ -207,7 +207,7 @@ export function ExtensionPanel() {
     try {
       parsed = JSON.parse(pasteText) as Record<string, unknown>;
     } catch (e) {
-      setStatus({ ok: false, msg: `JSON 解析失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("JSON 解析", e) });
       return;
     }
     const map = (parsed.mcpServers ?? parsed) as Record<string, { url?: string; headers?: Record<string, string>; name?: string }>;
@@ -264,7 +264,7 @@ export function ExtensionPanel() {
     try {
       setConn(await api.post<ConnectivityResult>("/api/services/check"));
     } catch (e) {
-      setStatus({ ok: false, msg: `检测失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("检测", e) });
     } finally {
       setConnBusy(false);
     }

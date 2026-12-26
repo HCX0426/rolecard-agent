@@ -4,7 +4,7 @@ import { useConfirm } from "../hooks/useConfirm";
 import { Button, Card, LoadState, Notice, PageHeader, Tabs } from "../components/ui";
 import { KnowledgeManager } from "../components/KnowledgeManager";
 import { DataBackupCard } from "../components/DataBackupCard";
-import { describeError } from '../lib/errors';
+import { describeError, failureStatus } from "../lib/errors";
 
 // 资料 —— 领域内容的管理页（2026-10-24 IA 重构：数据页 + 知识库页合并于此）。
 // 两个区块、**两个引擎**（合并的是界面不是存储）：
@@ -64,7 +64,7 @@ export default function DataPage({ initialBlock }: { initialBlock?: MaterialsBlo
       setNewDomain("");
       await loadDomains();
     } catch (e) {
-      setDomainWriteErr(`新建域失败：${describeError(e)}`);
+      setDomainWriteErr(failureStatus("新建域", e));
     } finally {
       setDomainBusy(false);
     }
@@ -90,7 +90,7 @@ export default function DataPage({ initialBlock }: { initialBlock?: MaterialsBlo
       setActiveDomain("");
       await loadDomains();
     } catch (e) {
-      setDomainWriteErr(`删除域失败：${describeError(e)}`);
+      setDomainWriteErr(failureStatus("删除域", e));
     } finally {
       setDomainBusy(false);
     }
@@ -362,7 +362,7 @@ function GenericDomainData({
       setStatus({ ok: true, msg: "已保存" });
       setRefreshErr((await load()) ? "" : "保存已写入，但列表没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
-      setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("保存", e) });
     } finally {
       setBusy(false);
     }
@@ -383,7 +383,7 @@ function GenericDomainData({
       }
       setRefreshErr((await load()) ? "" : "删除已提交，但列表没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
-      setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("删除", e) });
     } finally {
       setBusy(false);
     }
@@ -400,7 +400,7 @@ function GenericDomainData({
       setStatus({ ok: true, msg: "已新增" });
       setRefreshErr((await load()) ? "" : "新增已写入，但列表没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
-      setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
+      setStatus({ ok: false, msg: failureStatus("保存", e) });
     } finally {
       setBusy(false);
     }

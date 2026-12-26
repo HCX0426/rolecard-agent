@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../api";
-import { describeError, failureStatus } from "./errors";
+import { describeError, failureStatus } from "../lib/errors";
 
 describe("describeError 的分档", () => {
   it("status=0 且 kind=network：底层英文不透传，给一句可行动的话", () => {

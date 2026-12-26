@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type DomainInfo, type ToolCatalog, type ToolEntry } from "../api";
 import { Button, Card, Notice, PageHeader, Tabs } from "../components/ui";
 import { ExtensionPanel } from "../components/ExtensionPanel";
-import { describeError } from "../lib/errors";
+import { describeError, failureStatus } from "../lib/errors";
 
 /** 渠道行（/api/channels 的一个条目）。`blocked_reason` 非空 = 没在连的原因。 */
 interface ChannelRow {
@@ -55,7 +55,7 @@ function ChannelsPanel() {
     try {
       await load();
     } catch (e) {
-      setLoadErr(`加载失败：${describeError(e)}`);
+      setLoadErr(failureStatus("加载", e));
     } finally {
       setLoading(false);
     }
@@ -65,7 +65,7 @@ function ChannelsPanel() {
     let alive = true;
     load()
       .catch((e) => {
-        if (alive) setLoadErr(`加载失败：${describeError(e)}`);
+        if (alive) setLoadErr(failureStatus("加载", e));
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -94,7 +94,7 @@ function ChannelsPanel() {
         say("warn", `配置已保存，但列表没刷新出来：${describeError(e)}`);
       }
     } catch (e) {
-      say("error", `保存失败：${describeError(e)}`);
+      say("error", failureStatus("保存", e));
     } finally {
       setBusy(false);
     }
@@ -112,7 +112,7 @@ function ChannelsPanel() {
         say("warn", `已重连，但列表没刷新出来：${describeError(e)}`);
       }
     } catch (e) {
-      say("error", `重连失败：${describeError(e)}`);
+      say("error", failureStatus("重连", e));
     } finally {
       setBusy(false);
     }
@@ -129,7 +129,7 @@ function ChannelsPanel() {
         say("warn", `已停用，但列表没刷新出来：${describeError(e)}`);
       }
     } catch (e) {
-      say("error", `停用失败：${describeError(e)}`);
+      say("error", failureStatus("停用", e));
     } finally {
       setBusy(false);
     }

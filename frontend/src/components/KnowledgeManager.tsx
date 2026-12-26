@@ -20,7 +20,7 @@ import {
 import { useConfirm } from "../hooks/useConfirm";
 import { formatBytes } from "../lib/uploadOutcome";
 import { summarizeFailures } from "../lib/ingestErrors";
-import { describeError } from '../lib/errors';
+import { describeError, failureStatus } from "../lib/errors";
 
 // 检索延迟细分：阶段顺序 + 空值显示（无样本时后端返回 null，显示 "—" 而非 0）。
 const LATENCY_STAGES: [keyof RagStageMs, string][] = [
@@ -97,7 +97,7 @@ export function KnowledgeManager() {
       say("ok", `已创建知识库 ${name} —— 在角色卡勾选作用域即可授权检索`);
       setRefreshErr((await load()) ? "" : "已创建，但列表没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
-      say("error", `创建失败：${describeError(e)}`);
+      say("error", failureStatus("创建", e));
     } finally {
       setCreating(false);
     }
@@ -153,7 +153,7 @@ export function KnowledgeManager() {
       }
       setRefreshErr((await load()) ? "" : "导入已提交，但概览没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
-      say("error", `导入失败：${describeError(e)}`);
+      say("error", failureStatus("导入", e));
     } finally {
       setImportingScopes((s) => s.filter((x) => x !== scope));
       if (fileRef.current) fileRef.current.value = "";
@@ -169,7 +169,7 @@ export function KnowledgeManager() {
       say("ok", `已清空作用域 ${scope}（移除 ${r.removed_chunks} 段，写入审计）`);
       setRefreshErr((await load()) ? "" : "已清空，但概览没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
-      say("error", `清空失败：${describeError(e)}`);
+      say("error", failureStatus("清空", e));
     }
   }
 
@@ -186,7 +186,7 @@ export function KnowledgeManager() {
       say("ok", `已删除 ${name}（移除 ${r.removed_chunks} 段，写入审计）`);
       setRefreshErr((await load()) ? "" : "已删除，但概览没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
-      say("error", `删除失败：${describeError(e)}`);
+      say("error", failureStatus("删除", e));
     }
   }
 
@@ -196,7 +196,7 @@ export function KnowledgeManager() {
     try {
       setOrphans(await api.get<OrphanReport>("/api/uploads/orphans"));
     } catch (e) {
-      say("error", `盘点失败：${describeError(e)}`);
+      say("error", failureStatus("盘点", e));
     } finally {
       setBusy(false);
     }
@@ -215,7 +215,7 @@ export function KnowledgeManager() {
           : `已回收 ${r.deleted} 个文件，释放 ${formatBytes(r.freed_bytes)}（写入审计）`,
       );
     } catch (e) {
-      say("error", `回收失败：${describeError(e)}`);
+      say("error", failureStatus("回收", e));
     } finally {
       setBusy(false);
     }

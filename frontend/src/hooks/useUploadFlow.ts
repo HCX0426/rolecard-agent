@@ -1,10 +1,10 @@
 /** 上传 → 解析 → 入索引 这条链路（从 ChatPage 抽出）。 */
 import { useState } from "react";
+import { failureStatus } from "../lib/errors";
 
 import { api } from "../api";
 import { describeUpload, pollUploadProgress } from "../lib/uploadOutcome";
 import type { Tone } from "../components/Toast";
-import { describeError } from '../lib/errors';
 
 interface UploadFlowDeps {
   /** 当前会话；没有时由 `ensureSession` 现开一个。 */
@@ -62,7 +62,7 @@ export function useUploadFlow({
           }
           r = { ...r, status: prog.status }; // 终局塞回既有三态措辞，不新造文案
         } catch (e) {
-          onStatus(`上传进度查询失败：${describeError(e)}`, "warn");
+          onStatus(failureStatus("上传进度查询", e), "warn");
           return;
         }
       }
@@ -74,7 +74,7 @@ export function useUploadFlow({
         onStatus(uploadOutcome.text, uploadOutcome.tone);
       }
     } catch (e) {
-      onStatus(`上传失败：${describeError(e)}`, "warn");
+      onStatus(failureStatus("上传", e), "warn");
     } finally {
       setUploading(false);
       await reloadMessages(tid);

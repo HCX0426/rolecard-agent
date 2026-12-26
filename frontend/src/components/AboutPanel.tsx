@@ -8,7 +8,7 @@ import { DiagnosticsCard } from "./DiagnosticsCard";
 import { ShellReleaseCard } from "./ShellReleaseCard";
 import { UpdateCheckCard } from "./UpdateCheckCard";
 import { UpdatePrefsCard } from "./UpdatePrefsCard";
-import { describeError } from "../lib/errors";
+import { failureStatus } from "../lib/errors";
 import { useAppearance, type ThemeMode } from "../lib/appearance";
 
 // ---------------------------------------------------------------- 关于与系统状态
@@ -52,7 +52,7 @@ export function AboutPanel({
   }, []);
 
   useEffect(() => {
-    loadInfo().catch((e) => setLoadError(`加载失败：${describeError(e)}`));
+    loadInfo().catch((e) => setLoadError(failureStatus("加载", e)));
   }, [loadInfo]);
 
   useEffect(
@@ -71,7 +71,7 @@ export function AboutPanel({
       if (refreshedTimer.current) clearTimeout(refreshedTimer.current);
       refreshedTimer.current = setTimeout(() => setRefreshed(false), 2000);
     } catch (e) {
-      setLoadError(`刷新失败：${describeError(e)}`);
+      setLoadError(failureStatus("刷新", e));
     } finally {
       setRefreshing(false);
     }
@@ -102,7 +102,7 @@ export function AboutPanel({
       setBgImage(body.url);
       setBgMsg({ ok: true, text: "背景图已设置" });
     } catch (e) {
-      setBgMsg({ ok: false, text: `背景图上传失败：${describeError(e)}` });
+      setBgMsg({ ok: false, text: failureStatus("背景图上传", e) });
     }
   }
 

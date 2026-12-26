@@ -15,6 +15,7 @@
 //
 // 展开时**页面只告诉壳"要不要摊开"**，尺寸与往哪边翻由主进程按工作区算（§7.2）：让后端
 // 托管的那个源报坐标，等于把"窗口能摆到哪"交了出去。
+import { describeError, failureStatus } from "../lib/errors";
 
 import { Button } from "../components/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -42,7 +43,6 @@ import {
   shorten,
 } from "../lib/petRow";
 import { type StreamMeta } from "../lib/stream";
-import { describeError } from '../lib/errors';
 import { LEGACY_SIDE_TUCK, PET_HOT_PAD } from '@shell/petDockGeometry';
 
 const BUBBLE_MS = 30_000; // 气泡到点自己收起：驻留件不该把一句话长期戳在桌面上
@@ -951,7 +951,7 @@ export default function PetPage() {
       handoff(page);
       speakLastFrom(page); // 重生那版也要读出来：屏幕上换了内容、声音还念旧的就是两份事实
     } catch (e) {
-      setStreamError(`重新生成失败：${describeError(e)}`);
+      setStreamError(failureStatus("重新生成", e));
     } finally {
       sendingRef.current = false;
     }
