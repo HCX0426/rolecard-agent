@@ -31,6 +31,8 @@ import { usePoll } from "../hooks/usePoll";
 import { useChatStream } from "../hooks/useChatStream";
 import { shellBridge } from "../lib/shell";
 import { PANEL_TICK_MS, panelCountdown, panelHeld, panelTimerArmed } from "../lib/petPanel";
+// 命中判定是纯几何：单独成模块 + 单测（从前混在这个 1400 行的页面里）。
+import { inRect } from "../lib/petHit";
 import { type StreamMeta } from "../lib/stream";
 import { describeError } from '../lib/errors';
 import { LEGACY_SIDE_TUCK, PET_HOT_PAD } from '@shell/petDockGeometry';
@@ -521,22 +523,6 @@ export default function PetPage() {
     const later = window.setTimeout(reportHotRects, 260);
     return () => window.clearTimeout(later);
   });
-
-  /** 落点在不在这块矩形里（横纵各给一段余量）。 */
-  function inRect(
-    r: { left: number; top: number; width: number; height: number },
-    x: number,
-    y: number,
-    padX: number,
-    padY = padX,
-  ): boolean {
-    return (
-      x >= r.left - padX &&
-      x <= r.left + r.width + padX &&
-      y >= r.top - padY &&
-      y <= r.top + r.height + padY
-    );
-  }
 
   /** 这次指针动作是不是落在"画了像素的地方"（色片本体，或面板/气泡那块 UI）。
    *  与 `insideUi` 的区别：`insideUi` 只认 `[data-pet-ui]`（面板、气泡），色片不在里头
