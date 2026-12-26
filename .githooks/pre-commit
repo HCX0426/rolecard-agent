@@ -66,10 +66,16 @@ fi
 changed="$(git diff --cached --name-only -- frontend/src frontend/index.html frontend/package.json frontend/package-lock.json frontend/vite.config.ts)"
 [ -z "$changed" ] && exit 0
 
-# 已同步就早退：判据与门禁、CI 是同一份实现，不为一次提交重跑 vite。
-if python scripts/check_dist_sync.py >/dev/null 2>&1; then
-  exit 0
-fi
+# **不再"没漂移就早退"**（2026-12-27 改）。原来的早退判据是
+# `check_dist_sync.py`：它比"工作区 dist 与仓库"。而**源码改了但还没重建**时，这两者
+# 当然一致 —— 于是钩子放行、产物漏提交，下一笔再补一个 `chore(dist)`。这一夜因此产生
+# 8 笔补提交，其中 4 笔的前一笔里 dist 一个字都没动（`git diff --name-only <prev> <c> --
+# frontend/src` 为 0），就是这条早退漏的。
+#
+# 现在只要**暂存里动过前端源码**就重建一次：vite 全量构建在本机约 8 秒（2026-12-27 实测
+# 三趟都是 8~9s），比"让人记得手动补一笔 chore(dist)"便宜得多，也比任何"产物新不新"的
+# 启发式都可靠 —— 时间戳会被检出/复制打乱，新文件名与产物路径之间也没有稳定映射。
+# 重建后 `check_dist_sync.py` 仍是唯一判据：有漂移就 add 进本次提交，没漂移就什么都不做。
 
 if ! command -v npm >/dev/null 2>&1; then
   echo "pre-commit：改了前端但本机没有 npm，跳过 dist 预检 —— 提交前请记得 npm run build 并带上 frontend/dist"
