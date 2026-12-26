@@ -42,7 +42,7 @@ WIRING: dict[str, tuple[str, str]] = {
     "/api/mcp/servers": ("McpServersView", "mcp.py"),
     "/api/rag/metrics": ("RagMetricsView", "console.py"),
     "/api/reachouts": ("ReachoutsView", "reachouts.py"),
-    "/api/sessions": ("SessionsView", "sessions.py"),
+    "/api/sessions": ("SessionsView", "sessions/_history.py"),
     # settings 组按职责拆成四个模块（2026-12-25），`settings.py` 只剩聚合壳；
     # 接线要指到**端点真正住的文件**，否则这个工具改不到它。
     "/api/settings/memory": ("SettingsMemoryView", "settings_memory.py"),
@@ -61,10 +61,10 @@ WIRING: dict[str, tuple[str, str]] = {
     "/api/roles/{role_id}/timeline": ("RoleTimelineView", "roles.py"),
     # 第二批（P1b ②，2026-10-26）：与 gen_response_models 的白名单同集合（锚点用例钉着）。
     "/api/channels": ("ChannelsView", "mcp.py"),
-    "/api/session/{thread_id}": ("SessionThreadView", "sessions.py"),
-    "/api/session/{thread_id}/turn": ("SessionTurnView", "sessions.py"),
-    "/api/session/{thread_id}/messages": ("SessionMessagesView", "sessions.py"),
-    "/api/session/{thread_id}/context": ("SessionContextView", "sessions.py"),
+    "/api/session/{thread_id}": ("SessionThreadView", "sessions/crud.py"),
+    "/api/session/{thread_id}/turn": ("SessionTurnView", "sessions/_history.py"),
+    "/api/session/{thread_id}/messages": ("SessionMessagesView", "sessions/_reads.py"),
+    "/api/session/{thread_id}/context": ("SessionContextView", "sessions/_reads.py"),
 }
 
 #: 已被**手写模型**接管的端点：契约由 `contracts/handwritten_models.py` 定义，自动生成那份
@@ -254,6 +254,10 @@ def main() -> int:
 
     total = 0
     for filename, entries in by_file.items():
+        # `filename` 可以带子目录（如 `sessions/crud.py`）：路由按职责切包后，一个业务面
+        # 的端点会分散到 `routers/<包名>/` 下的几个文件里。从前这里只认 `ROUTERS / name`
+        # 一层，切包后 5 条会话端点直接"路由文件不存在 —— 跳过"，接线静默失效
+        # （判据 `test_接线表里的路由文件路径真实存在` 会红，但那是事后）。
         path = (ROUTERS / filename).resolve()
         if not path.exists():
             print(f"⚠️ 路由文件不存在：{filename} —— 跳过")

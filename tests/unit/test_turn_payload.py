@@ -18,7 +18,7 @@ from rolecard_agent.api.routers._turn_payload import (
     ChatMessage,
     user_message,
 )
-from rolecard_agent.api.routers.sessions import EditMessageBody
+from rolecard_agent.api.routers.sessions._history import EditMessageBody
 from rolecard_agent.config import Settings
 
 DATA_URL = "data:image/png;base64,AAA"
