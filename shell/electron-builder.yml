@@ -36,6 +36,20 @@ directories:
   output: release
   # 默认就是 build/：shell/build/icon.ico 会被自动当应用图标（托盘/任务栏/安装包同源）
 
+# Electron 自带的 55 份语言包共约 48 MB，而本应用**只用中文**（托盘与菜单全是
+# 中文，前端没有多语言体系）。裁到 4 份后安装包小一大截，代价只是
+# Chromium 自己的报错弹窗在别的语种下显示英文 —— 那类弹窗用户本来也看不懂。
+electronLanguages:
+  - zh-CN
+  - en-US
+  - ja
+  - ko
+
+# 7z 压缩级别：默认 9（electron-builder 的硬编码）打一个 250MB 的包要 4 分半，
+# 级别 3 约 1 分钟且只大几 MB。设环境变量 ELECTRON_BUILDER_COMPRESSION_LEVEL
+# 可以临时覆盖（1-9）。
+compression: normal
+
 # 壳里**只有壳**：界面是后端托管的那一份 dist，不在这里复制第二套。
 files:
   - out/**/*

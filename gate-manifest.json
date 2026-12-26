@@ -37,6 +37,7 @@
     {"name": "壳桌宠趴边几何判据", "command": "node scripts/test-pet-dock-geometry.cjs", "mode": "full", "timeout": 180, "cwd": "shell/"},
     {"name": "壳更新反馈判据", "command": "node scripts/test-update-feedback.cjs", "mode": "full", "timeout": 180, "cwd": "shell/"},
     {"name": "壳导航护栏与后端地址归一判据", "command": "node scripts/test-navigation-guard.cjs", "mode": "full", "timeout": 180, "cwd": "shell/"},
+    {"name": "壳打包提速配置判据", "command": "node scripts/test-builder-speed.cjs", "mode": "full", "timeout": 180, "cwd": "shell/"},
     {"name": "pytest(-x, 无覆盖率)", "command": "python scripts/pytest_with_evidence.py --lane fast --affected-subset {affected}", "mode": "fast", "timeout": 360, "affected": true,
       "readings": [{"pattern": "(\\d+) passed", "key": "backend_tests", "slot": "scratch", "head": true}]},
     {"name": "consistency", "command": "python scripts/check_consistency.py && python scripts/tools/build_citation_prose_only.py --check", "mode": "both", "timeout": 150, "parallel": true},

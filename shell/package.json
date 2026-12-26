@@ -14,8 +14,8 @@
     "test:feedback": "npm run build && node scripts/test-update-feedback.cjs",
     "test:jsonstore": "npm run build && node scripts/test-json-store.cjs",
     "test:navigation": "npm run build && node scripts/test-navigation-guard.cjs",
-    "package:dir": "npm run build && electron-builder --win --dir",
-    "package": "npm run build && electron-builder --win nsis"
+    "package:dir": "npm run build && node scripts/run-electron-builder.cjs --win --dir",
+    "package": "npm run build && node scripts/run-electron-builder.cjs --win nsis"
   },
   "devDependencies": {
     "@types/node": "^24",
