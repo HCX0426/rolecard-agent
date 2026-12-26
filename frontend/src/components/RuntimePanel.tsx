@@ -10,6 +10,7 @@ import {
 import QuietLine from "./QuietLine";
 import { Card, Button } from "./ui";
 import { describeError } from "../lib/errors";
+import { useAsyncAction } from "../hooks/useAsyncAction";
 
 // ---------------------------------------------------------------- 运行环境（可改 + 只读混合）
 
@@ -19,7 +20,10 @@ export function RuntimePanel() {
   const [baseline, setBaseline] = useState<Record<string, string>>({});
   const [err, setErr] = useState("");
   const [saved, setSaved] = useState("");
-  const [busy, setBusy] = useState(false);
+  // 保存的 busy/catch 交给 useAsyncAction：失败统一落成"保存失败：<原因>"写进 err。
+  // 从前这里手抄一套 try/catch/finally，而 hook 有测试却零调用（接口表达不了带前缀的
+  // 局部错误态，现在补上了）。
+  const { busy, run } = useAsyncAction((text: string) => setErr(`保存失败：${text}`));
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -94,20 +98,15 @@ export function RuntimePanel() {
       if (draft[k] !== baseline[k]) values[k] = draft[k] === "" ? null : draft[k];
     }
     if (Object.keys(values).length === 0) return;
-    setBusy(true);
     setErr("");
-    try {
+    await run(async () => {
       absorb(await api.put<RuntimePayload>("/api/settings/runtime", { values }));
       // 静默状态要跟着刷一次：改了「开口间隔」，那句"不足 N 分钟"与下一次的时刻都是它算的。
       void loadQuiet();
       setSaved("已保存并生效");
       if (savedTimer.current) clearTimeout(savedTimer.current);
       savedTimer.current = setTimeout(() => setSaved(""), 3000);
-    } catch (e) {
-      setErr(`保存失败：${describeError(e)}`);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   if (err && !data) {

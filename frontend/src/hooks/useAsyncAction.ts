@@ -13,7 +13,14 @@ import { useCallback, useState } from "react";
 import { describeError } from "../lib/errors";
 import type { Tone } from "../components/Toast";
 
-export function useAsyncAction(outlet?: (text: string, tone?: Tone) => void) {
+/** 失败出口：toast（`(text, tone)`）或**带前缀的局部错误态**（`(text)` 写进 state）。
+ *
+ *  为什么要补第二种（2026-12-27）：这个 hook 此前只有 toast 出口，于是各页真正的失败
+ *  提示（"保存失败：…"写进卡片里的那一行）都绕开它手抄 busy/catch —— 它有测试、却
+ *  零调用者。接口表达不了真实用法，等于没有。现在两种出口都收在这里。 */
+export type AsyncOutlet = (text: string, tone?: Tone) => void;
+
+export function useAsyncAction(outlet?: AsyncOutlet) {
   const [busy, setBusy] = useState(false);
 
   const run = useCallback(
@@ -23,6 +30,8 @@ export function useAsyncAction(outlet?: (text: string, tone?: Tone) => void) {
         await action();
         return true;
       } catch (e) {
+        // 两种出口按同一个文案喂：toast 出口多带一个语气，局部状态出口只吃文本。
+        // 两种出口按同一个文案喂：toast 出口多带一个语气，局部状态出口只吃文本。
         outlet?.(describeError(e), "warn");
         return false;
       } finally {
