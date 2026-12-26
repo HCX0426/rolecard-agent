@@ -217,6 +217,29 @@ def test_dangling_ledger_rows_are_said_out_loud(tmp_path: Path) -> None:
     assert [f.name for f in report.files] == ["kept.txt"], "该报的孤儿也不能被 dangling 挤掉"
 
 
+def test_mixed_case_filename_is_not_deleted_as_orphan(tmp_path: Path) -> None:
+    """Windows 下 normalize() 用 normcase 抹平大小写，按名字比对也必须同一套规则。
+
+    否则文件名含大写字母的在用原件（Report.PDF）会被判成孤儿并永久删除，
+    同时台账行被反报为 dangling —— 这就是"删了在用原件"的真实形状。
+    """
+    root = tmp_path / "uploads"
+    root.mkdir()
+    (root / "1a2b3c4d_Report.PDF").write_bytes(b"%PDF-1.4")
+    (root / "really-orphan.txt").write_text("可删", encoding="utf-8")
+    referenced = referenced_paths([str(root / "1a2b3c4d_Report.PDF")])
+
+    report = scan_orphans(root, referenced)
+
+    assert report.files and [f.name for f in report.files] == ["really-orphan.txt"]
+    assert report.referenced == 1
+    assert report.dangling == (), "原件就在目录里，只是大小写不同，不该报悬挂"
+
+    deleted, _ = remove_orphans(root, report)
+    assert deleted == 1
+    assert (root / "1a2b3c4d_Report.PDF").exists(), "在用原件被误删"
+
+
 def test_a_missing_upload_dir_reports_every_ledger_row_as_dangling(tmp_path: Path) -> None:
     """目录压根没建：不是"扫描 0 个，全部被引用"，而是把台账那些行点名出来。"""
     referenced = referenced_paths([str(tmp_path / "nope" / "uploads" / "x.txt")])

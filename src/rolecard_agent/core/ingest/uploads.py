@@ -115,7 +115,10 @@ def scan_orphans(upload_dir: Path, referenced: set[str]) -> OrphanReport:
     按名字认的误差方向是"多算成有引用" ⇒ 少删，不会删掉在用的文件，这比反过来安全。
     """
     root = upload_dir
-    names = {Path(item).name for item in referenced if item}
+    # 比对一律走 os.path.normcase —— 它和 normalize() 用的是同一套大小写规则。
+    # Windows 下 normalize() 把台账整条路径降成小写，而目录项还保留原大小写，
+    # 若这里不做 normcase，Report.PDF 会被误判成孤儿并删掉在用原件。
+    names = {os.path.normcase(Path(item).name) for item in referenced if item}
     if not root.is_dir():
         # 目录都不在：没有可删的东西，但**台账里那些行必须说出来**，不然这一格永远空白。
         return OrphanReport(
@@ -142,7 +145,7 @@ def scan_orphans(upload_dir: Path, referenced: set[str]) -> OrphanReport:
     orphans: list[OrphanFile] = []
     referenced_count = 0
     for name, size, _entry in entries:
-        if name in names:
+        if os.path.normcase(name) in names:
             referenced_count += 1
             continue
         if name.endswith(PARSED_SUFFIX):
@@ -150,7 +153,7 @@ def scan_orphans(upload_dir: Path, referenced: set[str]) -> OrphanReport:
             base = name[: -len(PARSED_SUFFIX)]
             base_entry = root / base
             base_referenced = base in primaries and (
-                base in names or normalize(base_entry) in referenced
+                os.path.normcase(base) in names or normalize(base_entry) in referenced
             )
             if base_referenced:
                 referenced_count += 1
@@ -160,7 +163,7 @@ def scan_orphans(upload_dir: Path, referenced: set[str]) -> OrphanReport:
         orphans.append(OrphanFile(name=name, size=size, companion=False))
 
     # 反方向：台账说有、目录里没有的那个原件（跨数据根搬过来的行就是这个形状）。
-    dangling = tuple(sorted(names - {name for name, _, _ in entries}))
+    dangling = tuple(sorted(names - {os.path.normcase(name) for name, _, _ in entries}))
 
     return OrphanReport(
         files=tuple(orphans),
