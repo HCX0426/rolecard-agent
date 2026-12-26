@@ -17,7 +17,6 @@
 // 只取类型（`import type`）：upload() 的返回体形状跟上传结果解读共用一个定义，
 // 免得"接口返回什么"在两处各写一遍。uploadOutcome 不 import 本文件，不存在循环。
 import type { UploadResponse, UploadTaskProgress } from "../lib/uploadOutcome";
-import type { LocalServiceStatus, ResidentModel } from "./models";
 import type { GenericRecord } from "./records";
 import type { ConsolidateOutcome, DistillOutcome } from "./memory";
 import type { TreeResult, WorkspaceDir } from "./workspace";
@@ -232,27 +231,10 @@ export const api = {
     }>("PATCH", `/api/settings/models/${name}/sampling`, values),
   enhancePrompt: (text: string) =>
     request<{ text: string }>("POST", "/api/prompt/enhance", { text }),
-  /** 本地推理服务状态（在不在跑 / 驻留了哪些模型 / 占多少显存）。 */
-  getLocalService: () => request<LocalServiceStatus>("GET", "/api/local-service"),
   /** 桌面壳安装包有没有得下（D②-4；没有产物时 available=false）。 */
   getShellRelease: () => request<ShellRelease>("GET", "/api/shell-release"),
   /** 检查更新（设计稿《更新机制与OCR随包》）：只读比对，下载/安装永远是用户自己点的动作。 */
   getUpdateCheck: () => request<UpdateCheck>("GET", "/api/update-check"),
-  /** 把默认模型载入显存并常驻。长超时：8GB 卡上冷加载就要十几~几十秒，30s 会报假失败。 */
-  pinLocalModel: () =>
-    request<{ model: string; resident: ResidentModel[] }>(
-      "POST",
-      "/api/local-service/pin",
-      { keep_alive: -1 },
-      LONG_REQUEST_TIMEOUT_MS,
-    ),
-  /** 释放显存（省略 model = 卸掉当前驻留的全部模型）。卸载是即时动作，默认超时即可。 */
-  unloadLocalModel: (model?: string) =>
-    request<{ unloaded: (string | null)[]; skipped: (string | null)[] }>(
-      "POST",
-      "/api/local-service/unload",
-      model ? { model } : {},
-    ),
   /** 通用领域记录（非 health 域的数据增删改查）。`page.limit` 给定才分页（后端缺省全量）；
    *  调用方多取一条探"有没有下一页"。 */
   listDomainRecords: (domain: string, page?: { limit?: number; offset?: number }) =>

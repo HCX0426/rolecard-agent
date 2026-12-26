@@ -19,7 +19,6 @@ import {
   USAGE_LABEL,
 } from "../api";
 import { AddModelDrawer } from "./AddModelDrawer";
-import { LocalServiceCard } from "./LocalServiceCard";
 import { useConfirm } from "../hooks/useConfirm";
 import { Button, Card, Modal, Notice } from "./ui";
 import { describeError } from '../lib/errors';
@@ -42,13 +41,22 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
     return settings;
   }, []);
 
+  const reload = useCallback(async () => {
+    setStatus(null);
+    try {
+      await load();
+    } catch (e) {
+      setStatus({ ok: false, msg: `加载失败：${describeError(e)}` });
+    }
+  }, [load]);
+
   useEffect(() => {
-    load().catch((e) => setStatus({ ok: false, msg: `加载失败：${describeError(e)}` }));
+    void reload();
     api
       .get<{ providers: ModelProvider[] }>("/api/settings/model-providers")
       .then((s) => setCatalog(s.providers ?? []))
       .catch(() => setCatalog([])); // 目录拉不到不拦路：抽屉里的供应商下拉退到内置默认
-  }, [load]);
+  }, [reload]);
 
   async function removeModel(row: ProviderModelRow) {
     const others = (row.used_by ?? []).filter((u) => u !== "chat");
@@ -103,16 +111,28 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
   }
 
   if (!data) {
+    if (status) {
+      return (
+        <div className="mt-6 space-y-4">
+          <Card className="p-5">
+            <Notice tone="error">{status.msg}</Notice>
+            <Button className="mt-3" size="sm" variant="outline" onClick={() => void reload()}>
+              重试
+            </Button>
+          </Card>
+        </div>
+      );
+    }
     return (
-      <div className="mt-6 space-y-4">
+      <div className="mt-6 space-y-4" role="status" aria-live="polite">
         <Card className="p-5">
+          <p className="mb-3 text-sm text-slate-500">正在加载模型设置…</p>
           <div className="space-y-2.5">
             {[0, 1, 2].map((i) => (
               <div key={i} className="h-9 animate-pulse rounded-lg bg-slate-100" />
             ))}
           </div>
         </Card>
-        {status && <Notice tone="error">{status.msg}</Notice>}
       </div>
     );
   }
@@ -120,12 +140,10 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
   const groups = data.providers ?? [];
   return (
     <div className="mt-6 space-y-4">
-      <LocalServiceCard />
-
       <div className="flex items-center gap-2">
         <h3 className="text-sm font-medium text-slate-900">供应商与模型</h3>
         <span className="ml-auto flex gap-2">
-          <Button size="sm" variant="outline" onClick={() => load().catch(() => undefined)}>
+          <Button size="sm" variant="outline" onClick={() => void reload()}>
             重新载入
           </Button>
           <Button size="sm" onClick={() => setAdding(true)}>
@@ -141,8 +159,7 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
       {groups.length === 0 && (
         <Card className="p-5">
           <p className="text-sm text-slate-600">
-            还没有配置任何模型。本地 Ollama 免配置：装好并 <code>ollama serve</code> 之后，
-            直接添加一家"本地 Ollama"就行。
+            还没有配置任何模型。点「+ 添加模型」选择供应商并填好凭据，保存后就能用。
           </p>
           <Button className="mt-3" onClick={() => setAdding(true)}>
             + 添加模型

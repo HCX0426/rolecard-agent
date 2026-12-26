@@ -72,22 +72,3 @@ export type ModelCatalog = components["schemas"]["ModelCatalogView"];
 export type ConnectivityProbe = components["schemas"]["ConnectivityProbeView"];
 
 export type ConnectivityResult = Record<string, ConnectivityProbe>;
-
-/** 本地推理服务（Ollama）的一张状态快照：模型页「本地推理服务」卡的数据面。
- *  `pinned` = 常驻（`keep_alive=-1`，自己永远不会让出显存）；`is_local` 决定给不给"常驻"按钮。 */
-export interface ResidentModel {
-  name: string | null;
-  size_bytes: number;
-  expires_at: string | null;
-  pinned: boolean;
-}
-
-export interface LocalServiceStatus {
-  base_url: string;
-  running: boolean;
-  resident: ResidentModel[];
-  resident_bytes: number;
-  pinned: boolean;
-  is_local: boolean;
-  model: string | null;
-}

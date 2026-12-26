@@ -88,9 +88,6 @@ function withShell(contentVisible = true, voice = false, autoHideMs = 0): ShellB
     petPanelAutoHideMs: vi.fn().mockResolvedValue(autoHideMs),
     onPetPanelAutoHide: vi.fn(),
     onRequestOpenThread: vi.fn(),
-    ollamaOwner: vi.fn().mockResolvedValue({ managed: false, pid: null, binary: null }),
-    startOllama: vi.fn(),
-    stopOllama: vi.fn(),
     pickDirectory: vi.fn().mockResolvedValue(null),
   };
   window.rolecardShell = shell;

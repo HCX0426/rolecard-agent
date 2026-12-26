@@ -18,7 +18,6 @@ const { apiMock } = vi.hoisted(() => ({
     put: vi.fn(),
     patch: vi.fn(),
     del: vi.fn(),
-    getLocalService: vi.fn(),
   },
 }));
 
@@ -102,15 +101,6 @@ beforeEach(() => {
     if (url === "/api/settings/model-providers") return { providers: CATALOG };
     return {};
   });
-  apiMock.getLocalService.mockResolvedValue({
-    base_url: "http://localhost:11434",
-    running: true,
-    resident: [],
-    resident_bytes: 0,
-    pinned: false,
-    is_local: false,
-    model: "sf-vl",
-  });
 });
 
 describe("分组卡片：一屏读懂凭据 / 模型 / 谁在用", () => {
@@ -155,11 +145,41 @@ describe("分组卡片：一屏读懂凭据 / 模型 / 谁在用", () => {
     expect(screen.getAllByText("+ 添加模型").length).toBeGreaterThan(0);
   });
 
-  it("加载中显示骨架，不显示空态文案（免得以为没配）", () => {
+  it("加载中只显示通用加载占位，不出现 Ollama 专属面板或空态", () => {
     apiMock.get.mockImplementation(() => new Promise(() => {})); // 永不 resolve
     render(<ModelsPanel />);
+    expect(screen.getByText("正在加载模型设置…")).toBeTruthy();
     expect(screen.queryByText(/还没有配置任何模型/)).toBeNull();
     expect(document.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/本机 Ollama|释放显存|预热 \/ 常驻/)).toBeNull();
+  });
+
+  it("加载失败给出原因与重试，重试成功后正常列出供应商", async () => {
+    let fail = true;
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/settings/models") {
+        if (fail) {
+          fail = false;
+          throw new Error("boom");
+        }
+        return SETTINGS;
+      }
+      if (url === "/api/settings/model-providers") return { providers: CATALOG };
+      return {};
+    });
+    render(<ModelsPanel />);
+    expect(await screen.findByText(/加载失败/)).toBeTruthy();
+    expect(screen.getByText("重试")).toBeTruthy();
+    fireEvent.click(screen.getByText("重试"));
+    expect(await screen.findByText("硅基流动")).toBeTruthy();
+  });
+
+  it("不再渲染 Ollama 专属状态/显存卡，供应商列表照常", async () => {
+    render(<ModelsPanel />);
+    await screen.findByText("硅基流动");
+    expect(screen.queryByText("本机 Ollama")).toBeNull();
+    expect(screen.queryByText(/释放显存/)).toBeNull();
+    expect(screen.queryByText(/预热 \/ 常驻/)).toBeNull();
   });
 });
 
