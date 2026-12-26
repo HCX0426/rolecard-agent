@@ -163,6 +163,39 @@ def test_audited_tool_sync_invoke_bridges_to_async() -> None:
     assert isinstance(out, str) and out.startswith("async:")
 
 
+async def test_stalled_mcp_tool_calls_time_out() -> None:
+    """卡死的 MCP 工具必须在 MCP_TIMEOUT_SECONDS 内超时，而不是无限挂起。
+
+    上游 langchain_mcp_adapters 的 stdio session 默认无 read_timeout，
+    同步执行器里的 120s future.cancel() 也杀不掉运行线程；超时要在工具层兜住。
+    """
+    import asyncio
+
+    from rolecard_agent.core.tools import mcp as mcp_mod
+
+    class _HangingTool(BaseTool):
+        name: str = "hang"
+        description: str = "never returns"
+
+        def _run(self, **kwargs: object) -> str:
+            return "never"
+
+        async def _arun(self, **kwargs: object) -> str:
+            await asyncio.sleep(3600)
+            return "never"
+
+    wrapped = AuditedMcpTool(_HangingTool(), conn=None, server_id="s")
+    old = mcp_mod.MCP_TIMEOUT_SECONDS
+    mcp_mod.MCP_TIMEOUT_SECONDS = 0.05
+    try:
+        with pytest.raises((TimeoutError, asyncio.TimeoutError)):
+            await wrapped.ainvoke({})
+        with pytest.raises((TimeoutError, asyncio.TimeoutError)):
+            wrapped.invoke({})
+    finally:
+        mcp_mod.MCP_TIMEOUT_SECONDS = old
+
+
 def test_settings_rejects_bad_mcp_servers() -> None:
     with pytest.raises(ValueError):
         Settings.from_env({"MCP_SERVERS": "not-json"})

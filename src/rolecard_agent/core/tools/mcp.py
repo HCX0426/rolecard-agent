@@ -33,6 +33,12 @@ from rolecard_agent.config import McpServerConfig
 # 撑大每轮 prompt 载荷；截断到一个够用的上限即可（架构计划 §6.1 治理项）。
 MAX_MCP_DESC = 1024
 
+# MCP 是外部进程/网络服务，绝不能让一个卡死的 server 拖住 create_app / 保存配置 /
+# HTTP 端点。上游 langchain_mcp_adapters 的 stdio session 默认 read_timeout_seconds=None、
+# get_tools() 与 ainvoke() 也没有超时，所以超时必须在这一层兜住。
+# 15s 对本地 stdio 握手与列工具足够宽裕，又不会让启动/请求挂死。
+MCP_TIMEOUT_SECONDS = 15.0
+
 # MCP 是**可选扩展层**（与 OCR/RAG 同层，不进 requirements.txt 内核）。没装 adapters 时
 # 一律给这条可操作提示，而不是裸 ModuleNotFoundError（用户点"测试连接"时看得懂下一步）。
 MISSING_ADAPTER_HINT = "MCP 依赖未安装：运行 pip install -r requirements/requirements-mcp.txt"
@@ -73,7 +79,7 @@ def _make_client(cfg: McpServerConfig) -> Any:
 
 async def _fetch_one(cfg: McpServerConfig) -> list[BaseTool]:
     client = _make_client(cfg)
-    return await client.get_tools()
+    return await asyncio.wait_for(client.get_tools(), timeout=MCP_TIMEOUT_SECONDS)
 
 
 class AuditedMcpTool(BaseTool):
@@ -125,7 +131,7 @@ class AuditedMcpTool(BaseTool):
             # 而本项目的执行器**同步**调 tool.invoke(...)（core/agent/nodes.py），故同步路径必须
             # 桥接到 raw 的 ainvoke —— 在调用方线程里跑一个事件循环（_run_async 已处理"已在
             # loop 中"的情况）。真连开源 MCP server 才发现，mock 的假工具带 sync _run 掩盖了它。
-            return _run_async(self._raw.ainvoke(kwargs))
+            return _run_async(self._ainvoke_with_timeout(kwargs))
         except Exception as exc:
             self._audit("error", {"error": f"{type(exc).__name__}: {exc}"})
             raise
@@ -133,10 +139,13 @@ class AuditedMcpTool(BaseTool):
     async def _arun(self, **kwargs: Any) -> Any:
         self._audit("invoke", {"args": kwargs})
         try:
-            return await self._raw.ainvoke(kwargs)
+            return await self._ainvoke_with_timeout(kwargs)
         except Exception as exc:
             self._audit("error", {"error": f"{type(exc).__name__}: {exc}"})
             raise
+
+    async def _ainvoke_with_timeout(self, kwargs: dict[str, Any]) -> Any:
+        return await asyncio.wait_for(self._raw.ainvoke(kwargs), timeout=MCP_TIMEOUT_SECONDS)
 
 
 def _run_async(coro: Any) -> Any:
