@@ -185,6 +185,9 @@ describe("工作区（2026-10-30 搬进每张角色卡内部，每个角色一�
     fireEvent.click(screen.getByRole("button", { name: "浏览…" }));
     expect(await screen.findByText("选择工作区目录")).toBeTruthy();
     expect(screen.getByText("子目录")).toBeTruthy();
+    // 工作区按钮在角色编辑表单内 —— 点它绝不能连带提交整张角色表单。
+    expect(apiMock.patch).not.toHaveBeenCalled();
+    expect(apiMock.post).not.toHaveBeenCalled();
   });
 
   it("保存与清除都带着 role_id（否则改的会是全局默认那份）", async () => {

@@ -53,6 +53,7 @@ const Button = forwardRef(function Button(
   {
     variant = "primary",
     size = "md",
+    type = "button",
     className = "",
     children,
     disabledHint,
@@ -69,6 +70,7 @@ const Button = forwardRef(function Button(
   const button = (
     <button
       ref={ref}
+      type={type}
       style={
         variant === "primary"
           ? {

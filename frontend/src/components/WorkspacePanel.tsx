@@ -91,6 +91,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
           className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-surface px-2.5 py-1.5 font-mono text-xs text-slate-700 focus:border-blue-400 focus:outline-none"
         />
         <button
+        type="button"
           onClick={() => {
             setTreeOpen(true);
             browseAt(wsDraft || undefined);
@@ -109,6 +110,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
         </Button>
         {wsDir?.overridden && (
           <button
+            type="button"
             onClick={clearWorkspace}
             className="shrink-0 rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:border-red-300 hover:text-red-600"
           >
@@ -133,6 +135,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
             <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
               <span className="text-sm font-medium text-slate-900">选择工作区目录</span>
               <button
+                type="button"
                 onClick={() => setTreeOpen(false)}
                 className="text-xs text-slate-400 hover:text-slate-600"
               >
@@ -141,6 +144,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
             </div>
             <div className="flex items-center gap-1.5 border-b border-slate-100 px-3 py-2 text-xs">
               <button
+                type="button"
                 onClick={() => browseAt(tree?.parent ?? undefined)}
                 disabled={!tree}
                 className="rounded border border-slate-200 px-2 py-0.5 text-slate-600 hover:border-blue-300 disabled:opacity-40"
@@ -156,6 +160,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
               {(tree?.entries ?? []).map((e) => (
                 <button
                   key={e.name}
+                  type="button"
                   onClick={() => e.is_dir && browseAt(`${tree!.path}\\${e.name}`)}
                   disabled={!e.is_dir}
                   className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 disabled:cursor-default disabled:opacity-70"
@@ -187,6 +192,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-4 py-2.5">
               <button
+                type="button"
                 onClick={() => setTreeOpen(false)}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:border-blue-300"
               >
