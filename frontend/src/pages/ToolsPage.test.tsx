@@ -109,4 +109,39 @@ describe("工具页（2026-12-26 优化批）", () => {
     await waitFor(() => expect(apiMock.get).toHaveBeenCalledWith("/api/mcp/servers"));
     expect(await screen.findByText(/还没有接入任何 MCP server/)).toBeTruthy();
   });
+
+  it("写成功但刷新失败：报「已保存，但列表没刷新出来」，不许报成保存失败", async () => {
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/channels")
+        return {
+          channels: [
+            {
+              id: "qq",
+              label: "QQ 官方机器人",
+              enabled: true,
+              running: false,
+              blocked_reason: "未配置 AppID",
+              role_id: "",
+              inflight_turns: 0,
+              messages_sent: 0,
+            },
+          ],
+        };
+      return {};
+    });
+    render(<ToolsPage />);
+    expect(await screen.findByText("QQ 官方机器人")).toBeTruthy();
+
+    // 从这里开始 GET 全失败 —— 模拟「PUT 已落库，但保存后的重载挂了」。
+    apiMock.get.mockRejectedValue(new Error("list down"));
+    apiMock.put.mockResolvedValue({});
+
+    fireEvent.change(screen.getByLabelText("QQ 机器人 AppID"), { target: { value: "app-1" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存并连接" }));
+
+    expect(await screen.findByText(/配置已保存，但列表没刷新出来/)).toBeTruthy();
+    // 回归锁：写成功被刷新失败冲掉，会让人以为没存上，然后重存一遍。
+    expect(screen.queryByText(/^保存失败/)).toBeNull();
+    expect(apiMock.put).toHaveBeenCalledWith("/api/settings/runtime", expect.anything());
+  });
 });

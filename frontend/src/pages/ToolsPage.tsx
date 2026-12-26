@@ -25,8 +25,9 @@ interface ChannelRow {
 function ChannelsPanel() {
   const [channels, setChannels] = useState<ChannelRow[]>([]);
   // 状态条带 tone（同 KnowledgeManager：成功文案不许被 Notice 默认的 error 渲染成红条）。
-  const [status, setStatus] = useState<{ tone: "ok" | "error"; msg: string } | null>(null);
-  const say = (tone: "ok" | "error", msg: string) => setStatus({ tone, msg });
+  const [status, setStatus] = useState<{ tone: "ok" | "warn" | "error"; msg: string } | null>(null);
+  // `warn` 用于"写成功、刷新失败"这一类：不是失败，但也不该显示成一切正常。
+  const say = (tone: "ok" | "warn" | "error", msg: string) => setStatus({ tone, msg });
   const [appId, setAppId] = useState("");
   const [secret, setSecret] = useState("");
   const [roleId, setRoleId] = useState("");
@@ -85,7 +86,13 @@ function ChannelsPanel() {
       await api.put("/api/settings/runtime", { values });
       setSecret("");
       say("ok", "配置已保存，渠道正在按新配置重连…");
-      await load();
+      // 写成功与刷新失败分开说（与资料页同一条口径）：load 抛错时若被外层 catch 接住，
+      // 用户看到的是"保存失败"，而配置其实已经落了 —— 他会再存一遍。
+      try {
+        await load();
+      } catch (e) {
+        say("warn", `配置已保存，但列表没刷新出来：${describeError(e)}`);
+      }
     } catch (e) {
       say("error", `保存失败：${describeError(e)}`);
     } finally {
@@ -99,7 +106,11 @@ function ChannelsPanel() {
       // 重连 = 重存当前值（后端据此 restart）
       await api.put("/api/settings/runtime", { values: { QQ_CHANNEL_ENABLED: "1" } });
       say("ok", "已按当前配置重连渠道。");
-      await load();
+      try {
+        await load();
+      } catch (e) {
+        say("warn", `已重连，但列表没刷新出来：${describeError(e)}`);
+      }
     } catch (e) {
       say("error", `重连失败：${describeError(e)}`);
     } finally {
@@ -112,7 +123,11 @@ function ChannelsPanel() {
     try {
       await api.put("/api/settings/runtime", { values: { QQ_CHANNEL_ENABLED: "0" } });
       say("ok", "渠道已停用。");
-      await load();
+      try {
+        await load();
+      } catch (e) {
+        say("warn", `已停用，但列表没刷新出来：${describeError(e)}`);
+      }
     } catch (e) {
       say("error", `停用失败：${describeError(e)}`);
     } finally {
