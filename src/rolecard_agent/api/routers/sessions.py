@@ -67,6 +67,17 @@ from rolecard_agent.roles.models import RoleCard
 router = APIRouter()
 
 
+def _thread_of(ctx: AppContext, thread_id: str):
+    """按 id 取会话行，归属取自当前请求。**不存在或不是你的都 404**（判据在 `deps.get_thread`）。
+
+    为什么再包一层：`_thread_of(ctx, thread_id)` 在这个
+    文件里出现过 11 次，11 次都要记得把 `user_id` 传成**当前用户**而不是别的 id —— 而
+    漏传或传错正是"任何 thread_id 都解析得开"那条洞的形状。收成一个函数后，端点里只剩
+    `_thread_of(ctx, thread_id)`，没有地方能写错归属。
+    """
+    return get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+
+
 class SessionCreate(BaseModel):
     """Create-session request. Omitting `role_id` binds the default assistant."""
 
@@ -164,7 +175,7 @@ def proactive_session_of(
     response_model_exclude_unset=True,
 )
 def get_session(thread_id: str, ctx: AppContext = Depends(get_context)) -> object:
-    row = get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+    row = _thread_of(ctx, thread_id)
     # 会话指向已被删除的角色：会话本身还在，角色信息降级为空（图侧有同样的兜底）。
     # 降级在 service 里收成一处 —— patch 端点当年漏了这格，"只改个标题"也会 500。
     role_name = session_service.role_name_of(ctx.role_cards, str(row["current_role_id"]))
@@ -202,7 +213,7 @@ def patch_session(
     前端拿到的错误答复与库里的真实状态对不上（2026-12-21 审查）。
     """
     conn = ctx.conn
-    thread = get_thread(conn, thread_id, user_id=ctx.current_user())
+    thread = _thread_of(ctx, thread_id)
     touched = body.model_fields_set & {"role_id", "title", "model_name", "agent_mode"}
     if not touched:
         raise HTTPException(status_code=400, detail="没有任何要更新的字段。")
@@ -297,7 +308,7 @@ def chat(body: ChatMessage, ctx: AppContext = Depends(get_context)) -> Streaming
     """
     conn = ctx.conn
     graph = ctx.app_state["graph"]
-    thread = get_thread(conn, body.thread_id, user_id=ctx.current_user())
+    thread = _thread_of(ctx, body.thread_id)
     role_id, user_id, session_model, session_mode, role = _turn_state(ctx, thread)
 
     # 侧栏标题：首轮消息截断生成；updated_at 每轮刷新，会话列表按它倒序。
@@ -389,7 +400,7 @@ def stop_turn(
     就等于"任何人都能打断别人那一轮" —— 读侧的 404 纪律在这里同样适用，别人名下的线程
     回 404，不承认它存在。
     """
-    get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+    _thread_of(ctx, thread_id)
     request_stop(thread_id)
     ctx.audit.log(actor=actor.id, action="stop_turn", target=thread_id, detail={})
     return {"thread_id": thread_id, "requested": True}
@@ -565,7 +576,7 @@ def _schedule_distill(
     def load_context() -> tuple[Any, list[Any]]:
         # 归属校验与历史读取按原顺序在**池线程里**做（改模型的时机必须是提取那一刻，
         # 不是提交那一刻 —— 用户提交后、提取前换了模型，按提取时的算）。
-        thread = get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+        thread = _thread_of(ctx, thread_id)
         _, messages = _history_messages(ctx, thread_id)
         return thread, messages
 
@@ -604,7 +615,7 @@ def distill_session(
             status_code=400,
             detail="跨会话记忆当前是关闭的 —— 先在顶层「记忆」页签打开它。",
         )
-    thread = get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+    thread = _thread_of(ctx, thread_id)
     _, messages = _history_messages(ctx, thread_id)
     role_id = str(thread["current_role_id"])
     # 手动按钮同一条口径：抽的是"上次提取之后"的那几条，不是整段。第一次点（游标 0）时
@@ -689,7 +700,7 @@ class DeleteMessagesBody(BaseModel):
 
 def _history_messages(ctx: AppContext, thread_id: str) -> tuple[dict, list[AnyMessage]]:
     """取会话的图配置与 checkpoint 消息列表（类型为 AnyMessage：可安全访问 .id）。"""
-    thread = get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+    thread = _thread_of(ctx, thread_id)
     graph = ctx.app_state["graph"]
     # 这份 config 既用于 get_state / update_state，也直接喂给下面的 graph.stream ——
     # 所以步数上限在这里就必须带上（否则编辑重生成那条路仍是无上界的）。
@@ -716,7 +727,7 @@ def edit_message_and_regenerate(
     """
     config, messages = _history_messages(ctx, thread_id)
     graph = ctx.app_state["graph"]
-    thread = get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+    thread = _thread_of(ctx, thread_id)
     role_id, user_id, session_model, session_mode, role = _turn_state(ctx, thread)
 
     target = next((m for m in messages if getattr(m, "id", None) == body.message_id), None)
@@ -853,7 +864,7 @@ def get_session_turn(thread_id: str, ctx: AppContext = Depends(get_context)) -> 
     跑完的那一轮全都问不出来 —— 那些还是得靠 `/messages` 那一拍。两个端点是**分工**不是重复：
     这里管"她在说"（要把发现延迟压到 1 秒），`/messages` 管"说完了什么"（5 秒一拍足够）。
     """
-    get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+    _thread_of(ctx, thread_id)
     return {"inflight": inflight_payload(thread_id)}
 
 
@@ -887,7 +898,7 @@ def get_session_messages(
     （界面本来也只从底部看起）；`total`/`truncated` 让前端能如实说明"只显示了最近 N 条"
     （审查报告 P2：无分页）。
     """
-    get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+    _thread_of(ctx, thread_id)
     # 探针那一路（前端镜像对每条后台会话周期性打 `?limit=1`，只为 total 与在飞半句）
     # 读冗余计数，**不碰检查点**：一次全量反序列化对"数一下有多少条"是几个数量级的
     # 浪费（2026-10-04 审查快照「5 秒贵探针」条的主修）。NULL = 从未对账（旧会话 /
@@ -954,7 +965,7 @@ def get_session_context(thread_id: str, ctx: AppContext = Depends(get_context)) 
     `budget` 回的是当前配置值：它可能和当时那一轮不同（操作员改过 `CONTEXT_MAX_CHARS`），
     所以两个数字一起给出，界面不会误导。
     """
-    get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+    _thread_of(ctx, thread_id)
     snapshot = _read_snapshot(ctx, thread_id)
     values = snapshot.values or {}
     return {
@@ -973,7 +984,7 @@ def delete_session(thread_id: str, ctx: AppContext = Depends(get_context)) -> No
     "writes")` 两张表，`command_approval` 恰好漏掉，已删会话的待批审批就这么永远挂在
     队列上（点它是对一条不存在的会话做决定）。
     """
-    get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+    _thread_of(ctx, thread_id)
     session_service.delete_everywhere(ctx.conn, thread_id)
 
 
@@ -1001,7 +1012,7 @@ def upload_report(
     硬失败从前是本请求翻 500，现在落台账 failed、由进度端点读出（同样的信息，从
     响应头挪进轮询）。
     """
-    thread = get_thread(ctx.conn, thread_id, user_id=ctx.current_user())
+    thread = _thread_of(ctx, thread_id)
     persisted = upload_service.persist_upload(
         reader=file.file,
         filename=file.filename or "report.bin",
