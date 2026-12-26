@@ -73,3 +73,23 @@ def test_repo_manifest_declares_release_steps():
     assert any("覆盖率" in n for n in names)
     # release 步若不在 full 档，发布档与 --full 会各跑一遍。
     assert all(s.get("mode") == "full" for s in steps)
+
+
+def test_budget_stops_the_run_and_zero_means_unlimited():
+    """整趟墙钟预算：到点必须停，`0` 表示显式不限。
+
+    单步超时只掐单步 —— 十步的 `timeout` 相加超过一小时，每一步都在超时边缘时，
+    没有整趟预算的发布档要跑一小时以上才知道结束。这条判据钉住那个出口存在，
+    以及「0 = 不限」不被误读成「0 秒 = 立刻停」。
+    """
+    assert gate_release.budget_exhausted(600, 0.0, 601.0) is True
+    assert gate_release.budget_exhausted(600, 0.0, 599.0) is False
+    # 边界：正好等于预算不算用尽（下一行才停），否则零耗时的第一步会被误杀。
+    assert gate_release.budget_exhausted(600, 0.0, 600.0) is False
+    assert gate_release.budget_exhausted(0, 0.0, 10_000.0) is False
+    assert gate_release.budget_exhausted(-1, 0.0, 10_000.0) is False
+
+
+def test_default_budget_leaves_room_for_the_measured_whole_run():
+    """默认预算要容得下实测整趟（约 11 分钟），否则正常发版会被自己的预算掐停。"""
+    assert gate_release.DEFAULT_BUDGET_SECONDS >= 11 * 60
