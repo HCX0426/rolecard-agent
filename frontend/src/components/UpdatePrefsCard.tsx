@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { shellBridge, type UpdaterPrefsView } from "../lib/shell";
+import Card from "./ui/Card";
 
 const INTERVAL_LABELS: Record<number, string> = {
   30: "每 30 分钟",
@@ -77,7 +78,7 @@ export function UpdatePrefsCard() {
   if (!prefs) return null;
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-surface p-5">
+    <Card className="p-5">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium text-slate-900">更新设置</h3>
         <span className="text-11 text-slate-400">
@@ -112,6 +113,6 @@ export function UpdatePrefsCard() {
       <p className="mt-1 text-11 text-slate-400">
         偏好文件：<span className="font-mono break-all">{prefs.prefsPath}</span>
       </p>
-    </div>
+    </Card>
   );
 }

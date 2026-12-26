@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { api, type UpdateCheck } from "../api";
+import Card from "./ui/Card";
 
 export function UpdateCheckCard() {
   const [info, setInfo] = useState<UpdateCheck | null>(null);
@@ -42,7 +43,7 @@ export function UpdateCheckCard() {
         : { tone: "text-slate-400", text: `已是最新（${info.current}）` };
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-surface p-5">
+    <Card className="p-5">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium text-slate-900">更新</h3>
         <button
@@ -76,6 +77,6 @@ export function UpdateCheckCard() {
           下载后运行安装包即可覆盖升级；你的数据（对话、知识库、设置）都在安装目录之外，不会被动。
         </p>
       )}
-    </div>
+    </Card>
   );
 }

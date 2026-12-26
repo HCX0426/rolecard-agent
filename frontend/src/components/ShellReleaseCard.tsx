@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api, type ShellRelease } from "../api";
 import { formatBytes } from "../lib/bytes";
+import Card from "./ui/Card";
 
 function buildDay(iso?: string): string {
   if (!iso) return "";
@@ -42,7 +43,7 @@ export function ShellReleaseCard() {
     .join(" · ");
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-surface p-5">
+    <Card className="p-5">
       <h3 className="text-sm font-medium text-slate-900">
         桌面壳（Windows 桌宠）
       </h3>
@@ -64,6 +65,6 @@ export function ShellReleaseCard() {
       >
         下载桌面壳
       </a>
-    </div>
+    </Card>
   );
 }
