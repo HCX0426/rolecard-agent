@@ -85,6 +85,39 @@ def test_seed_clears_projection_for_empty_scopes(tmp_path: Path, conn) -> None:
     assert store.names("notes") == []
 
 
+def test_source_pairs_reads_ledger_without_starting_chroma_client(tmp_path: Path) -> None:
+    """回填读的是只读 sqlite 账本，不开 Chroma 原生客户端。
+
+    启动期曾经在这里实例化 `PersistentClient` 并走 Rust `collection.get()` ——
+    Windows xdist 并行下触发过原生 access violation，整条启动种子路径必须留在
+    Python/sqlite 侧，不能碰 chroma 绑定。
+    """
+    path = tmp_path / "chroma"
+    writer = KnowledgeBase(path, HashEmbedder())
+    writer.index("notes", "报告.txt", DOC, source_name="报告.pdf")
+    writer.close()
+
+    reader = KnowledgeBase(path, HashEmbedder())
+    assert reader._chroma_client is None
+    assert reader.source_pairs("notes") == [("报告.txt", "报告.pdf")]
+    assert reader._chroma_client is None, "source_pairs 不许把 chroma 客户端建出来"
+
+
+def test_seed_does_not_start_chroma_client(tmp_path: Path) -> None:
+    """存量回填整条路径都不起客户端：新实例只读账本写投影，`_chroma_client` 保持 None。"""
+    path = tmp_path / "chroma"
+    writer = KnowledgeBase(path, HashEmbedder())
+    writer.index("notes", "报告.txt", DOC)
+    writer.close()
+
+    reader = KnowledgeBase(path, HashEmbedder())
+    reader_conn = connect(tmp_path / "reader.db")
+    bootstrap(reader_conn, enabled_domains=())
+    assert heal_knowledge_sources(reader, reader_conn) == 1
+    assert KnowledgeSourceStore(reader_conn).names("notes") == ["报告.txt"]
+    assert reader._chroma_client is None
+
+
 def test_seed_is_a_noop_on_fully_projected_state(tmp_path: Path, conn) -> None:
     """产品路径已经写过的投影：种子一行不动（不会把旧读法重新带回来）。"""
     store = KnowledgeSourceStore(conn)

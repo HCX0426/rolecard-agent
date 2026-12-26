@@ -953,19 +953,48 @@ class KnowledgeBase:
         """((仅迁移种子用)) 某作用域**存量分块**的 (索引身份, 展示名)。
 
         这是被淘汰的旧读法本体（全量元数据扫描），只留给 `heal_knowledge_sources`
-        的一次性回填；日常一切走投影表。取不到集合 = 空清单（种子会顺势清投影残留）。
+        的一次性回填；日常一切走投影表。与 `collection_counts` / `collection_bytes`
+        同一族：**只读开 `chroma.sqlite3` 的账本**，不起 chroma 客户端（实测账本与
+        `collection.get(include=["metadatas"])` 在本地三个作用域逐条相等）。
+
+        `source` / `source_name` 是标量字符串 metadata，住 `embedding_metadata` 表；
+        没有 `source_name` 的老分块沿用 `source` 作展示名（与旧客户端读法一致）。
+        库还没建 / 表读不动 → 回空清单，不猜、不报错（种子不动作，下次开机再试）。
         """
-        try:
-            collection = self._client.get_collection(name=scope)
-        except Exception:  # noqa: BLE001 - 集合不在
+        import sqlite3
+
+        catalog = self._chroma_path / "chroma.sqlite3"
+        if not catalog.is_file():
             return []
-        data = collection.get(include=["metadatas"])
+        try:
+            con = sqlite3.connect(f"file:{catalog.as_posix()}?mode=ro", uri=True)
+        except sqlite3.Error:
+            return []
+        try:
+            rows = con.execute(
+                "SELECT e.id, em.key, em.string_value FROM embeddings e"
+                " JOIN segments s ON s.id = e.segment_id"
+                " JOIN collections c ON c.id = s.collection"
+                " LEFT JOIN embedding_metadata em"
+                "   ON em.id = e.id AND em.key IN ('source', 'source_name')"
+                " WHERE c.name = ?",
+                (scope,),
+            ).fetchall()
+        except sqlite3.Error:  # 表形状不是我们认识的那版 chroma —— 没量到，不是错
+            return []
+        finally:
+            con.close()
+        per_embedding: dict[object, dict[str, str]] = {}
+        for embedding_id, key, value in rows:
+            meta = per_embedding.setdefault(embedding_id, {})
+            if key is not None and value is not None:
+                meta[str(key)] = str(value)
         pairs = {
             (
-                str((m or {}).get("source") or "?"),
-                str((m or {}).get("source_name") or (m or {}).get("source") or "?"),
+                str(meta.get("source") or "?"),
+                str(meta.get("source_name") or meta.get("source") or "?"),
             )
-            for m in (data.get("metadatas") or [])
+            for meta in per_embedding.values()
         }
         return sorted(pairs)
 

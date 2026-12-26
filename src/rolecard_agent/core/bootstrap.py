@@ -84,8 +84,9 @@ def heal_knowledge_sources(
     空集合反过来清掉投影里的残留行（自愈）。种子跑过之后这里只花 list + count + 点查。
     返回本次回填的行数（0 = 无事可做）；真回填过才 emit 迁移事件（`R102-64` 的口径）。
 
-    分块数走 `collection_counts()`（只读 sqlite 账本，不起 chroma），所以**没活干的开机不
-    导入 chromadb**；真需要回填时 `source_pairs` 才把客户端建出来 —— 那是存量库的一次性事。
+    分块数与来源元数据都走只读 sqlite 账本（`collection_counts` / `source_pairs`），
+    所以**整条开机种子路径都不导入 chromadb、不起客户端** —— 一次性回填也不再进入
+    原生绑定，避免 Windows 并行测试里 chroma Rust 层的偶发 access violation。
     """
     store = KnowledgeSourceStore(conn)
     seeded = 0
