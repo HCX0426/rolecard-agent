@@ -13,10 +13,12 @@ import pytest
 from pydantic import ValidationError
 
 from rolecard_agent.api.routers._turn_payload import (
+    EMPTY_TURN_DETAIL,
     IMAGE_B64_LIMIT,
     ChatMessage,
     user_message,
 )
+from rolecard_agent.api.routers.sessions import EditMessageBody
 from rolecard_agent.config import Settings
 
 DATA_URL = "data:image/png;base64,AAA"
@@ -60,3 +62,42 @@ def test_带图消息是多模态块_并打上_has_image():
     assert msg.content[1] == {"type": "image_url", "image_url": {"url": DATA_URL}}
     assert msg.additional_kwargs["has_image"] is True
     assert msg.additional_kwargs["created_at"] == "2026-12-27T00:00:00Z"
+
+
+# ------------------------------------------------------------------ 编辑重生成的请求体
+# `EditMessageBody` 与 `ChatMessage` 是**同一条判据的两处入口**（发送 / 编辑）。编辑那条从前
+# 是 `field_validator("content")`，而字段校验器按声明顺序跑 —— `content` 排在 `image` 前面，
+# 跑到那里 `image` 还没解析，于是"清空文字、只保留原图"的编辑被当成空消息 422 拒掉，而同一
+# 形状的 /api/chat 请求是放行的。下面三条钉住：放行、照旧拒、以及两处文案同源。
+
+
+def test_编辑请求_纯图零字是合法的():
+    body = EditMessageBody(message_id="m1", content="", image=DATA_URL)
+    assert body.content == ""
+    assert body.image == DATA_URL
+
+
+def test_编辑请求_既没字也没图仍然拒():
+    """别把判据改没了：两样都空仍然是无效编辑（纯空白也一样）。"""
+    with pytest.raises(ValidationError, match="message 为空且未附图片"):
+        EditMessageBody(message_id="m1", content="", image=None)
+    with pytest.raises(ValidationError, match="message 为空且未附图片"):
+        EditMessageBody(message_id="m1", content="  \n ", image="   ")
+
+
+def test_两条入口的判据文案同源():
+    """两处必须拿**同一句**话 —— 同一个毛病被拒成两种说法，就是又开了第二个事实面。
+
+    比对的是抛出来的文本本身，而不是"两边各自匹配某个正则"：文案各自改写时后者仍然会绿，
+    而那正是要防的漂移。
+    """
+    with pytest.raises(ValidationError) as chat_exc:
+        ChatMessage(thread_id="t", message="")
+    with pytest.raises(ValidationError) as edit_exc:
+        EditMessageBody(message_id="m1", content="")
+
+    def first_message(exc: ValidationError) -> str:
+        return str(exc.errors()[0]["msg"])
+
+    assert first_message(chat_exc.value) == first_message(edit_exc.value)
+    assert EMPTY_TURN_DETAIL in first_message(edit_exc.value)

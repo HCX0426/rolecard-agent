@@ -12,7 +12,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import AnyMessage, HumanMessage, RemoveMessage
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, model_validator
 
 from rolecard_agent.api.auth import Actor
 from rolecard_agent.api.chat import chat_events
@@ -25,10 +25,16 @@ from rolecard_agent.api.deps import (
 )
 from rolecard_agent.api.message_view import expand_to_turns, serialize_message
 from rolecard_agent.api.routers._turn_payload import (
+    EMPTY_TURN_DETAIL as _EMPTY_TURN_DETAIL,
+)
+from rolecard_agent.api.routers._turn_payload import (
     IMAGE_B64_LIMIT as _IMAGE_B64_LIMIT,
 )
 from rolecard_agent.api.routers._turn_payload import (  # noqa: F401 - re-export 旧导入面
     ChatMessage,
+)
+from rolecard_agent.api.routers._turn_payload import (
+    has_text_or_image as _has_text_or_image,
 )
 from rolecard_agent.api.routers._turn_payload import (
     user_message as _user_message,
@@ -686,12 +692,18 @@ class EditMessageBody(_MessageTarget):
     # 编辑/重新生成时保留原图（多模态传图，2026-09-18）：编辑只改文本，图随原消息走。
     image: str | None = Field(default=None, max_length=_IMAGE_B64_LIMIT)
 
-    @field_validator("content")
-    @classmethod
-    def _text_or_image(cls, v: str, info: ValidationInfo) -> str:
-        if v.strip() or (info.data.get("image") or "").strip():
-            return v
-        raise ValueError("message 为空且未附图片")
+    @model_validator(mode="after")
+    def _text_or_image(self) -> EditMessageBody:
+        """与 `/api/chat` 同一条判据（`_turn_payload` 里的函数与文案），不另写一份。
+
+        **必须是 after 级模型校验器**：从前这里是 `field_validator("content")`，而字段校验器
+        按声明顺序跑 —— `content` 排在 `image` 前面，跑到这里 `info.data` 里还没有 `image`，
+        于是"只保留原图、把文字清空"的编辑被当成空消息拒掉（422），而同一形状的
+        `/api/chat` 请求是放行的。after 级才看得到两个字段都填好的模型。
+        """
+        if _has_text_or_image(self.content, self.image):
+            return self
+        raise ValueError(_EMPTY_TURN_DETAIL)
 
 
 class DeleteMessagesBody(BaseModel):

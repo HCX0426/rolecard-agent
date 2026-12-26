@@ -20,6 +20,20 @@ from rolecard_agent.config import Settings
 # 运行时用 env 覆盖 max_image_bytes 不会改它（要动就得换模型形状，刻意省略）。
 IMAGE_B64_LIMIT = int(Settings.model_fields["max_image_bytes"].default) * 4 // 3
 
+#: "至少得有文字或图"这条判据的**唯一文案**。两个请求体（发送 / 编辑重生成）共用它：
+#: 判据只要写两遍就会漂成两句话，而用户看到的是同一个动作被拒 —— 文案不同就成了
+#: "同一个毛病两种说法"。所以判据本身也是一个函数，两边都调它，不各抄一份 if。
+EMPTY_TURN_DETAIL = "message 为空且未附图片"
+
+
+def has_text_or_image(text: str | None, image: str | None) -> bool:
+    """一轮请求是否"至少得有一样"：纯文字 or 文字+图 or 纯图都算，两样都空才算无效。
+
+    为什么要露成函数：调用它的模型类有两个字段名各不相同（发送用 `message`、编辑用
+    `content`），而判据只关心"文字"和"图"两段值 —— 让模型校验器各自取字段、共用这一个判断。
+    """
+    return bool((text or "").strip() or (image or "").strip())
+
 
 class ChatMessage(BaseModel):
     """One user turn. Length-capped so a pasted novel cannot become a checkpoint bomb."""
@@ -42,9 +56,9 @@ class ChatMessage(BaseModel):
         （实测拿到的是空 dict）—— 于是"纯图零字"这条合法轮次会被当成空消息拒掉，
         用户只发一张图就是 422。改成 after 级才看得到两个字段都填好的模型。
         """
-        if self.message.strip() or (self.image or "").strip():
+        if has_text_or_image(self.message, self.image):
             return self
-        raise ValueError("message 为空且未附图片")
+        raise ValueError(EMPTY_TURN_DETAIL)
 
 
 def user_message(text: str, image: str | None, *, created_at: str) -> HumanMessage:
