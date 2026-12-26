@@ -70,11 +70,32 @@ def _snapshot_db(src: Path, dst: Path) -> None:
     """活的 sqlite 走 `backup()` API：一致性快照，开着程序也不坏（模块 docstring 的理由）。"""
     dst.parent.mkdir(parents=True, exist_ok=True)
     reader = sqlite3.connect(f"file:{src.as_posix()}?mode=ro", uri=True)
-    writer = sqlite3.connect(dst)
-    with writer:
-        reader.backup(writer)
-    reader.close()
-    writer.close()
+    try:
+        writer = sqlite3.connect(dst)
+        try:
+            with writer:
+                reader.backup(writer)
+        finally:
+            writer.close()
+    finally:
+        reader.close()
+
+
+SQLITE_MAGIC = b"SQLite format 3\0"
+
+
+def _is_sqlite(path: Path) -> bool:
+    """只读前 16 字节认 SQLite 头，不猜后缀名。
+
+    数据根里可能存在用户放进去的非 SQLite ``*.db``（游戏存档、二进制缓存等）；
+    对它们调 ``sqlite3.connect(...).backup()`` 会直接抛 ``file is not a database``，
+    让整份备份失败。它们应该按普通文件逐字节照抄。
+    """
+    try:
+        with path.open("rb") as f:
+            return f.read(len(SQLITE_MAGIC)) == SQLITE_MAGIC
+    except OSError:
+        return False
 
 
 def backup(dest_dir: Path, *, root: Path | None = None) -> Path:
@@ -83,9 +104,20 @@ def backup(dest_dir: Path, *, root: Path | None = None) -> Path:
     if not src_root.exists():
         raise DataBackupError(f"数据根不存在，没什么可备份：{src_root}")
     sources = [p for p in sorted(src_root.rglob("*")) if p.is_file()]
-    # 活的 sqlite（含 -wal / -shm 与那些 `*.db.备份名` 历史件）单独走 backup()，其余照抄
-    dbs = [p for p in sources if p.suffix == ".db"]
-    skip = {p for p in sources if p.suffix in (".db", ".db-wal", ".db-shm") or ".db-" in p.name}
+    # 只认 SQLite 文件头：真库走 backup() 一致性快照；名字带 .db 但不是 SQLite 的
+    # 普通文件照抄。伴生日志只跳过精确的 -wal / -shm / -journal，不再用
+    # ".db-" in name 把 notes.db-backup.txt 这类普通文件静默漏掉。
+    dbs = [p for p in sources if p.suffix == ".db" and _is_sqlite(p)]
+    skip = {
+        p
+        for p in sources
+        if p.suffix in (".db-wal", ".db-shm", ".db-journal")
+        or any(
+            p.name.endswith(f"{db.name}{suffix}")
+            for db in dbs
+            for suffix in ("-wal", "-shm", "-journal")
+        )
+    }
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = dest_dir / f"backup-liveroot-{stamp}.zip"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -99,20 +131,25 @@ def backup(dest_dir: Path, *, root: Path | None = None) -> Path:
         # 库还不认识的孤儿文件：**多比少好**。
         for db in dbs:
             _snapshot_db(db, tmp / db.relative_to(src_root))
+        copied: list[str] = []
         for src in sources:
-            if src in skip:
+            if src in skip or src in dbs:
                 continue
             dst = tmp / src.relative_to(src_root)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+            copied.append(src.relative_to(src_root).as_posix())
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             for f in sorted(tmp.rglob("*")):
                 if f.is_file():
                     z.write(f, f.relative_to(tmp).as_posix())
         with zipfile.ZipFile(out) as z:
             wrote = set(z.namelist())
+        # 逐个核对：库快照与普通文件都要在 zip 里，不能只查 .db。
         missing = [
-            rel for rel in (d.relative_to(src_root).as_posix() for d in dbs) if rel not in wrote
+            rel
+            for rel in ([d.relative_to(src_root).as_posix() for d in dbs] + copied)
+            if rel not in wrote
         ]
         total = len(wrote)
     finally:

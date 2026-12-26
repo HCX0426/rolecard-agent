@@ -106,6 +106,32 @@ def test_an_incomplete_zip_is_a_failure_not_a_warning(tmp_path: Path, monkeypatc
     assert not list(dest.glob("backup-liveroot-*.zip")), "不完整的包必须被撤掉"
 
 
+def test_non_sqlite_dot_db_and_db_dash_files_are_copied_not_skipped(tmp_path: Path) -> None:
+    """名字像库但不是 SQLite 的内容必须照抄，不能让整份备份炸掉或静默漏备。
+
+    两条真实形状：
+    - ``uploads/savegame.db`` 是游戏存档（非 SQLite 头），从前被当活库调 backup()
+      直接报 ``file is not a database``，临时目录与连接句柄还漏着；
+    - ``uploads/notes.db-backup.txt`` 是普通文本，从前被宽泛的 ``".db-" in name``
+      跳过，zip 里凭空少一个文件却没有任何报错。
+    """
+    src = tmp_path / "installed"
+    _make_root(src)
+    (src / "uploads").mkdir()
+    (src / "uploads" / "savegame.db").write_bytes(b"NOT-SQLITE-BINARY\x00\x01")
+    (src / "uploads" / "notes.db-backup.txt").write_text("用户备注", encoding="utf-8")
+
+    out = backup(tmp_path / "dest", root=src)
+
+    with zipfile.ZipFile(out) as z:
+        names = set(z.namelist())
+        assert "sqlite/app.db" in names, "真库仍须走 SQLite 快照"
+        assert "uploads/savegame.db" in names
+        assert "uploads/notes.db-backup.txt" in names
+        assert z.read("uploads/savegame.db") == b"NOT-SQLITE-BINARY\x00\x01"
+        assert z.read("uploads/notes.db-backup.txt").decode("utf-8") == "用户备注"
+
+
 def test_restore_roundtrip_into_empty_dir(tmp_path: Path) -> None:
     """R1031-15：备份 → 还原进空目录 → 文件与库逐一对得上（备份从此可消费）。"""
     root = tmp_path / "root"
