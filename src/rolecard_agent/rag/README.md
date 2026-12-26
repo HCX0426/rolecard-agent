@@ -2,6 +2,9 @@
 
 知识库：文档解析与 OCR、切块、向量化、检索与重排、以及给内核用的 `search_knowledge` 工具。
 
+> 最后更新：2026-12-27（本批：词法降级打分从 `retriever._search_lexical` 抽到
+> `_lexical_scoring.py`，补单测 `tests/unit/test_lexical_scoring.py`）。
+
 ## 入口
 
 - `retriever.py` 的 `KnowledgeBase`：知识库的唯一门面（建集合、入库、检索、删除、统计）。
@@ -10,6 +13,8 @@
 - `parser.py:55` 的 `parse_document(path, *, ocr_python=None, backend=None) -> str`：任意文档 → 纯文本。
 - `ocr.py:309` 的 `select_ocr_backend(settings, *, order, endpoints, ...)`：按顺序挑 OCR 后端。
 - `text_and_models.py`：切块与嵌入/重排模型实现（由 `retriever.py` 兼容重导出）。
+- `_lexical_scoring.py` 的 `score_terms` / `normalize_distances`：词法降级路的打分与归一化
+  （纯函数，`retriever._search_lexical` 调用）。
 
 ## 职责
 
@@ -18,6 +23,8 @@
 维度不匹配的翻译（`KnowledgeDimensionMismatch`）。
 
 不管：
+- 打分公式的数学本身 → `_lexical_scoring.py` 只算 `text` / `df` / `N` 三元组的分数，
+  **不管**取回、集合、`Hit` 组装与降级留痕（那些在 `retriever._search_lexical` 里）。
 - 上传编排与入库事务 → `../core/README.md` 的 `ingest` 子包（`upload_service.py` 调本包）。
 - 谁可以检索什么 → 由调用方按角色 scope 判，本包只认传进来的 scope。
 - 知识的生命周期策略（清理、保留）→ 调用方；本包只提供删除接口。
@@ -44,15 +51,21 @@
   `ChromaDefaultEmbedder`、`SiliconFlowEmbedder`、`SiliconFlowReranker`
 - `retriever.EmbedError`、`retriever.KnowledgeDimensionMismatch`
 - `text_and_models.chunk_text`、`make_embedder`、`make_reranker`、`Embedder`、`EmbedError` 等定义处
+- `_lexical_scoring.score_terms(text, df, n_total) -> float`（BM25 式 idf 变体）、
+  `_lexical_scoring.normalize_distances(scores) -> list[float]`（`1 - score / best`，
+  空输入与 `best <= 0` 都返回空列表）—— 内部件，仓外不引用
 - `parser.parse_document(path, *, ocr_python=None, backend=None) -> str`
 - `ocr.select_ocr_backend(...)`；`ocr.OcrBackend`（协议）、`LocalRapidOcrBackend`、`VisionModelBackend`、`CloudApiBackend`
 - `errors.OcrUnavailable`（`ParseError` 的子类，调用方 catch `ParseError` 即可覆盖两种失败）
 
 ## 测试
 
-归属（6 个文件）：
+归属（7 个文件）：
 
 `pytest tests/unit/test_knowledge_lifecycle.py tests/unit/test_ocr_error_paths.py tests/unit/test_ocr_size_limit.py -q`
 `pytest tests/unit/test_parser.py tests/unit/test_rag_size.py tests/unit/test_upload_service_failpaths.py -q`
+
+词法打分的数学约定（idf 方向、tf 次线性、`best <= 0` 不产 nan）与 `_search_lexical` 的
+`Hit` 形状回归：`pytest tests/unit/test_lexical_scoring.py -q`
 
 全量：`pytest tests/unit -q -n 4 -m "not duplicated"`

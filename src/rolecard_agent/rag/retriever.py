@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from rolecard_agent.base.observability import TraceEvent, logline, timer
+from rolecard_agent.rag._lexical_scoring import normalize_distances, score_terms
 from rolecard_agent.rag.text_and_models import (
     _EMBED_BATCH,
     _EMBED_RETRIES,
@@ -737,25 +738,21 @@ class KnowledgeBase:
                 scored: list[tuple[float, dict[str, Any], str]] = []
                 for doc, meta in zip(docs, metas, strict=True):
                     text = str(doc or "")
-                    score = 0.0
-                    for term, n_df in df.items():
-                        tf = text.count(term)
-                        if tf:
-                            idf = math.log(1.0 + (n_total - n_df + 0.5) / (n_df + 0.5))
-                            score += idf * (1.0 + math.log(tf))
+                    score = score_terms(text, df, n_total)
                     if score > 0:  # union 里必有词命中，这条是防御（防止脏数据零分混入）
                         scored.append((score, dict(meta or {}), text))
                 if not scored:
                     continue
-                best = max(s for s, _, _ in scored)
-                for score, meta, text in scored:
+                # 分数全 > 0（上面那道防御），所以这里 best > 0、与长度对齐，逐个对应。
+                distances = normalize_distances([s for s, _, _ in scored])
+                for (_, meta, text), distance in zip(scored, distances, strict=True):
                     key = str(meta.get("source", "?"))
                     hits.append(
                         Hit(
                             scope=scope,
                             source=str(meta.get("source_name") or key),
                             text=text,
-                            distance=1.0 - score / best,  # 本集合最优 = 0：见 docstring
+                            distance=distance,  # 本集合最优 = 0：见 docstring
                             source_key=key,
                             similarity=None,  # 词法分不是余弦，不许冒充相似度
                             degraded=True,
