@@ -27,7 +27,7 @@ def venv_python(*, require_venv: bool = False) -> str:
 
     `require_venv=True`：找不到就抛 `NoVenv` 而不是退回 `sys.executable`。CI 与
     门禁要的是"退回"（CI runner 上依赖直接装进系统 python，那里根本没有 `.venv`）；
-    **本机提交钩子**要的是"必须找到"——没有 venv 时跳过 ruff/mypy 等于这道闸不存在。
+    **本机提交钩子**要的是"必须找到"——没有 venv 时跳过 ruff 等于这道闸不存在。
     """
     for candidate in (
         ROOT / ".venv" / "Scripts" / "python.exe",  # Windows
@@ -38,7 +38,7 @@ def venv_python(*, require_venv: bool = False) -> str:
     if require_venv:
         raise NoVenv(
             "没找到 .venv（本机的 Python 依赖不在系统 python 里）。"
-            "先跑 scripts/dev.ps1 建好虚拟环境，再提交 —— 静态检查跑不了的时候"
+            "先按 CONTRIBUTING.md §8.2 建好含 dev 依赖的 .venv，再提交 —— 静态检查跑不了的时候"
             "这道闸等于不存在，所以没有绕过的口子。"
         )
     return sys.executable

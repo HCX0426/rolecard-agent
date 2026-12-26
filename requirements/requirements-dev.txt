@@ -1,5 +1,5 @@
 # v1 开发与 CI 依赖
-# 安装：pip install -r requirements.txt -r requirements-dev.txt
+# 安装：pip install -r requirements/requirements.txt -r requirements/requirements-dev.txt
 # 与 pyproject 的 dev extra 逐条同约束（parity 尺子比约束，不只比名 —— 2026-10-04 审查快照）。
 
 pytest>=8

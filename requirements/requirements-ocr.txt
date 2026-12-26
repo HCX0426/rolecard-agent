@@ -3,8 +3,8 @@
 # ⚠️ 必须在【独立 venv】安装，不要装进主服务环境：
 #
 #     python -m venv .venv-ocr
-#     .venv-ocr\Scripts\python.exe -m pip install -r requirements-ocr.txt     # Windows
-#     .venv-ocr/bin/python       -m pip install -r requirements-ocr.txt     # macOS / Linux
+#     .venv-ocr\Scripts\python.exe -m pip install -r requirements/requirements-ocr.txt     # Windows
+#     .venv-ocr/bin/python       -m pip install -r requirements/requirements-ocr.txt     # macOS / Linux
 #
 # 为什么隔离（10-02 换后端时重写这段，旧理由已不成立，照旧留痕）：
 # 从前这一族是 Paddle —— 它自带 numpy / OpenCV / onnxruntime，与主环境（chromadb 的 numpy）

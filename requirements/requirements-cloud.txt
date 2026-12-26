@@ -1,5 +1,5 @@
 # 云端 / OpenAI 兼容后端的接入依赖
-# 安装：pip install -r requirements.txt -r requirements-cloud.txt
+# 安装：pip install -r requirements/requirements.txt -r requirements/requirements-cloud.txt
 #
 # 为什么单独一个文件而不是放进 requirements.txt：v1 的核心承诺之一是「本地离线可用」。
 # 把 provider 包塞进主依赖，等于让每个只用 Ollama 的人也下载一套云端 SDK。

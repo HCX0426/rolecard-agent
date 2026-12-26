@@ -40,14 +40,14 @@
 
 **两道闸各管一段，别互相替**：提交瞬间那道闸的机制、顺序与启用方式见 `.githooks/pre-commit`
 头部注释与 §7 DoD 勾选项；"文档与代码不同步 / 旧命名残留"这一族由 `check_consistency.py`
-在阶段末门禁快档与 CI 承接。门禁怎么跑、分档语义见 `dev-skills/skills/quality-gates/SKILL.md`
+在阶段末门禁快档承接。门禁怎么跑、分档语义见 `dev-skills/skills/quality-gates/SKILL.md`
 §1 与 `docs/开发流程.md`「门禁」节。
 
 判据的退出码怎么读，规则与事故见 `dev-skills/LESSONS.md`「判据的退出码必须单独读」
 （本文件不复述）。本仓的落法：
 
 ```
-# ruff / mypy 等提交前闸由 .githooks/pre-commit 当场跑，不用手抄一遍
+# 暂存的 *.py 由 .githooks/pre-commit 跑 ruff check/format；mypy 在门禁里，不用手抄一遍
 python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?
 ```
 
@@ -173,8 +173,9 @@ python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?
 - [ ] 提交信息符合 Conventional Commits（`feat:` / `fix:` / `docs:` / `test:` / `refactor:` / `chore:`）
 - [ ] 已启用本地 git 钩子（一次性：`git config core.hooksPath .githooks`）—— 两组的组成、作用域与
       顺序只写在 `.githooks/pre-commit` 头部注释，这里不抄第二份。
-      **没建 `.venv` 就提交会被拒**（2026-12-22，报告 P1-3）：静态检查这道闸跑不了的时候
-      从前会静默跳过。先按 §8.2 建好环境再提交，没有绕过的口子；空转风险见
+      **暂存 `*.py` 且没建 `.venv` 会被拒**（2026-12-22，报告 P1-3）：静态检查这道闸跑不了
+      的时候从前会静默跳过。先按 §8.2 建好含 dev 依赖的环境再提交，没有绕过的口子；只改非
+      Python 文件的提交不触发这项检查。空转风险见
       `dev-skills/docs/code-standards.md`「宣称完成前的证据口径」。
 
 ---
@@ -192,7 +193,8 @@ python scripts/check_consistency.py > build/cons.log 2>&1; echo exit=$?
 二进制依赖，装进主环境会显著拖慢每次依赖解析，并让主服务的升级被它锁住。它本来就该是独立进程。
 （2026-10-02 换后端时订正：从前这里写的是"`paddleocr` 会拉 `paddlex`…与主环境的 numpy 版本主张
 冲突"——那条**被迫**的理由在 RapidOCR 上已不成立（它的 numpy 约束与主环境兼容，主环境本来就有
-onnxruntime）。现在维持隔离的两条理由是选择：运行树不该带这一族；随包形态按设计不含 OCR。
+onnxruntime）。现在维持隔离的两条理由是选择：运行树不该带这一族；随包形态通过独立的
+`ocr-worker.exe` 携带本地 OCR，不把 OCR 依赖装进主运行树。
 现行完整口径以 `requirements/requirements-ocr.txt` 开头那一段为准，别在两处各写一套。）
 
 ### 8.2 主环境：`.venv` + pip + 锁安装（2026-10-07 拍板「上锁文件」）
@@ -203,7 +205,7 @@ onnxruntime）。现在维持隔离的两条理由是选择：运行树不该带
 > 版本与本机、与上周各不相同，坏在传递依赖的升级上时无人能指认。现在的口径：**镜像管
 > "要什么"，锁管"装什么"** —— `requirements*.txt` 仍是唯一事实来源 pyproject 的 pip 安装
 > 镜像（dependency parity 看着），`pip-compile` 从它们产出两把锁：
-> `requirements/requirements.lock`（运行时五族 + dev，README / CI 三臂用）、`requirements/requirements-runtime.lock`
+> `requirements/requirements.lock`（运行时五族 + dev，README / 打包臂用）、`requirements/requirements-runtime.lock`
 > （纯运行时五族，install.bat 与打包链用）。改了 requirements*.txt **必须重新 compile**
 > 刷新锁，`lockfile parity` 尺子逐约束比对（镜像的每条约束 ∈ 锁的 pin）会当场红。
 > ⚠️ 刷新后若头部被本机 pip 配置写进 `--index-url`/`--trusted-host`，删掉再提交——锁不钉镜像源。

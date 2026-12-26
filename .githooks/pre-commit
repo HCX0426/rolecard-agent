@@ -1,7 +1,7 @@
 #!/bin/sh
 # 本地即时拦截（L0）：2026-10-04 审查快照「dist 入库」条 + P4「pre-commit 扩容」。
-# 本仓 2026-12-25 起没有自动触发的 CI（唯一那条臂是手动打包），
-# 所以这一半不再有远端兜底：漂移由本机 full 档的「dist 入库同步」步把着。
+# 本仓普通 push/PR 不跑门禁 CI；只有推 v* tag（发布）或手动 workflow_dispatch（试打）会触发
+# ci.yml。漂移仍由本机 full 档的「dist 入库同步」步把着。
 #
 # 启用（每台克隆机一次性）：
 #     git config core.hooksPath .githooks
@@ -33,7 +33,7 @@ STAGED_PY="$(git diff --cached --name-only --diff-filter=ACM -- '*.py' | tr '\n'
 
 # 解释器路径只从 `scripts/venv_python.py` 取（报告 P1-3）：从前这里手抄着第三份候选列表，
 # 而那个文件自称是"唯一解析实现"。`require_venv` 让"没有 venv"成为**明确的拒绝**，
-# 而不是静默跳过 ruff/mypy（空转配置的判据见 dev-skills/docs/code-standards.md
+# 而不是静默跳过 ruff（空转配置的判据见 dev-skills/docs/code-standards.md
 # 「宣称完成前的证据口径」）。
 PYBIN=""
 if [ -n "$STAGED_PY" ]; then
@@ -41,7 +41,7 @@ if [ -n "$STAGED_PY" ]; then
     # 退回系统 python 再问一次：有些机器上 `python` 就是系统 python 且能跑这个脚本。
     PYBIN="$(python3 scripts/venv_python.py --require-venv 2>/dev/null)" || {
       echo "pre-commit：没找到 .venv —— 静态检查这道闸没法跑，所以这次提交被拒。"
-      echo "            先跑 scripts/dev.ps1 建好虚拟环境再提交。"
+      echo "            先按 CONTRIBUTING.md §8.2 建好含 dev 依赖的 .venv 再提交。"
       exit 1
     }
   }
