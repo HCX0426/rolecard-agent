@@ -1,13 +1,12 @@
 // SSE 对话流：事件协议 + `postSse` 公共体 + `streamChat` / `streamEdit` 两个入口。
 //
 // 从 `api/index.ts` 按主题拆出（快照 P3-1 第三刀）。拆前先量过耦合：`ChatEvent` 的全部
-// 出现都在这一段里面，`postSse` 与两条流对外只依赖 `lib/dataSource` 与 `lib/stream`，
+// 出现都在这一段里面，`postSse` 与两条流对外只依赖 `lib/stream`，
 // **与"契约类型 + `api` 对象"那两大块零交叉引用** —— 所以这一刀是整块搬，不是切断依赖。
 // `index.ts` 以 `export … from "./sse"` 再导出：住址换在实现里，接口面留在 index，
 // 所有 `from "../api"` 的消费者一字未动（它们按目录 index 解析，本来就不认文件名）。
 //
 // 事件协议与 api/chat.py 一一对应；前端永远以 message_replace / 权威文本为最终真相。
-import { apiBase, authHeaders } from "../lib/dataSource";
 import { parseSseFrame, splitSseFrames } from "../lib/stream";
 
 // ---- SSE 对话流 ----------------------------------------------------------------
@@ -49,9 +48,9 @@ async function postSse(
 ): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(`${apiBase()}${path}`, {
+    res = await fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal, // 用户点「停止」→ controller.abort()，这里会以 AbortError 结束
     });

@@ -17,8 +17,7 @@ from pathlib import Path
 
 #: 死路径 → 真实落点（红起来时，消息直接带着"该改成什么"）。
 #:
-#: 判死只看磁盘/函数是否还在，不猜语境；属性式点号引用（`core.memory.restore_row`）
-#: **刻意不在**名单里 —— 那种写法按 import 解析得通，是风格问题不是死链。
+#: 判死只看磁盘/函数是否还在，不猜语境；属性式点号引用按 import 解析，是风格问题不是死链。
 DEAD_PATHS: dict[str, str] = {
     "core/identity": "base/identity（`DEFAULT_USER_ID` 的家）",
     "storage.db._migrate": "core/storage/migrations.py::_backfill_memory_item_uid",

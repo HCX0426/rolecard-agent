@@ -41,11 +41,11 @@
 
 ## 测试
 
-归属（共 14 个文件）：
+归属（共 13 个文件）：
 
 `pytest tests/unit/test_consensus.py tests/unit/test_data_root.py tests/unit/test_error_signatures.py tests/unit/test_identity_scoping.py -q`
 `pytest tests/unit/test_logline.py tests/unit/test_metrics.py tests/unit/test_observability.py tests/unit/test_ocr_bundled_worker.py -q`
 `pytest tests/unit/test_ollama_probes.py tests/unit/test_paths.py tests/unit/test_rag.py tests/unit/test_reachout_scheduled.py -q`
-`pytest tests/unit/test_sync_restore.py tests/unit/test_text_of.py -q`
+`pytest tests/unit/test_text_of.py -q`
 
 全量：`pytest tests/unit -q -n 4 -m "not duplicated"`

@@ -38,6 +38,34 @@ def test_fresh_db_gets_generation_stamp(db_path: Path) -> None:
     conn = connect(db_path)
     try:
         assert int(conn.execute("PRAGMA user_version").fetchone()[0]) == SCHEMA_VERSION
+        legacy = conn.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sync_request'"
+        ).fetchone()[0]
+        assert legacy == 0, "新建库不再声明已退役的同步表"
+    finally:
+        conn.close()
+
+
+def test_bootstrap_preserves_legacy_sync_request_table(db_path: Path) -> None:
+    """旧库残留的同步表只停止读写，不做破坏性 DROP。"""
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE sync_request ("
+            "user_id TEXT NOT NULL, request_id TEXT NOT NULL, "
+            "created_at TEXT NOT NULL, result_json TEXT NOT NULL, "
+            "PRIMARY KEY (user_id, request_id))"
+        )
+        conn.execute("INSERT INTO sync_request VALUES ('local-user', 'legacy', '2026-12-22', '{}')")
+        conn.commit()
+
+        bootstrap(conn, enabled_domains=(), plan=MIGRATION_PLAN)
+
+        row = conn.execute(
+            "SELECT result_json FROM sync_request WHERE request_id = 'legacy'"
+        ).fetchone()
+        assert row is not None
+        assert row[0] == "{}"
     finally:
         conn.close()
 

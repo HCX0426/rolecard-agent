@@ -508,19 +508,6 @@
       "label": "数据出口",
       "items": [
         {
-          "key": "SYNC_ALLOWED_HOSTS",
-          "field": "sync_allowed_hosts",
-          "label": "同步目标允许清单",
-          "value": "未设置",
-          "default": "未设置",
-          "changed": false,
-          "overridden": false,
-          "override_value": null,
-          "kind": "str",
-          "choices": null,
-          "note": "上行同步（/api/sync/*）能推到哪些主机，逗号分隔；空 = 只允许本机回环。那几条端点属使用者档，开启认证后不在此清单、也不是回环的目的地址一律 403（AUTH_MODE=off 时不分档，单机形态逐字不变）"
-        },
-        {
           "key": "MODEL_FALLBACK_POLICY",
           "field": "model_fallback_policy",
           "label": "回退去向（env 改后重启）",

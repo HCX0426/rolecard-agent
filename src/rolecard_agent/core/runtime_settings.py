@@ -376,21 +376,6 @@ RUNTIME_FIELDS: tuple[FieldSpec, ...] = (
     FieldSpec("auth_credentials", "AUTH_CREDENTIALS", "ro", label="Basic 凭据", group="auth"),
     FieldSpec("auth_api_keys", "AUTH_API_KEYS", "ro", label="API Key 列表", group="auth"),
     # -- egress 数据出口 --------------------------------------------------------------
-    # 单独一组而不是塞进「访问控制」：那一组是**只读**的（随进程构建），而这一条是**可改**
-    # 的（判据随请求读当前 Settings）。混在一组里，同一个组标题下一半能改一半不能，
-    # 比多一组难读（R102-58）。
-    # 出站目标允许清单：语义就是"新增一个数据出口要 operator 确认一次" —— 只活在 .env 里
-    # 等于每次都要改文件加重启。判据随请求读当前 Settings，保存即生效。
-    FieldSpec(
-        "sync_allowed_hosts",
-        "SYNC_ALLOWED_HOSTS",
-        "str",
-        label="同步目标允许清单",
-        note="上行同步（/api/sync/*）能推到哪些主机，逗号分隔；空 = 只允许本机回环。"
-        "那几条端点属使用者档，开启认证后不在此清单、也不是回环的目的地址一律 403"
-        "（AUTH_MODE=off 时不分档，单机形态逐字不变）",
-        group="egress",
-    ),
     # 回退去向策略（ENGI-36 C）：`local_only` 时本地档失败**不回退到云端**（这一轮明确失败）。
     # **只读**而不是在线可改：回退链在模型**构造期**烧进实例（`with_fallbacks`），而解析器的
     # 缓存键是 (主人, 后端, 温度) —— 在线改了策略，已建的那份模型链纹丝不动，标成可改就是

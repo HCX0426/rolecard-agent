@@ -285,61 +285,6 @@ def check_log_channels_unified() -> None:
         )
 
 
-def check_sync_write_ownership() -> None:
-    """`features/sync.py` 里不许再有 INSERT 字面量 —— 写入口归各自的 owner service。
-
-    同步那条链的四类写入各有主人：card → `RoleCards`、thread → `storage/threads`、
-    memory → `core/memory.restore_row`、reachout → `features/reachout/inbox.restore_row`；
-    `features/sync.py` 只剩"顺序与结果语义"（created/updated/foreign/skipped 的分派）。
-    这条判据防的正是搬走的那半回来：**列集从前是手抄的第二份事实面** —— 表加了列而
-    手抄清单没跟上，这条链静默少那一列（owner 里现在按 PRAGMA 现算，与 schema 同源）。
-
-    两臂都判（`R102-37` 的"空转臂"纪律）：sync 里出现 `INSERT INTO` 常量即红；
-    **两个 owner 的 INSERT 也必须真的在** —— 否则"sync 干净"是因为没人写了，
-    那是另一场事故，不许绿。
-    """
-    src = ROOT / "src" / "rolecard_agent"
-
-    def insert_literals(path: pathlib.Path) -> list[str]:
-        found: list[str] = []
-        tree = parse_ast(path)
-        if tree is None:
-            return found
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Constant)
-                and isinstance(node.value, str)
-                and node.value.lstrip().upper().startswith("INSERT INTO")
-            ):
-                found.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
-        return found
-
-    sync_writes = insert_literals(src / "features" / "sync.py")
-    # memory.py 的正文随 P3-7 第三刀成为 `core/memory/__init__.py`（路径按件拼装，
-    # prose 级 `core/…` 扫描看不见这一处 —— 崩在 FileNotFoundError 才被点名）。
-    memory_writes = insert_literals(src / "core" / "memory" / "__init__.py")
-    inbox_writes = insert_literals(src / "features" / "reachout" / "inbox.py")
-    hollow = not memory_writes or not inbox_writes
-    ok = not sync_writes and not hollow
-    detail = (
-        "features/sync.py 0 处 INSERT，memory/inbox 两个 owner 各自的写入都在"
-        if ok
-        else (f"sync 里回来了：{sync_writes}" if sync_writes else f"owner 被掏空：{hollow}")
-    )
-    out("sync write ownership", ok, detail)
-    if sync_writes:
-        fails.append(
-            "features/sync.py is hand-writing SQL again: "
-            f"{sync_writes}（写入口归 owner：memory/inbox 的 restore_row 按现算列集落库）"
-        )
-    if hollow:
-        fails.append(
-            "sync write ownership is hollow: owner INSERT literals missing "
-            f"(memory={len(memory_writes)}, inbox={len(inbox_writes)}) —— "
-            "'sync 干净'若是因为没人写了，那是另一场事故"
-        )
-
-
 #: 写语句所在、但**本函数自己不结束事务**的那些位置（`R102-03` 沿袭项的盘点结果）。
 #:
 #: 逐处读过才登记：每一条都是"辅助函数由调用方收口"的形状 —— 写在这里的意义不是
@@ -372,28 +317,12 @@ WRITE_TXN_HELPERS = frozenset(
         # 2026-10-24 域常开收口后转公共：rebuild 在换装临界区内调它并当场 commit
         # （不提交会把 RESERVED 锁留在请求线程的连接槽上，实测后续 create_app 集体 busy）。
         "src/rolecard_agent/core/plugins/__init__.py::bump_tool_epoch",
-        # 2026-10-04 sync 写入口归 owner：这两段从 `core/sync.py` 的 `_write_memory` /
-        # `_write_reachout`（该模块后迁 `features/`）搬进各自的 owner，**不收口**的性质不变
-        # —— 与随后的导入共用
-        # 一个事务，收口点仍是 `features/sync_service.run_import`。memory 的插入半边是
-        # 模块级 `_restore_insert`（写语句在它体内；闭包的名字进不了这份名单）。
-        "src/rolecard_agent/core/memory/__init__.py::_restore_insert",
-        "src/rolecard_agent/core/memory/__init__.py::restore_row",
         # 2026-10-04 P1-6（迁移注册表）：形状迁移从 `storage/db.py` 那段 `_migrate` 搬进
         # `core/storage/migrations.py` 的步骤，**收口纪律随代码一起搬** —— 每步自己收口（上面
         # `_backfill_service_endpoint_owner` 那一族）或点名收口点（下面两条）。
         # 这一步的 COMMIT 活在 executescript 里（`… ;COMMIT;` 首尾 BEGIN IMMEDIATE 包死），
         # 正是"端点配置不许半路清空"那条迁移的核心设计 —— AST 只看得见函数调用，所以登记。
         "src/rolecard_agent/core/storage/migrations.py::_rebuild_legacy_service_endpoint",
-        "src/rolecard_agent/features/reachout/inbox.py::restore_row",
-        # 2026-10-04 service 收口：replace 档的行类清空**刻意不收口** —— 与随后的导入共用
-        # 一个事务，成败一体。收口点在 `features/sync_service.py::run_import`（导入有失败即
-        # rollback + 抛 ReplaceAborted 交路由翻 400，成功则统一 commit）。从前这段 SQL 住在
-        # `api/routers/sync.py` 里 —— 那正是 router 长成事实 service 的那一格。
-        # 注：登记的是**含写语句字面量的那一个函数**（判据按 AST 里的 SQL 常量数），
-        # `sync_service.clear_rows_for_replace` 只是转调，它自己不带语句所以不进名单。
-        "src/rolecard_agent/storage/sync_rows.py::delete_rows_for_user",
-        "src/rolecard_agent/storage/threads.py::delete_threads_for_user",
         "src/rolecard_agent/storage/threads.py::set_current_role",
         # 2026-10-05 冗余计数（镜像探针那条）：两个写函数**刻意不收口** —— 增量与
         # 真相同批：bump 由检查点写入口的调用方收口（chat 轮走 `_after_turn_chat` /

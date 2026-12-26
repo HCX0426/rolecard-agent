@@ -14,7 +14,6 @@
 // 这条不对称是本刀的全部风险：向内引用靠解析器兜住，向外引用不会报错在消费者身上，
 // 而是报错在本文件里 —— 少改一条，tsc 当场 TS2307（实测过）。
 
-import { apiBase, authHeaders } from "../lib/dataSource";
 // 只取类型（`import type`）：upload() 的返回体形状跟上传结果解读共用一个定义，
 // 免得"接口返回什么"在两处各写一遍。uploadOutcome 不 import 本文件，不存在循环。
 import type { UploadResponse, UploadTaskProgress } from "../lib/uploadOutcome";
@@ -28,7 +27,7 @@ import type { ShellRelease, UpdateCheck } from "./release";
 
 /**
  * `kind` 不是装饰：`status = 0` 这一个值从前同时装着**三件不同的事** ——
- * 断网 / 后端没起、前端等到超时（后端很可能还在跑）、本机同步程序没在限时内回答。
+ * 断网 / 后端没起，或前端等到超时（后端很可能还在跑）。
  * 于是 `describeError` 只能按 status 分档，而那一句"请确认服务已启动"对超时是**反话**
  * （见 lib/errors.ts 同一处）：上传/抽取到点时后端仍在落盘与建索引，界面却让用户去
  * 确认服务、用户于是照着假失败再点一次 —— 正是 74-78 行立论要防的那件事。
@@ -114,9 +113,7 @@ async function request<T>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
   try {
-    // 数据源（M5）：本机 = 同源相对路径；云端 = 换 origin 并带上那次登录拿到的凭据。
-    opt.headers = { ...(opt.headers as Record<string, string>), ...authHeaders() };
-    res = await fetch(apiBase() + url, { ...opt, signal: controller.signal });
+    res = await fetch(url, { ...opt, signal: controller.signal });
   } catch (e) {
     // 把超时与网络错误区分开：前者要告诉用户"后端没响应"，而不是笼统的 fetch failed。
     if ((e as Error).name === "AbortError") {
@@ -154,9 +151,8 @@ async function request<T>(
 /**
  * 二进制下载（诊断包这类"回文件本体"的端点）。
  *
- * 为什么不复用 request：它假定 JSON。为什么不用裸 `<a href>`：云端数据源形态下
- * fetch 带 authHeaders 才拿得到凭据（`ShellReleaseCard` 那条下载是同源静态产物，
- * 走 href 没问题；操作员专属端点走 href 会在鉴权开启时被 401 —— blob 这条路两种数据源都对）。
+ * 为什么不复用 request：它假定 JSON。为什么不用裸 `<a href>`：这里要读取响应状态与
+ * `Content-Disposition` 文件名，并把失败统一转成 ApiError。
  */
 async function requestBlob(
   method: string,
@@ -164,7 +160,7 @@ async function requestBlob(
 ): Promise<{ blob: Blob; filename: string }> {
   let res: Response;
   try {
-    res = await fetch(apiBase() + url, { method, headers: { ...authHeaders() } });
+    res = await fetch(url, { method });
   } catch (e) {
     // 这条**没有**超时（不像 request 带 REQUEST_TIMEOUT_MS）：catch 里只可能是断网一类，
     // 不会是 AbortError，所以 kind 直接标 network。将来若要给它加限时，先看
@@ -350,10 +346,10 @@ export const api = {
   /** 一键诊断包（P2-②）：内存组 zip，回文件本体与下载名。 */
   downloadDiagnostics: () => requestBlob("GET", "/api/diagnostics/export"),
   /** 全量数据备份（R1031-15）：整根数据根的 zip（库用快照拷，开着程序也不坏）。
-   *  同 downloadDiagnostics 一条理由：走 blob 带鉴权头，裸 href 在云端数据源会丢凭据。 */
+   *  走 blob 与 downloadDiagnostics 共用状态检查和文件名解析。 */
   downloadDataBackup: () => requestBlob("GET", "/api/data/export"),
-  // 角色卡导出（R1031-13）：走 blob 带鉴权头而不是裸 href —— 云端数据源下裸链接丢凭据，
-  // 与 downloadDiagnostics 同一条理由。includeMemory 只认 undefined / "pinned_active"。
+  // 角色卡导出（R1031-13）：走 blob 与 downloadDiagnostics 同一条理由。
+  // includeMemory 只认 undefined / "pinned_active"。
   exportRoleCard: (roleId: string, includeMemory?: "pinned_active") =>
     requestBlob(
       "GET",

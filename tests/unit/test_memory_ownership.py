@@ -5,8 +5,8 @@
   1. **两个主人的记忆桶互不可见** —— 包括注入侧（`memory_for_turn`）：一条不属于他的事实
      进不了 prompt，否则她说的话会带着别人的事实；
   2. **按 id 改的那一族有归属守卫** —— `id` 是本机自增整数，可枚举可猜；
-  3. **每条事实带一个跨机器稳定的 `uid`**，且老库升上来时补齐（上行三条语义的前提，
-     见 §4.1；没有它，两台上长出的相同 id 会指不同条目）；
+  3. **每条事实带一个稳定 `uid`**，且老库升上来时补齐（跨机器同步已退役，但该字段仍是
+     既有数据契约，不能让旧库在升级后丢掉稳定标识）；
   4. **`memory_save` 工具写进的是这一轮的主人**，而不是这台实例的主人 —— 工具签名里
      没有 user_id（有它模型就能自己填"我是谁"），所以靠 `bound_user` 绑。
 """
@@ -96,7 +96,7 @@ def test_every_item_carries_a_stable_cross_machine_uid(db) -> None:
     b = add_item(db, user_id=DEFAULT_USER_ID, bucket=GLOBAL_BUCKET, text="用户养了一只猫")
     assert a is not None and b is not None
     assert a["uid"] and b["uid"] and a["uid"] != b["uid"]
-    # 重新读回来还是同一个：上行时它就是"同一条"的依据
+    # 重新读回来还是同一个，保持既有数据契约的稳定标识
     again = get_item(db, int(a["id"]), user_id=DEFAULT_USER_ID)
     assert again is not None and again["uid"] == a["uid"]
     # 重复写同一句话不新建条目（`add_item` 的字面判重），uid 也就不该换
@@ -108,7 +108,7 @@ def test_an_old_database_gets_uid_backfilled_once(tmp_path: Path) -> None:
     """没有归属那一版的库升上来：列长出来、老行补上 uid，**再跑一次不改变它们**。
 
     为什么幂等要单独钉：这条补值走 `_migrate`，而它在每次启动都跑；不幂等的话
-    同一条事实每次重启换一个 uid —— 那正是上行去重最不能有的行为。
+    同一条事实每次重启换一个 uid —— 那会让既有数据标识持续漂移。
     """
     db = tmp_path / "legacy.db"
     conn = connect(db)
@@ -122,7 +122,7 @@ def test_an_old_database_gets_uid_backfilled_once(tmp_path: Path) -> None:
     rows = list_items(upgraded, user_id=DEFAULT_USER_ID, bucket=GLOBAL_BUCKET)
     assert [r["text"] for r in rows] == ["老库里的事实"]
     first = rows[0]["uid"]
-    assert first, "老行没被补上 uid，上行时它就永远对不上账"
+    assert first, "老行没被补上 uid，既有数据契约就丢了稳定标识"
 
     bootstrap(upgraded, enabled_domains=(), plan=MIGRATION_PLAN)  # 再启动一次
     assert list_items(upgraded, user_id=DEFAULT_USER_ID, bucket=GLOBAL_BUCKET)[0]["uid"] == first

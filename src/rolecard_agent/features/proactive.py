@@ -206,7 +206,7 @@ class ProactiveGateway:
                 {"messages": [AIMessage(content=text, additional_kwargs={"created_at": now_ts()})]},
             )
             # 冗余计数与检查点改动同锁同批维护（镜像探针靠它免掉全量反序列化）；
-            # updated_at 同步动 —— 侧栏"刚刚"与上行同步的指纹都指着它。
+            # updated_at 同步刷新，侧栏"刚刚"靠它排序。
             threads_store.bump_message_count(self.conn, thread_id, 1)
             threads_store.touch_thread(self.conn, thread_id)
             self.conn.commit()

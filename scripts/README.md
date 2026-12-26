@@ -68,7 +68,6 @@
 | `scripts/forensics/chroma_flake_evidence.py` | chroma 偶发的现场取证（命中签名那一刻钉证据） |
 | `scripts/forensics/probe_chat_ui.py` | 对话页拆分的真机交互探针驱动 |
 | `scripts/forensics/probe_cross_window_sync.py` | 双窗同步两种界面算法的落后量实测 |
-| `scripts/forensics/probe_data_source_switch.py` | 数据源切换 + 上行同步端到端（两实例） |
 | `scripts/forensics/probe_open_threads_reach.py` | 未收尾话题的可达性验收（生产读数出处） |
 | `scripts/forensics/probe_package_artifact.py` | 打包后不装自证"这一包是这一版"（三路判据） |
 | `scripts/forensics/probe_startup_timing.py` | 启动各步耗时分布（build_runtime 逐段打点，真库副本） |
@@ -82,4 +81,3 @@
 | `scripts/js/shell_quit_smoke.js` | 桌面壳关窗收起的真机冒烟 |
 | `scripts/js/probe_chat_ui.js` | headless Chrome 交互步骤（probe_chat_ui.py 的驱动） |
 | `scripts/js/render_readme_shots.js` | 控制台六页签逐页截图（render_readme_shots.py 的驱动） |
-| `scripts/js/ui_data_source_switch.js` | 数据源切换的界面步骤驱动 |

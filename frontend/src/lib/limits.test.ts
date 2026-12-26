@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
 // limits.ts 的三臂：health 正常下发 / health 异常 / 数值缺失 —— 上限单一出处契约的
 // 前端侧（后端那一半在 tests/test_auth.py 的 health 契约用例里）。
-// jsdom 环境是最后那条（云端数据源）要的：apiBase() 经 localStorage 读数据源，
-// node 环境下 `localStorage` 未定义会走 dataSource 自己的 catch，读到的是"本机"。
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fetchLimits } from "./limits";
@@ -83,23 +81,4 @@ describe("fetchLimits", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("走 api 层而不是裸 fetch：云端数据源形态下问的是**那台后端**", async () => {
-    // 上限是给上传做预检的，而上传由 apiBase() 决定打到哪台。从前这里是裸
-    // fetch("/api/health")：同源相对路径 = 永远问本机界面自己，云端形态下两台配置
-    // 不一样时症状是"前端放行、后端 413"。这条钉住 URL 里带上了数据源的 base。
-    vi.resetModules();
-    localStorage.setItem(
-      "rolecard.dataSource.v1",
-      JSON.stringify({ mode: "cloud", base: "https://cloud.test:8123", user: "u", secret: "s" }),
-    );
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ max_upload_bytes: 12, max_image_bytes: 34 }),
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    const { fetchLimits: fresh } = await import("./limits");
-    await fresh();
-    expect(fetchMock.mock.calls[0][0]).toContain("https://cloud.test:8123/api/health");
-    localStorage.clear();
-  });
 });

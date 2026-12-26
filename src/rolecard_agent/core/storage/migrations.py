@@ -559,11 +559,10 @@ def _backfill_penalty_columns(conn: SqlConnection) -> None:
 
 
 def _backfill_memory_item_uid(conn: SqlConnection) -> None:
-    """记忆条目的跨机器身份 `uid`（09-27 轮 M2b）。
+    """记忆条目的稳定逻辑身份 `uid`（09-27 轮 M2b）。
 
     补列器能把**列**长出来，但填什么值是数据不是形状 —— 老行的 uid 必须在这里补上
-    uuid4，否则"哪些条目能跟云端对账"这件事没有答案，上行只剩"整表覆盖"那一条会丢数据
-    的路。幂等：只碰 NULL/空串。
+    uuid4，才能维持既有数据契约与备份还原中的稳定身份。幂等：只碰 NULL/空串。
     """
     if "uid" not in _cols(conn, "role_memory_item"):
         return

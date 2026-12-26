@@ -132,17 +132,6 @@ def _match_api_key(candidate: str, allowed: list[str]) -> tuple[str, str] | None
     return None
 
 
-def basic_header(user: str, secret: str) -> str:
-    """造一个 `Authorization: Basic …` 头（上行同步拿它去敲对面的门）。
-
-    与 `_parse_basic` 住在同一个文件是刻意的：两边对『user:secret 怎么变成一字节串』
-    必须同一条规则 —— 非 ASCII 的账号在浏览器侧走 TextEncoder，这里也必须 UTF-8，
-    否则就会出现『界面里登得进去、后端去敲门被拒』这种两头都自证清白的死局。
-    """
-    token = base64.b64encode(f"{user}:{secret}".encode()).decode("ascii")
-    return f"Basic {token}"
-
-
 def _parse_basic(header: str, credentials: list[str]) -> Actor | None:
     """`Authorization: Basic base64(user:pass)` —— 与 `auth_credentials` 里的 "user:pass" 比对。
 
@@ -348,12 +337,9 @@ def unauthorized_response(*, challenge: bool = True) -> tuple[int, dict[str, str
 
 # ---------------------------------------------------------------- 来源标识护栏（R102-45）
 
-#: 回环主机名（端口一律剥掉再比）。两个用法共用这一份，避免"回环叫什么"出现第二处答案：
-#:   * off 档下 Host 头允许的值（`origin_guard_violation`）—— 合法客户端（壳/控制台/脚本/
-#:     探针/健康检查）全部以 `127.0.0.1` / `localhost` / `[::1]` 进来，rebinding 浏览器发的
-#:     Host 是攻击者域名；
-#:   * 出站目标的默认放行面（`access.outbound_target_allowed`，`R102-58`）—— `AUTH_MODE`
-#:     开启后，user 档只许把数据推给回环或 operator 允许清单里的地址。
+#: 回环主机名（端口一律剥掉再比）：off 档下 Host 头允许这些值 —— 合法客户端
+#:（壳/控制台/脚本/探针/健康检查）全部以 `127.0.0.1` / `localhost` / `[::1]` 进来，
+#: rebinding 浏览器发的 Host 是攻击者域名。
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 

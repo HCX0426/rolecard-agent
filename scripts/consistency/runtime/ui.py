@@ -95,8 +95,8 @@ def check_app_icon_frames() -> None:
 def check_pet_reload_state_replay() -> None:
     """重载后壳页两半回到同一起点：壳侧 did-finish-load 复位 + 页面挂载 pull 首值（A-7）。
 
-    （A-7，2026-11-04）整页 reload（F5、`dataSource.ts` 切后端的 `location.reload`、
-    错误页按钮）把渲染端连锅端掉：新页面挂载时**默认收起、面板零位**，而壳侧
+    （A-7，2026-11-04）整页 reload（F5、错误页按钮等）把渲染端连锅端掉：新页面挂载时
+    **默认收起、面板零位**，而壳侧
     `petIsExpanded` / `lastPanelShift` 会活过这一代不复位 —— 后果各自可数：
 
       * 残留 `petIsExpanded=true` ⇒ 「摊着别自动动」那几道闸门（吸边恢复、自动收起、

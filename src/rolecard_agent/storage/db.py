@@ -423,11 +423,8 @@ def _json_cell(value: object) -> object:
 
     为什么必须这样：blob 列（langgraph 检查点的 msgpack、图片指纹那族）按 `str()` 落盘是
     **不可逆**的 —— 备份的整个意义是"删错了还能拿回原样"，而 `str(b'\\x00...')` 拿回来的是
-    一段 `"b'\\x00...'"` 文本，重放时没人能还原那 40 个字节。从前这一族有两份实现
-    （retention 用 `default=str`、sync 的删前备份用 base64），而**需要无损的那一侧恰好是
-    检查点**，所以 sync 那份才是对的。合并成一份按对的来，retention 那三张表没有 bytes 列，
-    行为逐字不变（用例 `test_doomed_rows_are_dumped_column_by_column_before_they_vanish`
-    断的就是逐列原样，两版都过 —— 过了才敢说非回归）。
+    一段 `"b'\\x00...'"` 文本，重放时没人能还原那 40 个字节。删除前的会话备份含检查点
+    blob，必须逐列无损往返；retention 那三张表没有 bytes 列，共用这一份实现行为不变。
     """
     if isinstance(value, (bytes, bytearray, memoryview)):
         return {"__base64__": base64.b64encode(bytes(value)).decode("ascii")}
@@ -631,8 +628,7 @@ def table_columns(conn: SqlConnection, table: str) -> list[str]:
     """这张表**当前真实**的列名（`PRAGMA table_info`，现算不缓存）。
 
     为什么是现算而不是一张手写的列清单：清单就是第二份事实面 —— 表加了列而清单没跟上，
-    那边的 INSERT 永远少那一列，症状是"写路径静默少列"（同步导入那条链踩过，见
-    `core/memory.restore_row` / `features.reachout.inbox.restore_row`）。
+    那边的 INSERT 永远少那一列，症状是"写路径静默少列"。
     表名走 `quote_ident`：这张表名来自代码常量，但"现算"的机制不该给调用方留一个
     直接把变量拼进 PRAGMA 的口子。
     """

@@ -73,7 +73,6 @@ READONLY_ENDPOINTS: dict[str, str] = {
     "/api/settings/models": "ModelSettingsView",
     "/api/settings/runtime": "RuntimeSettingsView",
     "/api/shell-release": "ShellReleaseView",
-    "/api/sync/inventory": "SyncInventoryView",
     "/api/update-check": "UpdateCheckView",
     "/api/uploads/orphans": "OrphanUploadsView",
     "/api/workspace/dir": "WorkspaceDirView",
@@ -345,8 +344,8 @@ def _build(
         return model_name
     if isinstance(value, list):
         # **全是标量的数组**（字符串/数字列表）⇒ 直接按标量类型建，不要当对象：
-        # 实测 /api/sync/inventory 的 kinds 是 ["card","thread","memory","reachout"]
-        # —— 按对象建模型 ⇒ 响应校验失败 'Input should be a valid dictionary'。
+        # 实测响应可能是 ["card","thread","memory","reachout"] 这类纯标量数组；
+        # 按对象建模型会触发校验失败 'Input should be a valid dictionary'。
         scalars = [v for v in value if not isinstance(v, (dict, list))]
         if scalars and len(scalars) == len(value):
             return f"list[{_python_type(scalars[0])}]"

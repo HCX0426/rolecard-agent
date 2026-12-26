@@ -22,7 +22,7 @@ def check_config_contract() -> None:
 
     怎么"读 config"（P3-9 第五格，2026-10-08）：从前是一张 20 个前缀 + 3 个例外名的白名单
     在**原文**上正则扫，两类洞都是拿现网文件量出来的：
-      **漏盖** —— RUN_/MAX_/RATE_/SYNC_/API_/IDENTITY_/CONSENSUS_/LOCAL_/OBS_ 这些没有
+      **漏盖** —— RUN_/MAX_/RATE_/API_/IDENTITY_/CONSENSUS_/LOCAL_/OBS_ 这些没有
         前缀的键，config 读了也没人问（AST 化后多出 12 个被盖住的键，夹具钉着）；
       **虚盖** —— SILICONFLOW_API_KEY 被前缀正则"覆盖"，靠的是 config.py 里那句**删除
         说明**（`曾经并存的 … 随 P1-5 一并去掉`）：注释在替契约背书。AST 不看注释，

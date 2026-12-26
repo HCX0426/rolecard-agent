@@ -11,7 +11,7 @@
   `:465` `effective_settings` 交给 `assembler.build_graph`。
 - 运行期合成：`core/assembler.py:217`（每轮图重建时调 `effective_settings`）。
 - 迁移：`core/storage/migrations.py:37` 的 `shape.model_backend_provider_layers` 步骤调 `migrate_to_provider_layers`。
-- HTTP：`api/routers/settings_models.py`（读写主入口）、`api/routers/services.py`（服务端点页签）、`api/routers/sync.py`、
+- HTTP：`api/routers/settings_models.py`（读写主入口）、`api/routers/services.py`（服务端点页签）、
   `api/routers/sessions.py`、`api/routers/local_service.py`、`api/deps.py:155`（`AppContext.model_settings`）。
 - 探测：`core/probes/model_probe.py`、`core/probes/service_probe.py`、`core/telemetry/probes.py`（都只用 `client_style` 这类规则函数）。
 
@@ -30,7 +30,7 @@
   三个默认端点常量）、`storage.db`（`SqlConnection`、`quote_ident`）、`base.identity.DEFAULT_USER_ID`、`base.observability.logline`。
 - 被依赖（实测 `rg -n 'model_settings' src/rolecard_agent --glob '*.py'`，排除本包）：`core.bootstrap`、`core.assembler`、
   `core.agent.graph`、`core.storage.migrations`、`core.probes.{model_probe,service_probe}`、`core.telemetry.probes`、
-  `api.deps`、`api.errors`、`api.routers.{settings,services,sync,sessions,local_service,health,roles}`。
+  `api.deps`、`api.errors`、`api.routers.{settings,services,sessions,local_service,health,roles}`。
 - 包内只许**单向**：`service` → 四个 mixin → `rows` / `rules`；`migration` 只依赖 `rules`（`__init__.py` docstring 钉的）。
 
 ## 接口

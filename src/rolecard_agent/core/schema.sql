@@ -216,10 +216,9 @@ CREATE TABLE IF NOT EXISTS role_memory_item (
     -- 尺子钉住（*.sql 的字面量 + *.py 不许硬写；漂开的症状是"升完级记忆空了"，最不像默认值
     -- 出问题）。
     user_id        TEXT NOT NULL DEFAULT 'local-user',
-    -- 跨机器稳定的身份。上行（把本机数据推到云端）的语义还没拍，但**三条语义都需要它**：
-    -- `id` 是本机 AUTOINCREMENT，两台机器会各自长出相同 id 的不同条目，于是"只追加/去重/
-    -- 重放"全部会串成别人的事实。老行的 uid 由 `core/storage/migrations.py::_backfill_memory_item_uid`
-    -- 就地补 uuid4（幂等）。
+    -- 稳定的逻辑身份。`id` 是本机 AUTOINCREMENT；即使跨机器同步已经退役，这一列仍保留为
+    -- 已入库数据契约，避免旧库与备份还原失去稳定标识。老行的 uid 由
+    -- `core/storage/migrations.py::_backfill_memory_item_uid` 就地补 uuid4（幂等）。
     uid            TEXT,
     role_id        TEXT NOT NULL,
     text           TEXT NOT NULL,
@@ -585,21 +584,6 @@ CREATE TABLE IF NOT EXISTS channel_session (
     created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (channel, peer)
-);
-
--- ===========================================================================
--- 同步写端点的幂等记录（storage/sync_requests.py，2026-12-22，架构优化评审报告 P0-3）：
--- 客户端带一个 `request_id`，同一身份下同一个 id 重放时直接返回首次那次的响应，不再写第二遍。
--- 只存响应摘要（各表计数与错误明细），不存请求载荷 —— 载荷是对话原文与记忆文本，响应里本就没有。
--- 主键按身份分：别的身份拿同一个 id 读不到这行。
--- ===========================================================================
-
-CREATE TABLE IF NOT EXISTS sync_request (
-    user_id     TEXT NOT NULL,
-    request_id  TEXT NOT NULL,
-    created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    result_json TEXT NOT NULL,
-    PRIMARY KEY (user_id, request_id)
 );
 
 

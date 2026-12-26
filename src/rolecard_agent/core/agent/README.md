@@ -37,7 +37,7 @@
 - 外部：`langgraph`（`StateGraph` / `START` / `END` / `BaseCheckpointSaver` / `add_messages`）、
   `langchain_core`（`RunnableConfig`、`AnyMessage` 等消息类型）、`langchain_openai.ChatOpenAI`、`typing_extensions.TypedDict`。
 - 被依赖：`api.chat`、`api.main`、`api.routers.sessions`、`core.assembler`、`core.bootstrap`、
-  `features.proactive`、`features.sync`、`features.channels.qq`、`features.reachout.triggers`。
+  `features.proactive`、`features.channels.qq`、`features.reachout.triggers`。
 - 方向契约在 `pyproject.toml` 的 `[tool.importlinter]`（第二条 `acyclic_siblings` 覆盖「包内无环」）。
 
 ## 接口

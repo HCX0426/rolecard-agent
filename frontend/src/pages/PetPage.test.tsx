@@ -1323,9 +1323,7 @@ describe("PetPage 命中区与一次拖只收一次（三条都是量出来的�
   });
 });
 
-describe("PetPage 状态行（M5 之② + R26-45：云端指示 + 为什么静默）", () => {
-  const KEY = "rolecard.dataSource.v1";
-
+describe("PetPage 状态行（为什么静默）", () => {
   async function openPanel() {
     await mount();
     fireEvent.click(screen.getByTitle(/点开看你们最近聊了什么/));
@@ -1334,24 +1332,7 @@ describe("PetPage 状态行（M5 之② + R26-45：云端指示 + 为什么静�
     });
   }
 
-  it("本机态：显示 ● 本机，不出现「云端」两个字", async () => {
-    localStorage.removeItem(KEY);
-    await openPanel();
-    expect(screen.getByText("● 本机")).toBeTruthy();
-    expect(screen.queryByText(/云端/)).toBeNull();
-  });
-
-  it("云端态：显示 ☁ 云端 · 账号", async () => {
-    localStorage.setItem(
-      KEY,
-      JSON.stringify({ mode: "cloud", base: "https://cloud.test:8123", user: "u1", secret: "pw" }),
-    );
-    await openPanel();
-    expect(screen.getByText("☁ 云端 · u1")).toBeTruthy();
-  });
-
   it("静默原因挂在当前面板角色上，别的角色那句不画", async () => {
-    localStorage.removeItem(KEY);
     apiMock.getReachouts.mockResolvedValue({
       items: [row(3, "外头降温了，穿上外套。")],
       unread: 1,

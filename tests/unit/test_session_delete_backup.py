@@ -1,12 +1,11 @@
 """删会话**先落备份**（2026-10-04 快照「会话删除（单删/清空/修剪）无先备份」那一格）。
 
-三条删会话路径原本只有两条接了备份：整份替换有 `dump_before_clear`、retention 有
-`dump_before_delete` —— 而"用户在界面上删掉一段对话"这个**最常见、最不可逆**的动作反倒
-什么都没有。这里钉的是补上的那一半，四条判据各自对应一种"做错了会很安静"的形状：
+retention 有 `dump_before_delete`，而"用户在界面上删掉一段对话"这个**最常见、最不可逆**的
+动作原来反倒什么都没有。这里钉的是补上的那一半，四条判据各自对应一种"做错了会很安静"的形状：
 
   * 删了就得有地方能读回来（备份内容逐列在，且**在 DELETE 之前**已经落盘）；
   * 0 行不落空文件（否则备份目录会被"什么都没删"的删除刷满）；
-  * `backup_dir=None` 真的不备份（sync 那条自己备过，重复落 = 两个事实源）；
+  * `backup_dir=None` 真的不备份（调用方没要求就不擅自落盘）；
   * 给了目录却不给时刻 → 当场报错（同一次删除的几个备份文件必须共用一个后缀）。
 
 时刻的判据还有一条藏在顺序里：备份写失败就必须**不删**（宁可删不掉，不可删了找不回）。
@@ -137,12 +136,12 @@ def test_零行不落空文件(env) -> None:
 
 
 def test_不给目录就绝不备份(env) -> None:
-    """sync 那条路径自己先 `dump_before_clear` 过；这里再落一遍就是两个事实源。"""
+    """调用方没有要求备份时，不擅自往数据目录落文件。"""
     c, backup = env
-    _seed(c, "s_sync")
-    delete_thread_everywhere(c, "s_sync")  # backup_dir 默认 None
+    _seed(c, "s_plain")
+    delete_thread_everywhere(c, "s_plain")  # backup_dir 默认 None
     assert not backup.exists()
-    assert c.execute("SELECT 1 FROM session_thread WHERE thread_id='s_sync'").fetchone() is None
+    assert c.execute("SELECT 1 FROM session_thread WHERE thread_id='s_plain'").fetchone() is None
 
 
 def test_给了目录没给时刻当场报错(env) -> None:

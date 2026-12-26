@@ -37,7 +37,6 @@ CHECKS = (
     checks_storage.check_storage_db_has_no_business_tables,
     checks_storage.check_api_holds_no_sql,
     checks_storage.check_log_channels_unified,
-    checks_storage.check_sync_write_ownership,
     checks_storage.check_write_txn_ownership_inventory,
     checks_runtime.check_data_root_dirs_gitignored,
     checks_runtime.check_app_icon_frames,

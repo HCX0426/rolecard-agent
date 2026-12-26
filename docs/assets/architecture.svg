@@ -11,7 +11,7 @@
 
   <rect width="960" height="648" fill="#ffffff"/>
   <text x="480" y="34" text-anchor="middle" font-size="22" font-weight="700" fill="#0f172a">rolecard-agent · 架构总览</text>
-  <text x="480" y="57" text-anchor="middle" font-size="13" fill="#64748b">角色卡驱动的对话 Agent 内核 + 可插拔域装配（本地优先 / 可公网部署）</text>
+  <text x="480" y="57" text-anchor="middle" font-size="13" fill="#64748b">角色卡驱动的对话 Agent 内核 + 可插拔域装配（单机自用 / 本地优先）</text>
 
   <!-- 1 客户端 -->
   <rect x="24" y="78" width="912" height="54" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>

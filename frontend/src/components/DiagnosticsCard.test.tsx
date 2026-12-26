@@ -3,7 +3,7 @@
 //
 // 四态（前端设计矩阵钉的）：空闲（按钮）→ 加载中（禁用+文案）→ 成功（已导出 + 文件名）
 // / 失败（describeError 的中文理由，按钮回空闲）。下载走 fetch+blob（api 层带鉴权头，
-// 裸 href 在云端数据源会丢凭据）—— mock 的边界选在 api.downloadDiagnostics 上：
+// 裸 href 会绕开统一错误处理）—— mock 的边界选在 api.downloadDiagnostics 上：
 // fetch 与 blob 的浏览器机制不是这张卡要证明的事。
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

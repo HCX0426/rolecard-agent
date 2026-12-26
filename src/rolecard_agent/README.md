@@ -16,7 +16,7 @@ contracts：只被 api 与 domains 引用，零仓内依赖
 |---|---|---|---|
 | `api` | HTTP 绑定：路由、鉴权、限流、SSE、错误翻译 | `api/main.py` 的 `create_app` | `pytest tests/unit/test_route_access.py -q` |
 | `domains` | 域的插件接缝：`SPEC` 自描述 + 装配，仓里零个具体域 | `domains/spec.py` 的 `DomainSpec` | `pytest tests/unit/test_domain_spec.py -q` |
-| `features` | 内核之上的产品功能：主动开口、同步、桌宠、QQ 渠道、备份 | `features/proactive.py` 的 `build_gateway` | `pytest tests/unit/test_sync_service.py -q` |
+| `features` | 内核之上的产品功能：主动开口、桌宠、QQ 渠道、备份 | `features/proactive.py` 的 `build_gateway` | `pytest tests/unit/test_reachout.py -q` |
 | `core` | 装配好的运行时 + 对话图 + 全部通用机制（14 个子包） | `core/bootstrap.py` 的 `build_runtime` | `pytest tests/unit/test_bootstrap.py -q` |
 | `roles` | 角色卡：内置播种、按主人隔离的读写、会话角色绑定 | `roles/service.py` 的 `RoleCardService` | `pytest tests/unit/test_roles_service.py -q` |
 | `rag` | 知识库：解析/OCR、切块、嵌入、检索重排、`search_knowledge` | `rag/retriever.py` 的 `KnowledgeBase` | `pytest tests/unit/test_knowledge_lifecycle.py -q` |

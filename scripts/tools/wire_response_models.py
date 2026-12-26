@@ -51,7 +51,6 @@ WIRING: dict[str, tuple[str, str]] = {
     "/api/settings/runtime": ("RuntimeSettingsView", "settings_runtime.py"),
     "/api/shell-release": ("ShellReleaseView", "shell_release.py"),
     "/api/update-check": ("UpdateCheckView", "shell_release.py"),
-    "/api/sync/inventory": ("SyncInventoryView", "sync.py"),
     "/api/uploads/orphans": ("OrphanUploadsView", "console.py"),
     "/api/workspace/dir": ("WorkspaceDirView", "workspace.py"),
     "/api/workspace/tree": ("WorkspaceTreeView", "workspace.py"),

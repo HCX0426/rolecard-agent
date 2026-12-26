@@ -70,7 +70,6 @@ from rolecard_agent.api.routers import services as services_router
 from rolecard_agent.api.routers import sessions as sessions_router
 from rolecard_agent.api.routers import settings as settings_router
 from rolecard_agent.api.routers import shell_release as shell_release_router
-from rolecard_agent.api.routers import sync as sync_router
 from rolecard_agent.api.routers import workspace as workspace_router
 from rolecard_agent.base import error_signatures
 from rolecard_agent.base.identity import active_user_id, resolve_instance_identity
@@ -287,8 +286,6 @@ def create_app(
     app.include_router(local_service_router.router)
     app.include_router(pets_router.router)
     app.include_router(shell_release_router.router)
-    # 上行同步（M7）：对面那台跑的是同一份代码，所以清单端点与计划端点住在同一个 router 里。
-    app.include_router(sync_router.router)
     # 界面背景图（2026-10-25，第五轴）：上传 + 静态托管那一目录。
     app.include_router(appearance_router.router)
 
@@ -414,12 +411,6 @@ def create_app(
                     headers={"Retry-After": str(retry_after)},
                 )
         req.state.actor = actor
-        # 这次请求的**档位事实**（`R102-58`）：来源 IP 与"凭据分族是否生效"，一起挂给路由层。
-        # 为什么必须由中间件给而不是让路由自己算：解析 XFF / 认证档位是这一层的职责，路由
-        # 重算一遍就是第二份实现（`X-Forwarded-For` 只在可信代理由才采信这条尤其不能漂）。
-        # 出站目标允许清单（`api/access.outbound_target_allowed`）是第一处消费者。
-        req.state.origin = origin
-        req.state.roles_in_effect = roles_in_effect
         return await call_next(request)  # type: ignore[operator]
 
     # 来源标识护栏（`R102-45`）：认证只回答"带没带凭据 / 从哪连的"，这一层回答"**来源是谁**"。

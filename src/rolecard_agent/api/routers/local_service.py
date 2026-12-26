@@ -7,7 +7,7 @@
 为什么这里也是"常驻/预热"的家（原先在 `routers/settings.py`）：常驻与卸载是**同一个资源
 的相反两面**，分居两个端点就各自维护一份"什么在显存里"的判断——那正是审计报告反复抓的
 "两处事实面不同步"。合并后状态只有一份读法，而且 `pin` 和 `unload` 一样能影响主机，
-必须吃同一道回环门禁（原先它挂在设置路由上，公网部署时任何人都能让我们加载 5.8 GB）。
+必须吃同一道回环门禁（否则任意本机网页或跨源请求都能触发一次数 GB 的模型加载）。
 
 `停止服务 / 启动服务` 两档**不在这一层**：那是"起停本机进程"，进程归属（谁 spawn 的）与重启路径
 是桌面壳的职责，所以落在壳侧 `startOllama()` / `stopOllama()`（2026-09-19 已实现并实机验过，
@@ -100,7 +100,7 @@ def _resident_rows(models: list[dict[str, object]]) -> list[dict[str, Any]]:
 def local_service_status(ctx: AppContext = Depends(get_context)) -> object:
     """本地推理服务的状态：在不在跑、驻留了哪些模型、占多少显存、默认模型能不能常驻。
 
-    只读，但同样限回环 —— 状态里带着端口与模型名，公网部署时那也是侦察信息。
+    只读，但同样限回环 —— 状态里带着本机端口与模型名，避免任意网页探测本机推理服务。
     """
     base = local_inference_base_url(ctx.settings)
     rows = _resident_rows(ollama_loaded(base))

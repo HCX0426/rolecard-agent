@@ -146,7 +146,6 @@ from .checks_storage import (  # noqa: F401
     check_shape_migration_ddl,
     check_single_text_extractor,
     check_storage_db_has_no_business_tables,
-    check_sync_write_ownership,
     check_write_txn_ownership_inventory,
     find_dangling_write_txns,
 )

@@ -1,6 +1,6 @@
 # features
 
-装在内核之上的**产品功能族**：主动开口（reachout / proactive）、上行同步（sync）、桌宠形象包、
+装在内核之上的**产品功能族**：主动开口（reachout / proactive）、桌宠形象包、
 外部聊天渠道（QQ）、角色卡导入、数据备份。方向单向向下：`api → domains → features → core`。
 
 ## 入口
@@ -11,13 +11,12 @@
   `build_runtime(proactive_factory=…)` 交进去。
 - `reachout/__init__.py`：主动开口的四子模块对外门面（`scheduler.py` 调度、`quiet.py` 静默、
   `triggers.py` 触发评估、`inbox.py` 信箱）。
-- `sync.py` + `sync_service.py`：上行同步的数据层（计划）与事务性写入侧（`run_import`）。
 - `channels/qq.py` + `channels/binding.py`：QQ 官方机器人「消息进门」。
 - `pet_packs.py`、`card_import.py`、`data_backup.py`：三个独立小功能，各一个入口。
 
 ## 职责
 
-管：由宿主接线的一族能力——什么时候主动开口、把本地数据打包上送/合并回来、桌宠形象包怎么发现、
+管：由宿主接线的一族能力——什么时候主动开口、桌宠形象包怎么发现、
 外部消息怎么变成一次 `run_turn`、SillyTavern 卡怎么解析、数据目录怎么备份/恢复。
 
 不管：
@@ -33,7 +32,7 @@
 ## 依赖
 
 - 依赖：`core`、`roles`、`base`、`storage`、`config`。
-- 被依赖：`api`（`main.py` 与 `routers/console.py`、`pets.py`、`reachouts.py`、`roles.py`、`sync.py`）。
+- 被依赖：`api`（`main.py` 与 `routers/console.py`、`pets.py`、`reachouts.py`、`roles.py`）。
   **`core` 不依赖本层**——反向那条边构造不出来。
 - 新增功能时先问：它需要内核知道它吗？需要就加形状协议到 `core`，不要反向 import。
 
@@ -42,11 +41,6 @@
 `features/__init__.py` 无 `__all__`，按子模块导入：
 
 - `proactive.__all__ = ["ProactiveGateway", "build_gateway"]`
-- `sync.__all__`（`sync.py:452`，17 名）：`HEAD_MESSAGES` `KIND_CARD` `KIND_MEMORY` `KIND_REACHOUT`
-  `KIND_THREAD` `SKIP_HAS_IMAGE` `SYNC_KINDS` `Conflict` `SyncItem` `SyncPlan` `auto_moves`
-  `collect` `collect_cards` `collect_memories` `collect_reachouts` `collect_threads` `plan`
-- `sync_service`：`run_import(conn, *, user_id, graph, settings, items, clear_kinds) -> ImportOutcome`、
-  `dump_before_clear`、`clear_rows_for_replace`、`replay_result`、`remember_result`、`ReplaceAborted`
 - `reachout.__all__`（`reachout/__init__.py:118`，51 名）分四组：调度（`TICK_SECONDS` `ReachoutScheduler`）、
   静默（`Gate` `quiet_gate` `quiet_status` 与阈值常量）、触发（`trigger_affection` `trigger_recall`
   `trigger_time_pattern` `generate_reachout_text` `format_*`）、信箱（`record_reachout` `list_reachouts`
@@ -64,9 +58,9 @@
 归属（5 个文件）：
 
 `pytest tests/unit/test_backup_data_root.py tests/unit/test_backup_ordering.py tests/unit/test_channel_qq.py -q`
-`pytest tests/unit/test_pet_packs.py tests/unit/test_sync_service.py -q`
+`pytest tests/unit/test_pet_packs.py -q`
 
 旁证（覆盖本层的其他测试）：`test_reachout.py`、`test_reachout_scheduled.py`、`test_reachout_ownership.py`、
-`test_sync_plan.py`、`test_sync_restore.py`、`test_card_import.py`。
+`test_card_import.py`。
 
 全量：`pytest tests/unit -q -n 4 -m "not duplicated"`

@@ -12,7 +12,7 @@
 - 审批：`core/bootstrap.py:48` 建 `ApprovalService` 并 `sweep_interrupted`；`api/deps.py:25` 暴露成
   `AppContext.approvals`；`core/tools/run.py:49` 在执行前查审批。
 - 线程锁：`core/agent/turn.py:41`（一轮对话持有）、`features/proactive.py:38`（主动开口抢写）、
-  `features/sync.py:37` 与 `features/sync_service.py:31`（同步写）、`core/sessions/session_service.py:30`。
+  `core/sessions/session_service.py:30`。
 - 线程池：`api/chat.py:33`、`core/agent/nodes.py:43`、`core/ingest/upload_service.py:37`、
   `core/memory/memory_distill.py:30`、`features/channels/qq.py:53`、`features/reachout/scheduler.py:28`。
 - token 账：`core/agent/turn.py:53`、`api/chat.py:34`、`api/routers/sessions.py:48`、`features/reachout/triggers.py:31`。
@@ -42,8 +42,8 @@ worker 数与关闭时机（各站点本地决定）；时钟只管消息这一�
   `base.scopes.current_role_id`（`workspace.make_dir_resolver` 内的延迟导入，避环）。
 - 被依赖（实测 `rg -n 'core\.common' src/rolecard_agent --glob '*.py'`）：`core.bootstrap`、`core.agent.{turn,state,nodes}`、
   `core.tools.{files,run}`、`core.sessions.session_service`、`core.ingest.upload_service`、`core.memory.memory_distill`、
-  `api.{chat,deps,errors}`、`api.routers.{sessions,workspace}`、`features.sync`、`features.sync_service`、
-  `features.proactive`、`features.channels.qq`、`features.reachout.{triggers,quiet,scheduler}`。
+  `api.{chat,deps,errors}`、`api.routers.{sessions,workspace}`、`features.proactive`、
+  `features.channels.qq`、`features.reachout.{triggers,quiet,scheduler}`。
 - 包内无环：各文件之间**互不 import**，只共享标准库与上面那五个模块。
 
 ## 接口

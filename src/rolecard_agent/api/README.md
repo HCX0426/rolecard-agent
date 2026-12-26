@@ -7,7 +7,7 @@ HTTP 绑定：路由、中间件、鉴权、访问档、SSE 成帧、错误翻�
 - 装配：`main.py:183` 的 `create_app(sqlite_path=None, *, model, model_factory, tracer, limiter_clock) -> FastAPI`。
 - 请求期注入：`deps.py:65` 的 `AppContext`（内核 `Runtime` 的读穿视图，可变量只有一份）、
   `deps.py:210` 的 `get_context`、`deps.py:221` 的 `get_actor`、`deps.py:48` 的 `get_thread`。
-- 路由：`routers/` 下 16 个模块各导出一个 `router`，由 `create_app` 逐个 `include_router`。
+- 路由：`routers/` 下 15 个模块各导出一个 `router`，由 `create_app` 逐个 `include_router`。
 
 ## 职责
 
@@ -34,7 +34,7 @@ HTTP 绑定：路由、中间件、鉴权、访问档、SSE 成帧、错误翻�
 - `main.create_app(...) -> FastAPI`
 - `deps.AppContext`：字段 `runtime`、`actor`、`_user_id`；方法 `for_request(request) -> AppContext`
 - `deps.get_thread(conn, thread_id, *, user_id)`（不存在或不是你的都 404）
-- `access.classify(path, method="GET") -> str`、`access.allowed(path, method, *, ip, authenticated, enforce, role, roles_in_effect=False) -> bool`、`access.allowed_hosts(raw) -> frozenset[str]`
+- `access.classify(path, method="GET") -> str`、`access.allowed(path, method, *, ip, authenticated, enforce, role, roles_in_effect=False) -> bool`
 - `auth.resolve_actor(*, authorization, api_key, settings) -> Actor`、`auth.client_ip(headers, *, peer="", trusted=()) -> str`、`auth.auth_required(*, mode, ip, path, exempt, method="GET") -> bool`
 - `ratelimit.Limiter(per_minute, *, clock=None)`、`body_cap.BodyCapMiddleware(app, *, limit)`
 - `chat.sse(event) -> str`、`chat.chat_events(graph, *, graph_input, config, role_summary, tracer=None, usage_recorder=None, after_turn=None)`

@@ -1642,128 +1642,6 @@ class ShellReleaseViewRoot(BaseModel):
     configured: bool | None
 
 
-class SyncInventoryViewRoot(BaseModel):
-    """自动生成：SyncInventoryViewRoot（ 的对象形状）。"""
-
-    model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
-    items: list[SyncInventoryViewItemsItem] | None
-    skipped: list[SyncInventoryViewSkippedItem] | None
-    kinds: list[str] | None
-
-
-class SyncInventoryViewItemsItem(BaseModel):
-    """自动生成：SyncInventoryViewItemsItem（itemsItem 的对象形状）。"""
-
-    model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
-    kind: str | None
-    ident: str | None
-    hash: str | None
-    at: str | None
-    preview: str | None
-    head: str | None
-    count: int | None
-
-
-class SyncInventoryViewSkippedItem(BaseModel):
-    """自动生成：SyncInventoryViewSkippedItem（skippedItem 的对象形状）。"""
-
-    model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
-    kind: str | None
-    ident: str | None
-    reason: str | None
-    preview: str | None
-
-
 class UpdateCheckViewRoot(BaseModel):
     """自动生成：UpdateCheckViewRoot（ 的对象形状）。"""
 
@@ -2834,10 +2712,6 @@ class RuntimeSettingsView(RootModel[RuntimeSettingsViewRoot]):
 
 class ShellReleaseView(RootModel[ShellReleaseViewRoot]):
     """/api/shell-release 的顶层形状（数组包一层只为给它一个名字）。"""
-
-
-class SyncInventoryView(RootModel[SyncInventoryViewRoot]):
-    """/api/sync/inventory 的顶层形状（数组包一层只为给它一个名字）。"""
 
 
 class UpdateCheckView(RootModel[UpdateCheckViewRoot]):

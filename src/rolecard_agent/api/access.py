@@ -22,8 +22,6 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlsplit
-
 from rolecard_agent.api.auth import (
     ROLE_OPERATOR,
     ROLE_USER,
@@ -83,11 +81,6 @@ USER_ROUTES: tuple[tuple[str, frozenset[str]], ...] = (
     # 照常红点；单机 off 档与本机来源永远放行 → 零感知。
     # 记忆是"关于我这个人的事实"，用户可看可改可清（设置里的记忆卡）。
     ("/api/settings/memory", _ANY),
-    # 上行同步（M7）：清单/计划/导入三条都是"把自己的数据搬给自己在另一台的账号"，
-    # 写入侧盖的是**对面认出的那个人**的章，所以它是使用者动作，不是操作员动作。
-    # 反过来说，它比一般使用者端点多了"让本机去敲一个用户给的地址"这一步 —— 地址要过
-    # `validate_base_url`，凭据只在请求内存活、不进审计与日志（见 routers/sync.py 的三条口径）。
-    ("/api/sync", _ANY),
     # 模型清单与供应商模板：对话页的模型菜单要读它，不读就没法换模型。
     ("/api/settings/models", frozenset({"GET"})),
     # model-providers 也是 _ANY（2026-10-09 权限审查观察项 2）：供应商模板行 user 可增删。
@@ -97,8 +90,8 @@ USER_ROUTES: tuple[tuple[str, frozenset[str]], ...] = (
     # 检查更新（2026-10-13 设计稿《更新机制与OCR随包》）：只读，返回"当前 vs 最新"两个
     # 版本号。**不是** operator 那条理由（"往外发可执行文件"）—— 它一个字节的可执行文件
     # 都不发，下载仍走 `/api/shell-release/download`（operator）。出网的地址来自固定的
-    # UPDATE_REPO 配置，不是调用方能给的输入，所以也不带 sync 那层"让本机敲用户给的地址"
-    # 的额外风险。使用者界面上的"关于"页要读它，不读就只能靠人来问有没有新版。
+    # UPDATE_REPO 配置，不是调用方能给的输入。使用者界面上的"关于"页要读它，不读就只能靠
+    # 人来问有没有新版。
     ("/api/update-check", frozenset({"GET"})),
 )
 
@@ -168,71 +161,6 @@ def allowed(
     if not enforce:
         return True
     if classify(path, method) != OPERATOR:
-        return True
-    if is_loopback(ip):
-        return True
-    if not authenticated:
-        return False
-    return (not roles_in_effect) or role == ROLE_OPERATOR
-
-
-# ---------------------------------------------------------------- 出站目标（R102-58）
-
-
-def allowed_hosts(raw: str) -> frozenset[str]:
-    """允许清单原文 → 主机名集合（逗号分隔，可写 `host` 或 `host:端口`，一律只取主机名）。
-
-    端口不参与判定：判的是"数据该不该去这台机器"，而端口是它可以随便换的。写成
-    `example.com:8443` 与 `example.com` 是同一台 —— 若把端口算进判据，运营方改个端口
-    就会静默失效（`R102-42` 那一族"知识只写了一半调用点"）。
-    """
-    out: set[str] = set()
-    for entry in (raw or "").split(","):
-        text = entry.strip()
-        if not text:
-            continue
-        # `urlsplit` 对**裸主机名**不认（`example.com` 会被当成 path），补 `//` 让它按 netloc
-        # 解析；已经带了 scheme 的整段 URL（`https://example.com`）必须原样解，否则
-        # `//https://example.com` 的 netloc 是 "https:" —— 主机名会变成协议名。
-        host = (urlsplit(text if "://" in text else f"//{text}").hostname or "").strip().lower()
-        if host:
-            out.add(host)
-    return frozenset(out)
-
-
-def outbound_target_allowed(
-    url: str,
-    *,
-    ip: str,
-    authenticated: bool,
-    enforce: bool,
-    role: str = ROLE_USER,
-    roles_in_effect: bool = False,
-    allowlist: str = "",
-) -> bool:
-    """这条**出站**目标这一档能不能去敲（`R102-58`）。
-
-    受管的是"把本机这份数据推到某个地址"那几条（`/api/sync/*`）—— 它们属 **user 档**
-    （见 `USER_ROUTES` 的自述："多了一样让本机去敲一个用户给的地址"），于是从前**任意公网
-    http/https 地址都收**：多凭据部署里，持 user 凭据的人可以把该身份的记忆与会话全量推到
-    自己控制的服务器。判据收在这里而不是散在路由里：`AUTH_MODE=off` 一律放行（那一档的
-    语义就是"我本机单人用"，与 `allowed()` 同一条信任模型，单机形态零感知）；开启认证后
-    按档算 —— 落在 operator 允许清单里的目标 → 放行；**本机来源**（回环 ip）→ 放行
-    （含它敲本机各端口）；其余（远端来源）只有**操作员这一档**能敲。
-
-    回环**目标**不再单独豁免（2026-10-30 安全审计 #3）：从前 `host in LOOPBACK_HOSTS`
-    直接放行，等于给远端 user 凭据一个"让本机去敲 127.0.0.1:<任意端口>并反射响应"的
-    SSRF 跳板（Ollama、别的内网服务、自身各端点）。豁免的正确主语是**来源**而不是目标：
-    本机来源本就全信任，远端身份敲回环目标要过操作员档（末尾那条 role 判据）。
-
-    地址本身能不能用（scheme、空值）仍归 `validate_base_url`，这里只管"谁有资格敲它"。
-    """
-    if not enforce:
-        return True
-    host = (urlsplit(url).hostname or "").strip().lower()
-    if not host:
-        return False
-    if host in allowed_hosts(allowlist):
         return True
     if is_loopback(ip):
         return True

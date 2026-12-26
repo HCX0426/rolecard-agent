@@ -29,7 +29,6 @@ import { api, streamChat, streamEdit, UNREAD_POLL_MS, type MessagePage, type Mes
 import { useAutoScroll } from "../hooks/useAutoScroll";
 import { usePoll } from "../hooks/usePoll";
 import { useChatStream } from "../hooks/useChatStream";
-import { read as readDataSource } from "../lib/dataSource";
 import { shellBridge } from "../lib/shell";
 import { PANEL_TICK_MS, panelCountdown, panelHeld, panelTimerArmed } from "../lib/petPanel";
 import { type StreamMeta } from "../lib/stream";
@@ -321,10 +320,6 @@ export default function PetPage() {
    * 而那时 `latest` 是空的 —— 只按气泡定角色会让面板变成一只不能说话的摆件。
    */
   const activeRole = picked ?? latest?.role_id ?? roles[0]?.role_id ?? null;
-  // 数据源（本机 / 云端 · 账号）：桌宠走的是同一个 `apiBase()`，数据确实跟着切了 ——
-  // 这行只是把"连的是哪份"说出口（M5 没做三件之②）。它是 localStorage 上的纯读，渲染时取即可。
-  const source = readDataSource();
-  const cloud = source.mode === "cloud" ? source : null;
   // 「她此刻为什么静默」按当前这个角色取（与收件箱抽屉的 quiet_status 同一份数据）。
   const myQuiet = quiet.find((q) => q.role_id === activeRole) ?? null;
   const activeName =
@@ -909,11 +904,11 @@ export default function PetPage() {
       .get<RoleCard[]>("/api/roles")
       .then(setRoles)
       .catch(() => {
-        // 保持上一次读到的那份：少一个切换器不拦对话本身。
+        // 保持上一次读到的那份：少一个角色切换器不拦对话本身。
       });
   }, UNREAD_POLL_MS);
 
-  // 形象包清单也是起窗一次。换数据源不用重读：那个切换是整页 reload。
+  // 形象包清单在起窗时读一次。
   // 读失败记 null —— 旧后端根本没有这条端点，此刻的表现必须与做这件事之前一字不差。
   useEffect(() => {
     api
@@ -1171,20 +1166,12 @@ export default function PetPage() {
               </button>
             </div>
           </header>
-          {/* 状态行：这一格是"我在场子里连的是哪份 + 她此刻为什么没说话"。
-              只读、不点、不折叠 —— 切回本机那个开关只在侧栏（同一个开关只出现一次，M5），
-              这行只是让桌宠不再假装不存在"云端"这件事。按设计稿 §6：只在**显示内容**时画，
-              否则"内容已隐藏"那半句话的意义会被这行云端地址搅浑。 */}
-          {showContent && (
+          {/* 状态行：只读说明她此刻为什么静默；没有静默状态时不占一行。 */}
+          {showContent && myQuiet && (
             <div className="flex shrink-0 items-center gap-2 border-b border-slate-100 px-3 py-1">
-              <span className="shrink-0 text-10 text-slate-400">
-                {cloud ? `☁ 云端 · ${cloud.user}` : "● 本机"}
-              </span>
-              {myQuiet && (
-                <div className="min-w-0 flex-1 truncate">
-                  <QuietLine q={myQuiet} />
-                </div>
-              )}
+              <div className="min-w-0 flex-1 truncate">
+                <QuietLine q={myQuiet} />
+              </div>
             </div>
           )}
           <div

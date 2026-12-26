@@ -1,6 +1,6 @@
 """会话线程的 service（Router 长成事实 service 那一轮的收口：路由只剩校验 + 异常映射 + 投送）。
 
-三层归属（本仓一贯的那条，`sync_service` 同形）：
+三层归属（本仓一贯的那条）：
 
   * **语句**：`storage/threads.py` —— 这张表读写 SQL 的唯一 repository，seam 尺子看着；
   * **顺序与事实**：本模块 —— 线程 id 的形状、创建/改字段/删除的编排、`agent_mode` 的
@@ -155,8 +155,8 @@ def delete_everywhere(conn: SqlConnection, thread_id: str) -> dict[str, int]:
     拿不到锁抛 `ThreadBusy` → 路由/处理器翻 409，绝不"没锁照删"。
 
     **删之前先落备份**（2026-10-04 快照「会话删除无先备份」那一格）：这是三条删会话路径里
-    唯一没接备份的那条 —— 整份替换有 `dump_before_clear`、retention 有 `dump_before_delete`，
-    而"用户在界面上删掉一段对话"是最常见也最不可逆的那个动作。目录与时刻在这里算：
+    原先唯一没接备份的那条 —— retention 有 `dump_before_delete`，而"用户在界面上删掉一段
+    对话"是最常见也最不可逆的那个动作。目录与时刻在这里算：
     storage 在 base 之下够不到 `user_data_root()`（与 retention 的分工同一套，路径与策略在上、
     机械在下），而时刻**一次算好**传下去，让同一次删除写出的几个备份文件共用一个后缀
     （各表自己取时间会写出四个不同文件名，还原时得靠猜哪几个是同一次）。

@@ -200,11 +200,10 @@ no_implicit_optional = true
 #     件 —— 现在翻会让这些 `domains → core` 当场变红。翻层要与「core 经 Spec 认域」（core
 #     侧自己 discover_specs）一起做；在那之前这一行不动，`core/ no domain token` 继续替内核
 #     把关。判据见 docs/修复交接（2026-10-04）第四节第 3 条末尾的「残留」。
-#   * `(features)` 是 proactive / sync / pets 拆出来之后的位置（P2-1），现在还不存在，
-#     写成 optional 让契约先于施工生效。**方向以探针实测过（03:4x）**：功能包 import
+#   * `(features)` 是 proactive / pets 拆出来之后的位置（P2-1）。**方向以探针实测过**：功能包 import
 #     内核必须放行、内核 import 功能包必须红 —— 这一格因此排在 `core` **之上**（快照
 #     §7 终态图里 api→features→core）。从前它被写在 `core` 之下，等于契约替施工预先
-#     判红：谁真把 reachout/sync 迁进 features/，第一趟 import-linter 就炸在方向上。
+#     判红：谁把功能迁进 features/，第一趟 import-linter 就炸在方向上。
 #     （optional 的意思是"包不存在时这一格不参与判定"，不是"方向还没定"。）
 #
 # 豁免纪律：`ignore_imports` 只许用来**固化现状**，每一条都要写清"哪一步会把它删掉"；

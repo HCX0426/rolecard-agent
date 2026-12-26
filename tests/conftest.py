@@ -203,8 +203,8 @@ def _shared_data_root_per_worker(tmp_path_factory: pytest.TempPathFactory) -> It
     CI 干净 checkout 上是 runner 家目录）。后果有两族：
     ① chroma：全部 app 打**同一个**默认 chroma 路径。Windows 的 rust 绑定对并发 open
     容忍，Linux（CI）上第二个 `PersistentClient` 并发初始化同一库文件当场
-    `table collections already exists`（run 40379234206 实测；test_sync_api 的
-    `_app` 只是我们**看见**它的地方，不是根因 —— test_api 等并发建 app 的模块同根）。
+    `table collections already exists`（run 40379234206 实测；多个并发建 app 的测试
+    模块都是同根，不只是最先暴露出来的那一处）。
     ② 孤儿扫描/上传目录：写进真实用户目录，测试互串还污染机器。
     每个文件逐个补 `CHROMA_PATH` 补不完（新测试还会漏），收在**会话级**：
     DATA_ROOT 一处重定向 → user_pets_dir / chroma 默认路径 / uploads 全族跟着走
