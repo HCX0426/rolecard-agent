@@ -10,7 +10,7 @@
  */
 import { useCallback, useState } from "react";
 
-import { describeError } from "../lib/errors";
+import { describeError, failureStatus } from "../lib/errors";
 import type { Tone } from "../components/Toast";
 
 /** 失败出口：toast（`(text, tone)`）或**带前缀的局部错误态**（`(text)` 写进 state）。
@@ -20,24 +20,35 @@ import type { Tone } from "../components/Toast";
  *  零调用者。接口表达不了真实用法，等于没有。现在两种出口都收在这里。 */
 export type AsyncOutlet = (text: string, tone?: Tone) => void;
 
-export function useAsyncAction(outlet?: AsyncOutlet) {
+/**
+ * `verb`：失败时文案的前缀，收口成 `「<verb>失败：<原因>」`（与 `lib/errors` 的
+ * `failureStatus` 同一形状）。不给就只给原因。
+ *
+ * 为什么要这一格（2026-12-27 接第一个真实调用方时）：各页写的都是"保存失败：…"这种
+ * **带动词**的话，而出口只拿到原因 —— 调用方只能在 catch 外面再拼一次前缀，
+ * 于是 hook 省下的那几行又被还回去一半。让 `verb` 进 hook，出口就能直接给完整文案。
+ */
+export function useAsyncAction(outlet?: AsyncOutlet, verb?: string) {
   const [busy, setBusy] = useState(false);
 
   const run = useCallback(
-    async (action: () => Promise<unknown>): Promise<boolean> => {
+    async (action: () => Promise<unknown>, verbOverride?: string): Promise<boolean> => {
       setBusy(true);
       try {
         await action();
         return true;
       } catch (e) {
         // 两种出口按同一个文案喂：toast 出口多带一个语气，局部状态出口只吃文本。
-        outlet?.(describeError(e), "warn");
+        // `verbOverride` 让同一个 hook 服务"保存/重连/停用"这种一个页面上多个动作的场景
+        // （每处前缀不同，但 busy 旗和 catch 该是同一份）。
+        const verbText = verbOverride ?? verb;
+        outlet?.(verbText ? failureStatus(verbText, e) : describeError(e), "warn");
         return false;
       } finally {
         setBusy(false);
       }
     },
-    [outlet],
+    [outlet, verb],
   );
 
   return { busy, run };

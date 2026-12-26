@@ -38,4 +38,25 @@ describe("useAsyncAction", () => {
     });
     expect(ok).toBe(false);
   });
+
+  it("verb：失败文案收口成「<动作>失败：<原因>」，调用方不再自己拼前缀", async () => {
+    // 2026-12-27 接第一个真实调用方时补的这一格：各页写的都是"保存失败：…"这种**带动词**
+    // 的话，而出口从前只拿到原因 —— 调用方只能在 hook 外面再拼一次，hook 省下的行又还回去。
+    const outlet = vi.fn();
+    const { result } = renderHook(() => useAsyncAction(outlet, "保存"));
+    await act(async () => {
+      await result.current.run(() => Promise.reject(new ApiError(400, "配置里有个字段不认识")));
+    });
+    expect(outlet).toHaveBeenCalledWith("保存失败：配置里有个字段不认识", "warn");
+  });
+
+  it("verb 可被单次调用覆盖：一个页面上多个动作各有自己的动词", async () => {
+    // ToolsPage 的保存/重连/停用共用同一个 busy 旗，但失败文案必须各说各的动作。
+    const outlet = vi.fn();
+    const { result } = renderHook(() => useAsyncAction(outlet, "保存"));
+    await act(async () => {
+      await result.current.run(() => Promise.reject(new Error("连不上")), "重连");
+    });
+    expect(outlet).toHaveBeenCalledWith("重连失败：连不上", "warn");
+  });
 });

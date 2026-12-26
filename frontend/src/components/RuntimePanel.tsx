@@ -23,7 +23,7 @@ export function RuntimePanel() {
   // 保存的 busy/catch 交给 useAsyncAction：失败统一落成"保存失败：<原因>"写进 err。
   // 从前这里手抄一套 try/catch/finally，而 hook 有测试却零调用（接口表达不了带前缀的
   // 局部错误态，现在补上了）。
-  const { busy, run } = useAsyncAction((text: string) => setErr(`保存失败：${text}`));
+  const { busy, run } = useAsyncAction((text: string) => setErr(text), "保存");
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});

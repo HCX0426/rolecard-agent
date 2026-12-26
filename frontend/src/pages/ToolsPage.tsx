@@ -3,6 +3,7 @@ import { api, type DomainInfo, type ToolCatalog, type ToolEntry } from "../api";
 import { Button, Card, Notice, PageHeader, Tabs } from "../components/ui";
 import { ExtensionPanel } from "../components/ExtensionPanel";
 import { describeError, failureStatus } from "../lib/errors";
+import { useAsyncAction } from "../hooks/useAsyncAction";
 
 /** 渠道行（/api/channels 的一个条目）。`blocked_reason` 非空 = 没在连的原因。 */
 interface ChannelRow {
@@ -31,7 +32,12 @@ function ChannelsPanel() {
   const [appId, setAppId] = useState("");
   const [secret, setSecret] = useState("");
   const [roleId, setRoleId] = useState("");
-  const [busy, setBusy] = useState(false);
+  // 三件运行期动作（保存/重连/停用）是**同一个形状**：置 busy → 写 → 说成功 →
+  // 单独刷一次（刷新失败另说）→ 复位 busy。从前手抄了三遍，`busy` 的复位与
+  // "刷新失败不算写失败"这条口径各写一次 —— 抄到第三遍就有人漏掉一半。
+  // 现在 busy 与 catch 由 hook 管，只有"成功说什么"留给调用方。
+  const { busy, run: runAction } = useAsyncAction((text) => say("error", text));
+
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState("");
 
@@ -48,6 +54,31 @@ function ChannelsPanel() {
     setAppId(byField["qq_app_id"] ?? "");
     setRoleId(byField["qq_channel_role_id"] ?? "");
   }, []);
+
+  /** 写一笔 → 成功提示 → 再刷新。**刷新失败不许盖掉"已写成功"**（与资料页同一条口径）。
+   *
+   * 定义在 `load` 之后：它要引 `load`，放在前面会撞 "used before its declaration"。
+   *
+   * `doneText` 是"这件事已经做成了"的短语（"已保存" / "已重连" / "已停用"）—— 刷新失败时
+   * 拼成「`<doneText>`，但列表没刷新出来：…」。**别拿成功提示整句来拼**：那句带标点、
+   * 带下文（"渠道正在按新配置重连…"），接上"但列表没刷新出来"读起来是病句。
+   */
+  const writeThenRefresh = useCallback(
+    (write: () => Promise<unknown>, okText: string, doneText: string, verb: string) =>
+      runAction(
+        async () => {
+          await write();
+          say("ok", okText);
+          try {
+            await load();
+          } catch (e) {
+            say("warn", `${doneText}，但列表没刷新出来：${describeError(e)}`);
+          }
+        },
+        verb,
+      ),
+    [runAction, load],
+  );
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -76,63 +107,39 @@ function ChannelsPanel() {
   }, [load]);
 
   async function save() {
-    setBusy(true);
-    try {
-      const values: Record<string, string> = {};
-      if (appId.trim()) values["QQ_APP_ID"] = appId.trim();
-      if (secret.trim()) values["QQ_APP_SECRET"] = secret.trim();
-      values["QQ_CHANNEL_ROLE_ID"] = roleId.trim();
-      values["QQ_CHANNEL_ENABLED"] = "1"; // 在这里点保存 = 开闸并连
-      await api.put("/api/settings/runtime", { values });
-      setSecret("");
-      say("ok", "配置已保存，渠道正在按新配置重连…");
-      // 写成功与刷新失败分开说（与资料页同一条口径）：load 抛错时若被外层 catch 接住，
-      // 用户看到的是"保存失败"，而配置其实已经落了 —— 他会再存一遍。
-      try {
-        await load();
-      } catch (e) {
-        say("warn", `配置已保存，但列表没刷新出来：${describeError(e)}`);
-      }
-    } catch (e) {
-      say("error", failureStatus("保存", e));
-    } finally {
-      setBusy(false);
-    }
+    const values: Record<string, string> = {};
+    if (appId.trim()) values["QQ_APP_ID"] = appId.trim();
+    if (secret.trim()) values["QQ_APP_SECRET"] = secret.trim();
+    values["QQ_CHANNEL_ROLE_ID"] = roleId.trim();
+    values["QQ_CHANNEL_ENABLED"] = "1"; // 在这里点保存 = 开闸并连
+    await writeThenRefresh(
+      async () => {
+        await api.put("/api/settings/runtime", { values });
+        setSecret("");
+      },
+      "配置已保存，渠道正在按新配置重连…",
+      "配置已保存",
+      "保存",
+    );
   }
 
   async function reconnect() {
-    setBusy(true);
-    try {
-      // 重连 = 重存当前值（后端据此 restart）
-      await api.put("/api/settings/runtime", { values: { QQ_CHANNEL_ENABLED: "1" } });
-      say("ok", "已按当前配置重连渠道。");
-      try {
-        await load();
-      } catch (e) {
-        say("warn", `已重连，但列表没刷新出来：${describeError(e)}`);
-      }
-    } catch (e) {
-      say("error", failureStatus("重连", e));
-    } finally {
-      setBusy(false);
-    }
+    // 重连 = 重存当前值（后端据此 restart）
+    await writeThenRefresh(
+      () => api.put("/api/settings/runtime", { values: { QQ_CHANNEL_ENABLED: "1" } }),
+      "已按当前配置重连渠道。",
+      "已重连",
+      "重连",
+    );
   }
 
   async function disable() {
-    setBusy(true);
-    try {
-      await api.put("/api/settings/runtime", { values: { QQ_CHANNEL_ENABLED: "0" } });
-      say("ok", "渠道已停用。");
-      try {
-        await load();
-      } catch (e) {
-        say("warn", `已停用，但列表没刷新出来：${describeError(e)}`);
-      }
-    } catch (e) {
-      say("error", failureStatus("停用", e));
-    } finally {
-      setBusy(false);
-    }
+    await writeThenRefresh(
+      () => api.put("/api/settings/runtime", { values: { QQ_CHANNEL_ENABLED: "0" } }),
+      "渠道已停用。",
+      "已停用",
+      "停用",
+    );
   }
 
   return (
