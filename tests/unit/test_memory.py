@@ -6,7 +6,11 @@
 
 from __future__ import annotations
 
+import shutil
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
 
 from rolecard_agent.base.identity import DEFAULT_USER_ID
 from rolecard_agent.config import Settings
@@ -392,6 +396,103 @@ def test_replace_from_text_carries_the_tiers_of_unchanged_lines(conn) -> None:
     }
     assert tiers == {"用户青霉素过敏": 2, "用户住在苏州，最近换了公寓": 1}
     # 逐字相同的那行保住档号；**改过的行是一句新话**，落回默认档（不是"猜它还想要 2"）
+
+
+def test_replace_from_text_is_one_transaction(conn, monkeypatch: pytest.MonkeyPatch) -> None:
+    """整段覆写必须是**一个事务**：中途失败要回到调用前的样子，不是"旧的没了、新的半批"。
+
+    变异：把 DELETE 之后那次单独的 `commit()` 加回去（或让循环里的 `add_item` 用默认
+    `commit=True`）⇒ 本用例红 —— 第 2 条一炸，第 1 条已经落盘、旧条目也已经删掉。
+    """
+    import rolecard_agent.core.memory as mem
+
+    (kept,) = _seed(conn, "旧的这条不能被这次失败的保存带走")
+    set_pinned(conn, user_id=ME, item_id=kept, pinned=False)
+    real_add = mem.add_item
+    calls = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("第二条写不进去")
+        return real_add(*args, **kwargs)
+
+    # 打在模块上而不是逐个参数：被测函数内部按名字查 `add_item`，这才是它真会走的那条路。
+    monkeypatch.setattr(mem, "add_item", flaky)
+    with pytest.raises(RuntimeError, match="第二条写不进去"):
+        replace_bucket_from_text(
+            conn, user_id=ME, bucket=GLOBAL_BUCKET, text="新的第一条\n新的第二条"
+        )
+    assert calls["n"] == 2, "没写到第二条就失败，证明不了「写到一半」"
+    texts = [i["text"] for i in list_items(conn, user_id=ME, bucket=GLOBAL_BUCKET)]
+    assert texts == ["旧的这条不能被这次失败的保存带走"], f"半批落盘了：{texts}"
+
+
+def test_replace_from_text_is_a_single_commit(
+    tmp_path: Path, template_db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """**只提交一次，且提交之前别人看不到 DELETE** —— 事务边界本身的回归钉。
+
+    上一条证"失败时什么都不留"，这条证"成功时也只有一道边界"：一次整段保存只落一次盘，
+    中途的 DELETE 不许对别的连接可见。变异：DELETE 之后加回 `conn.commit()` ⇒
+    提交次数变多、且写入过程中新连接就能看到旧条目已经没了，两条断言同时红。
+
+    走真的 `ThreadLocalConnection` 而不是 `conn` 夹具：裸 sqlite3 连接的 commit 是只读属性，
+    替换不进去；而这种连接也正是端点手里那种。
+    """
+    import rolecard_agent.core.memory as mem
+    from rolecard_agent.storage import db as storage_db
+
+    db_path = tmp_path / "memory-single-commit.db"
+    shutil.copyfile(template_db, db_path)
+
+    conn = storage_db.connect_threadlocal(db_path)
+    reader = None
+    try:
+        _seed(conn, "旧条目甲", "旧条目乙")
+        # 读连接必须**在写事务开始之前**开好：开连接时要设 `journal_mode = WAL`，那一步
+        # 拿的是独占锁，撞上正在进行的写事务只会抛 `database is locked`。
+        reader = storage_db.connect(db_path)
+
+        def visible_texts() -> set[str]:
+            """用那条读连接看**已经落盘**的状态（每次 SELECT 都是一个新的读快照）。"""
+            return {
+                str(row["text"])
+                for row in reader.execute(
+                    "SELECT text FROM role_memory_item"
+                    " WHERE user_id = ? AND invalidated_at IS NULL",
+                    (ME,),
+                )
+            }
+
+        commits: list[int] = []
+        real_add = mem.add_item
+        seen_midway: list[set[str]] = []
+        # 绑定的是**原方法对象**（在替换之前取好）：替换之后再去读 `conn.commit`，拿到的
+        # 就是这个计数器自己 —— 会无限递归。
+        real_commit = conn.commit
+
+        def counting_commit() -> None:
+            commits.append(1)
+            real_commit()
+
+        def spy_add(*args, **kwargs):
+            if not seen_midway:
+                seen_midway.append(visible_texts())
+            return real_add(*args, **kwargs)
+
+        conn.commit = counting_commit  # type: ignore[method-assign]
+        monkeypatch.setattr(mem, "add_item", spy_add)
+        replace_bucket_from_text(conn, user_id=ME, bucket=GLOBAL_BUCKET, text="新的甲\n新的乙")
+        assert len(commits) == 1, f"一次整段保存提交了 {len(commits)} 次，不是一次事务"
+        assert seen_midway == [{"旧条目甲", "旧条目乙"}], (
+            f"写入过程中旧条目就已经被别的连接看没了：{seen_midway}"
+        )
+        assert visible_texts() == {"新的甲", "新的乙"}
+    finally:
+        if reader is not None:
+            reader.close()
+        conn.close()
 
 
 def test_delete_is_physical_and_edit_rewrites_in_place(conn) -> None:

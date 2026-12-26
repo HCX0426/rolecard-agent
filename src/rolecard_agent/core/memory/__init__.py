@@ -223,6 +223,7 @@ def add_item(
     importance: int = 1,
     now: datetime | None = None,
     category: str = "longterm",
+    commit: bool = True,
 ) -> dict[str, Any] | None:
     """新增一条事实。**完全相同的文本不重复插入**（只刷新那一条的时间），并做超限淘汰。
 
@@ -239,6 +240,12 @@ def add_item(
     `category` = 落在哪一层（见 `MEMORY_CATEGORIES`）。未知层名**归到 longterm**
     （不是报错）：这一列的值可能来自模型或旧数据，而"归错了层"是可改的（用户在面板上
     改），"因为层名不认识就写不进去"不是。
+
+    `commit=False` = 把这条写进**调用方开的事务**里、不在这里落盘：批量写入（如
+    `replace_bucket_from_text` 的一次整段覆写）必须整批要么全进要么全不进，而"每写一条
+    提交一次"会让中途失败留下半批。默认 True 保持既有单条调用的语义不变。
+    **注意 `commit=False` 时 `enforce_cap` 的退役也留在同一事务里** —— 那正是想要的：
+    批量失败回滚时，连被挤掉的条目也不该真的退役。
 
     返回 None = 文本为空，什么都没做。
     """
@@ -259,7 +266,8 @@ def add_item(
             " WHERE id = ? AND user_id = ?",
             (tier, existing["id"], user_id),
         )
-        conn.commit()
+        if commit:
+            conn.commit()
         return get_item(conn, int(existing["id"]), user_id=user_id)
     # 每条新事实一出生就带稳定 `uid`：跨机器同步已退役，但既有数据库、导出与备份仍靠
     # 这个与自增 id 解耦的逻辑标识保持稳定，不能等首次使用新流程时才补列补值。
@@ -268,7 +276,8 @@ def add_item(
         " VALUES (?, ?, ?, ?, ?, ?, ?)",
         (bucket, user_id, uuid.uuid4().hex, line, source, tier, layer),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     created = conn.execute(
         f"SELECT {_COLUMNS} FROM role_memory_item"
         " WHERE role_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1",
@@ -662,6 +671,11 @@ def replace_bucket_from_text(
     这一层限定是**数据安全**要求，不是功能：界面现在按板块显示"某一层"的文本，
     用户在"项目记忆"板块里点保存，如果还按整桶删，就把他另外三层的条目全删了 ——
     一个"保存"动作毁掉没看见的内容，那是最坏的一种交互。
+
+    **DELETE 与整批写入是同一个事务**：从前 DELETE 之后立刻 `commit()`，再逐条
+    `add_item` 各自提交 —— 中途失败（超长截断、SQLITE_BUSY、进程被杀）就留下
+    "旧条目已删、新条目只写了一半"，正好撞在这段 docstring 开头那条目标上。现在只在
+    末尾提交一次，任何一步抛错都 `rollback`，库里回到调用前的样子。
     """
     layer = None
     if category is not None:
@@ -685,18 +699,27 @@ def replace_bucket_from_text(
             " AND pinned = 0 AND category = ?",
             (bucket, user_id, layer),
         )
-    conn.commit()
-    for line in (text or "").splitlines():
-        body = _BULLET.sub("", line)
-        add_item(
-            conn,
-            user_id=user_id,
-            bucket=bucket,
-            text=body,
-            source=source,
-            importance=tiers.get(" ".join(body.split()), 1),
-            category=layer or "longterm",
-        )
+    try:
+        for line in (text or "").splitlines():
+            body = _BULLET.sub("", line)
+            add_item(
+                conn,
+                user_id=user_id,
+                bucket=bucket,
+                text=body,
+                source=source,
+                importance=tiers.get(" ".join(body.split()), 1),
+                category=layer or "longterm",
+                commit=False,
+            )
+        conn.commit()
+    except BaseException:
+        # 回滚而不是留给下一个请求去清：`ThreadLocalConnection` 只在**代际变了**时
+        # 顺手 rollback，而这里是同步端点/脚本里的普通调用 —— 把 RESERVED 写锁留给
+        # 这条线程，下一个用它的请求会撞 `database is locked`。BaseException 是因为
+        # "进程被中断"同样得把库放回一致状态，而 KeyboardInterrupt 不是 Exception。
+        conn.rollback()
+        raise
     return [i for i in list_items(conn, user_id=user_id, bucket=bucket) if i["pinned"]]
 
 
