@@ -49,7 +49,8 @@ function TurnRow({
   busy,
   selectMode,
   checked,
-  editing,
+  editingThis,
+  editingText,
   copied,
   onToggleSelect,
   onStartEdit,
@@ -66,8 +67,15 @@ function TurnRow({
   selectMode: boolean;
   /** 这一轮在多选删除里被勾上了（判据由页面持有：勾选集合是页面的事）。 */
   checked: boolean;
-  /** 正在编辑的那一条（不是这一轮时为 null）。 */
-  editing: { id: string; text: string; image?: string } | null;
+  /** 正在编辑的就是这一轮 —— **布尔原始值**，不是"当前编辑态对象"。
+   *
+   * 为什么要拆成布尔 + 字符串（审查 P1）：从前把**同一个** `editing` 对象发给所有行，
+   * 而它每敲一个键就被 `setEditing({...cur, text})` 换掉身份 ⇒ 500 行（`api/sessions.ts`
+   * 的消息硬顶）的 props 全部"变了"，memo 一次也拦不住，编辑长会话 = 每键重渲 500 行。
+   * 拆成原始值后，其余行的 `false` / `""` 恒等，只有正在编辑的那一行 props 会变。 */
+  editingThis: boolean;
+  /** 编辑草稿：只有 `editingThis` 为真时才是真值，其余行恒为 `""`（见上）。 */
+  editingText: string;
   copied: boolean;
   /** 勾选/取消这一轮 —— **参数带 id**（页面级稳定函数，不包闭包）。 */
   onToggleSelect: (selectId: string) => void;
@@ -86,7 +94,6 @@ function TurnRow({
   // 勾选自动扩展到整轮：一问一答共用一个勾选位（后端也按整轮删）。
   const selectId = userMid || answerMid;
   const rowTone = checked ? "opacity-60 ring-1 ring-amber-400" : "";
-  const isEditingThis = !!userMid && editing?.id === userMid;
   const dur =
     turn.user && turn.answer ? fmtDuration(turn.user.ts ?? "", turn.answer.ts ?? "") : null;
 
@@ -104,16 +111,16 @@ function TurnRow({
       {turn.user && (
         <div
           className={
-            (isEditingThis
+            (editingThis
               ? "ml-auto w-full max-w-[80%]"
               : "ml-auto w-fit max-w-[80%]") + " mb-3"
           }
         >
-          {isEditingThis && editing ? (
+          {editingThis ? (
             <div className="rounded-2xl rounded-br-sm border border-blue-300 bg-blue-50 p-2.5">
               <textarea
                 autoFocus
-                value={editing.text}
+                value={editingText}
                 onChange={(e) => onEditChange(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) onSaveEdit();
@@ -242,6 +249,11 @@ function TurnRow({
  * memo 的比较器用默认的**浅比较**：props 里的 `turn` 是 `useMemo` 出来的稳定引用
  * （`buildTurns(messages)` 只在 messages 变时重建），回调是页面级稳定函数 ——
  * 于是每 token 的那次父级重渲里，这一行的 props 全同 ⇒ React 直接跳过它的渲染。
- * 哪一格变了（勾选状态、复制反馈、编辑态、busy）都会照常重渲 —— 那几处本来就该重渲。
+ * 哪一格变了（勾选状态、复制反馈、busy、`editingThis`/`editingText`）都会照常重渲 ——
+ * 那几处本来就该重渲。
+ *
+ * **编辑态必须是原始值**：浅比较对对象只比身份，把同一个可变的 `editing` 对象发给所有行
+ * 等于让"每敲一个键"变成"所有行都重渲"。不变式由 `ChatPage.test.tsx` 的
+ * 「编辑第 1 行时第 2 行不重渲」那条测试钉住 —— 改这里的 props 形状会先撞上它。
  */
 export default memo(TurnRow);

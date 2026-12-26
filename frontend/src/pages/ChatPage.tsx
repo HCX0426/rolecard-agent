@@ -1022,6 +1022,13 @@ export default function ChatPage({
             {turns.map((turn) => {
               // 勾选位：一问一答共用一个（后端也按整轮删），所以取用户那条优先。
               const selectId = turn.user?.id ?? turn.answer?.id ?? "";
+              // 编辑态按 id **摊成原始值**再往下传（审查 P1）：TurnRow 是 memo 的，浅比较
+              // 对对象只比身份 —— 把同一个 `editing` 对象发给所有行，等于每敲一个键就让
+              // 全部行（消息硬顶 500 条）props 变一遍。摊开后其余行的 `false` / `""` 恒等，
+              // 只有正在编辑的那一行会重渲。判据必须带 `!!userMid`：编辑态为 null 时
+              // `editing?.id` 是 undefined，没有用户消息的行同样是 undefined，不拦会误判。
+              const userMid = turn.user?.id ?? "";
+              const editingThis = !!userMid && editing?.id === userMid;
               return (
                 <TurnRow
                   key={turn.key}
@@ -1030,7 +1037,8 @@ export default function ChatPage({
                   busy={busy}
                   selectMode={selectMode}
                   checked={selectMode && !!selectId && selected.includes(selectId)}
-                  editing={editing}
+                  editingThis={editingThis}
+                  editingText={editingThis ? editing!.text : ""}
                   copied={copiedKey === turn.key}
                   onToggleSelect={onToggleSelect}
                   onStartEdit={onStartEdit}
