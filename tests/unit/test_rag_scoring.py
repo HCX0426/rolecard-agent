@@ -11,11 +11,11 @@
 from __future__ import annotations
 
 from rolecard_agent.rag.retriever import (
+    RAG_TAIL_RATIO,
+    Hit,
     _apply_relevance_floor,
     _percentile,
     _similarity,
-    Hit,
-    RAG_TAIL_RATIO,
 )
 
 
