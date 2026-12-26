@@ -1136,6 +1136,49 @@ def test_blank_endpoint_and_key_fall_back_to_the_catalog_row() -> None:
     assert backend.api_key == "magpie-rolecard"
 
 
+def test_pasted_full_endpoint_url_matches_existing_credentials_group() -> None:
+    """粘贴完整接口 URL（…/v1/chat/completions）必须命中已存凭据组，不新建无 key 组。
+
+    从前 endpoint_key 只 strip()，而 validate_base_url 才裁后缀；于是保存时归一、
+    查组时不归一，deeepseek 已有 key 却命中不到，save 又建出 deepseek-2 无 key 组。
+    """
+    from rolecard_agent.core.model_settings.migration import endpoint_key
+
+    assert endpoint_key("deepseek", "https://api.deepseek.com/v1/chat/completions") == endpoint_key(
+        "deepseek", "https://api.deepseek.com/v1"
+    )
+    svc = ModelSettingsService(_conn())
+    svc.save(
+        default="deepseek",
+        backends=[
+            {
+                "name": "deepseek",
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+                "usage": "chat",
+                "base_url": "https://api.deepseek.com/v1",
+                "api_key": "sk-existing",
+            }
+        ],
+        user_id=OWNER,
+    )
+    svc.save(
+        default="deepseek-pasted",
+        backends=[
+            {
+                "name": "deepseek-pasted",
+                "provider": "deepseek",
+                "model": "deepseek-chat",
+                "usage": "chat",
+                "base_url": "https://api.deepseek.com/v1/chat/completions",
+            }
+        ],
+        user_id=OWNER,
+    )
+    effective = svc.effective_settings(Settings(), user_id=OWNER)
+    assert effective.backend("deepseek-pasted").api_key == "sk-existing"
+
+
 def test_explicit_endpoint_and_key_win_over_the_catalog_row() -> None:
     """用户自己填了就照用户的：兜底只补空位，不覆盖已存的值。"""
     svc = ModelSettingsService(_conn())

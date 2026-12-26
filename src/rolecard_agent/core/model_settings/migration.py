@@ -10,6 +10,7 @@ from rolecard_agent.core.model_settings.rules import (
     _DEFAULT_BASE_URLS,
     CHAT_CATEGORY,
     normalize_provider,
+    validate_base_url,
 )
 from rolecard_agent.storage.db import SqlConnection
 
@@ -47,8 +48,12 @@ def endpoint_key(provider: str, base_url: object) -> tuple[str, str | None]:
     留空的 base_url 折叠到该厂商的默认端点（运行时也是这么兜底的），所以"没填"与"填了
     默认值"是同一个组。自定义网关不在目录里，留空就自成一组（它本来也没有可兜底的端点）。
     """
-    catalog = normalize_provider(provider, str(base_url) if base_url else None)
-    base = str(base_url).strip() if base_url else ""
+    # 与 validate_base_url() 同一套归一：粘贴完整接口 URL（…/v1/chat/completions）
+    # 与只填 base（…/v1）必须算同一个凭据组，否则命中不到已存 key，
+    # 还会新建一个没有 key 的重复组（deepseek-2）。
+    normalized = validate_base_url(str(base_url) if base_url else None)
+    catalog = normalize_provider(provider, normalized)
+    base = normalized or ""
     return (catalog, base or _DEFAULT_BASE_URLS.get(catalog) or None)
 
 
