@@ -741,6 +741,33 @@ def test_probe_marks_chat_row_honest_on_402(
     assert models["effective"] is None
 
 
+def test_probe_records_error_when_target_cannot_be_resolved(
+    probe_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """拼不出探测靶子（组不存在 / 地址被 SSRF 校验拒绝）本身就是结论：记为不可用且不再外发。"""
+    calls: list[str] = []
+    _fake_outbound(monkeypatch, calls)
+    chat_calls: list[object] = []
+
+    def boom(*_args: object, **_kwargs: object) -> object:
+        raise ValueError("供应商组不存在")
+
+    monkeypatch.setattr("rolecard_agent.core.probes.service_probe.resolve_target", boom)
+    monkeypatch.setattr(
+        "rolecard_agent.core.probes.service_probe.probe_chat",
+        lambda target: chat_calls.append(target) or (True, ""),
+    )
+
+    res = probe_client.post("/api/services/probe")
+    assert res.status_code == 200, res.text
+    sfchat = _candidate(probe_client.get("/api/services").json(), "models", "sfchat")
+    assert sfchat["available"] is False
+    assert "ValueError" in sfchat["reason"] and "供应商组不存在" in sfchat["reason"], sfchat[
+        "reason"
+    ]
+    assert chat_calls == [], "靶子都没拼出来，不该再发对话探测"
+
+
 def test_changing_the_key_invalidates_the_old_probe_verdict(
     probe_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

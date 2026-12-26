@@ -36,7 +36,7 @@ from rolecard_agent.core.models.services import (
     ServiceEndpointService,
     probe_identity,
 )
-from rolecard_agent.core.probes.model_probe import probe_chat, resolve_target
+from rolecard_agent.core.probes.model_probe import ProbeTarget, probe_chat, resolve_target
 
 #: 能力 → URL 尾段与请求体（全是**只读**语义：嵌入一段短文本、重排一条文档）。
 #: 对话行不在这里 —— 它走 model_probe，别在第三处实现 chat 请求（审查打过的靶：
@@ -105,6 +105,15 @@ def _capability_thunk(e: EndpointConfig, url: str, body: dict[str, object]) -> C
         if res.status_code != 200:
             return f"HTTP {res.status_code}：{res.text[:120]}"
         return ""
+
+    return run
+
+
+def _const_error_thunk(error: str) -> Callable[[], str]:
+    """把已经算好的错误串包成 thunk（按参数绑定，不随后续循环漂移）。"""
+
+    def run() -> str:
+        return error
 
     return run
 
@@ -181,10 +190,10 @@ def probe_all(
             target = resolve_target(ms, user_id=user_id, provider_id=provider_id, model=row_model)
         except Exception as exc:  # noqa: BLE001 - 拼不出靶子本身就是结论
             error_text = f"{type(exc).__name__}: {exc}"[:180]
-            jobs.append(("models", name, identity, lambda _e=error_text: _e))
+            jobs.append(("models", name, identity, _const_error_thunk(error_text)))
             continue
 
-        def chat_thunk(*, _target: object = target) -> str:
+        def chat_thunk(*, _target: ProbeTarget = target) -> str:
             ok, error = probe_chat(_target)
             return "" if ok else error
 
