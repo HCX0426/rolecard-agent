@@ -15,6 +15,8 @@
 - 消息形状判定（纯函数）：`message_shape.py` 的 `message_has_image` / `history_has_image` /
   `latest_image_data_url` / `has_output` / `empty_stream_detail` / `plain_message` —— 只读消息对象上的
   字段，给消息进来、给判词或字符串出去。`nodes.py` 仍 re-export 旧名字（`_has_output` 等）。
+- 工具循环计数（纯函数）：`tool_repeat.py` 的 `consecutive_same_calls` 与熔断常量
+  （`MAX_REPEATED_TOOL_CALLS` / `TOOL_LOOP_BREAK`）—— 只沿消息序列往回数，不碰 ctx。`nodes.py` re-export。
 - 模型构造：`graph.py` 的 `build_model(settings, backend_name=None, temperature=None)`，被 `core/bootstrap.py:39` 调用。
 
 ## 职责
@@ -31,9 +33,9 @@
 实测 `rg -n "from \.\.|from rolecard_agent" src/rolecard_agent/core/agent`：
 
 - 子包内（**单向，无环**）：`graph` → `nodes` / `state` / `openai_reasoning`（`graph.py:266` 延迟导入避环）；
-  `nodes` → `guard` / `prompts` / `state` / `history` / `message_shape`；
+  `nodes` → `guard` / `prompts` / `state` / `history` / `message_shape` / `tool_repeat`；
   `turn` → `graph`（`MODEL_NODE` / `TOOLS_NODE`）/ `guard` / `nodes`。
-  `guard.py`、`prompts.py`、`state.py`、`message_shape.py` 不 import 同包任何模块。
+  `guard.py`、`prompts.py`、`state.py`、`message_shape.py`、`tool_repeat.py` 不 import 同包任何模块。
 - 依赖 `core.tools`：`graph.py` 与 `nodes.py` 各取 `registry.ToolRegistry`，`nodes.py` 另取 `errors.ToolExecutionError`。
 - 依赖 `core.common`：`clock.utc_now`、`anti_repeat.clean_repeated_spans`、`pools`（`make_pool` / `submit_with_context`）、
   `thread_locks`（`stop_requested` 及锁）、`usage`（`TokenUsage` / `usage_from_metadata`）。
@@ -68,6 +70,8 @@
 - `message_shape`：`message_has_image(message) -> bool`、`history_has_image(messages) -> bool`、
   `latest_image_data_url(messages) -> str | None`、`has_output(message) -> bool`、
   `empty_stream_detail(message, blocks) -> str`、`plain_message(chunk: AIMessageChunk) -> AIMessage`
+- `tool_repeat`：`MAX_REPEATED_TOOL_CALLS = 3`、`TOOL_LOOP_BREAK`、
+  `consecutive_same_calls(messages, call) -> int`（`messages` 末条应是本次调用所在那条）
 - `prompts`：`GLOBAL_SAFETY_PROMPT`、`MEMORY_HEADER`、`AGENT_PLAN_HEADER` / `AGENT_PLAN_PROMPT`、
   `IMAGE_GROUNDING_HEADER` / `IMAGE_GROUNDING_PROMPT`、`VOICE_DEPTH_PROMPT`、`DEPTH_INJECT_FROM_END = 4`、
   `render_image_grounding(has_image) -> str`、`render_agent_plan(agent) -> str`、`render_memory(memory) -> str`、
@@ -89,6 +93,7 @@
 `pytest tests/unit/test_frontend_contract.py tests/unit/test_eval_blocked_assertion.py tests/unit/test_bootstrap.py -q`
 `pytest tests/unit/test_config.py tests/unit/test_text_of.py -q`
 `pytest tests/unit/test_message_shape.py -q`（形状判定：只有图零字算产出、分块必须搬成普通消息）
+`pytest tests/unit/test_tool_repeat.py -q`（循环计数：工具结果行不算间隔、用户消息截断、参数顺序不算不同）
 `pytest tests/integration/test_graph_routing.py tests/integration/test_cloud_only_shape.py -q`
 `pytest tests/integration/test_checkpoint_prune.py tests/integration/test_two_identities.py -q`
 
