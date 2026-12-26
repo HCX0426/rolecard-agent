@@ -37,3 +37,21 @@ export function rowOf(mine: boolean): { className: string; "aria-label": string 
     ? { className: MINE_ROW, "aria-label": MINE_LABEL }
     : { className: "break-words", "aria-label": OTHER_LABEL };
 }
+
+/** 面板里摊开最近几条。**这不是"对话的全部"** —— 一条主动会话今天实量到 44 条，
+ *  截到这儿只剩最近这一截，所以列表顶部必须说出"上面还有几条"（见 `historyTotal`），
+ *  否则驻留件就在悄悄冒充整段历史。再多就不在这里翻了：这块是透明置顶窗，
+ *  几百条的绘制与逐帧命中区上报都不该压给它，完整历史在控制台那一扇。 */
+export const PANEL_MESSAGES = 30;
+
+/** 读这条主动会话的最近几条。URL 只写一处：展开时与一轮跑完两条路径必须读同一个东西。 */
+export const messagesPath = (tid: string): string =>
+  `/api/session/${tid}/messages?limit=${PANEL_MESSAGES}`;
+
+/** 气泡字数上限：驻留件不该把一整段话长期戳在桌面上。 */
+export const MAX_BUBBLE_CHARS = 64;
+
+/** 截到 `MAX_BUBBLE_CHARS`，超出补一个省略号（不是两个，也不是三种截法各写一遍）。 */
+export function shorten(text: string): string {
+  return text.length > MAX_BUBBLE_CHARS ? `${text.slice(0, MAX_BUBBLE_CHARS)}…` : text;
+}

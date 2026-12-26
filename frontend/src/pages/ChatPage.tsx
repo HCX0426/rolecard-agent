@@ -21,6 +21,7 @@ import {
   type StreamMeta,
 } from "../lib/stream";
 import { ctxPercent, estimateCtxUsed } from "../lib/context";
+import { describeDistill } from "../lib/distill";
 import {
   modelNoticeFor,
   type ModelsPayload,
@@ -627,19 +628,9 @@ export default function ChatPage({
     setDistilling(true);
     try {
       const { report } = await api.distillSession(sessionId);
-      const parts = [
-        report.added && `新增 ${report.added} 条`,
-        report.updated && `更新 ${report.updated} 条`,
-        report.skipped && `${report.skipped} 条没读懂，没有写入`,
-      ].filter(Boolean);
-      const cost = report.tokens ? ` · 花掉 ${report.tokens} 个 token` : "";
-      // 像重复的只**报数**、不自动合并：字面度量分不清"换个说法"与"换个值"（实测
-      // 「住在上海」与「住在苏州」比两条真同义还像），所以合并留在记忆卡的「整理记忆」里。
-      const hint = report.similar
-        ? `（另有 ${report.similar} 条字面上看着像同一件事，可在记忆卡点「整理记忆」核对合并）`
-        : "";
-      if (parts.length) setStatus(`已提取进${roleLabel}的记忆：${parts.join("、")}${cost}${hint}`);
-      else setStatus(report.detail || "这段对话里没有值得新记的事实。", "info");
+      // 文案与层级（一条没写进去时走 info 而非警告）在 `lib/distill.ts`。
+      const { text, tone } = describeDistill(report, roleLabel);
+      setStatus(text, tone);
     } catch (e) {
       setStatus(`提取失败：${describeError(e)}`, "warn");
     } finally {

@@ -33,14 +33,19 @@ import { shellBridge } from "../lib/shell";
 import { PANEL_TICK_MS, panelCountdown, panelHeld, panelTimerArmed } from "../lib/petPanel";
 // 命中判定是纯几何：单独成模块 + 单测（从前混在这个 1400 行的页面里）。
 import { inRect } from "../lib/petHit";
-import { OTHER_LABEL, rowOf } from "../lib/petRow";
+import {
+  messagesPath,
+  OTHER_LABEL,
+  PANEL_MESSAGES,
+  rowOf,
+  shorten,
+} from "../lib/petRow";
 import { type StreamMeta } from "../lib/stream";
 import { describeError } from '../lib/errors';
 import { LEGACY_SIDE_TUCK, PET_HOT_PAD } from '@shell/petDockGeometry';
 
 const BUBBLE_MS = 30_000; // 气泡到点自己收起：驻留件不该把一句话长期戳在桌面上
 // （不做淡出：这扇窗是透明窗，半透明的每一毫秒透出来的都是桌面本身 —— 那正是"重影"）
-const MAX_BUBBLE_CHARS = 64;
 /** 指针离开桌面件多久之后，趴着的才自己回去：给"划过它身上"留的宽限。 */
 const RETUCK_MS = 900;
 /**
@@ -69,19 +74,6 @@ const HIT_SLACK_Y = 0;
 // 壳的转发闸跑在页面判定之前，两侧不同值就出"到不了/白收"的死带（A-9b 归一）。
 /** 滑窗宽限期：滑动动画 280ms + 用户的手在动画里就按下去的反应量。 */
 const SLIDE_GRACE_MS = 600;
-/** 面板里摊开最近几条。**这不是"对话的全部"** —— 一条主动会话今天实量到 44 条，
- *  截到这儿只剩最近这一截，所以列表顶部必须说出"上面还有几条"（见 `historyTotal`），
- *  否则驻留件就在悄悄冒充整段历史。再多就不在这里翻了：这块是透明置顶窗，
- *  几百条的绘制与逐帧命中区上报都不该压给它，完整历史在控制台那一扇。 */
-const PANEL_MESSAGES = 30;
-
-/** 读这条主动会话的最近几条。URL 只写一处：展开时与一轮跑完两条路径必须读同一个东西。 */
-const messagesPath = (tid: string) => `/api/session/${tid}/messages?limit=${PANEL_MESSAGES}`;
-
-function shorten(text: string): string {
-  return text.length > MAX_BUBBLE_CHARS ? `${text.slice(0, MAX_BUBBLE_CHARS)}…` : text;
-}
-
 export default function PetPage() {
   const [items, setItems] = useState<ReachoutRow[]>([]);
   // "某个角色有几条没读"读后端那一份（`unread_by_role`），不在这里 filter 第二遍。
