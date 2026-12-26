@@ -82,6 +82,44 @@ def check_readme_headline_numbers() -> None:
         fails.append(f"README headline literals: {problems}")
 
 
+def check_module_readme_shape() -> None:
+    """每个模块 README 必须五节齐全（入口/职责/依赖/接口/测试），且职责里写明「不管」。"""
+    # 「测试」这一节在这套文档里有两种合法写法：`## 测试` 与 `## 验证`（后者更常见）。
+    required = ("入口", "职责", "依赖", "接口")
+    problems: list[str] = []
+    checked = 0
+    for path in sorted((ROOT / "src" / "rolecard_agent").rglob("README.md")):
+        rel = path.relative_to(ROOT).as_posix()
+        # 顶层 `src/rolecard_agent/README.md` 是整仓模块地图，不是某个模块的说明：不套五节。
+        if rel == "src/rolecard_agent/README.md":
+            continue
+        checked += 1
+        text = read_text(path)
+        missing = [s for s in required if not re.search(rf"^##\s*{s}", text, re.M)]
+        if not re.search(r"^##\s*(测试|验证)", text, re.M):
+            missing.append("测试/验证")
+        if missing:
+            problems.append(f"{rel} 缺节 {missing}")
+        # 边界有三种既有写法：`不管：` 子句、`## 职责边界`、标题里的"不管什么"。
+        has_scope = bool(
+            re.search(r"^不管[：:]", text, re.M)
+            or re.search(r"^##\s*职责边界", text, re.M)
+            or "不管什么" in text
+        )
+        if not has_scope:
+            problems.append(
+                f"{rel} 没写边界（不管：/职责边界）—— 范围蔓延总是从「反正它也能算这个」开始"
+            )
+    ok = not problems
+    out(
+        "module README shape",
+        ok,
+        f"{checked} 份模块 README 五节齐全且写明「不管」" if ok else "; ".join(problems[:4]),
+    )
+    if not ok:
+        fails.append(f"module README shape: {problems}")
+
+
 def check_promised_artifacts() -> None:
     promised = [
         "pyproject.toml",

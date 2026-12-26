@@ -32,6 +32,9 @@ CHECKS = (
     # 前端目录清单是生成物：手抄那张漏过 12+ 个文件，文档只好自称"别信"。这条钉住它
     # 与 `frontend/src` 一致，改了目录忘了重生成就在这里红。
     checks_docs.check_frontend_map_in_sync,
+    # 模块 README 的五节（入口/职责/依赖/接口/测试 + 「不管：」）是接手一个模块的唯一入口；
+    # 没有尺子时它会慢慢少一节，读的人就得再去翻代码。
+    checks_docs.check_module_readme_shape,
     checks_domain.check_core_no_domain_token,
     checks_domain.check_api_domain_seams,
     checks_meta.check_identity_implicit_reads_are_registered,
