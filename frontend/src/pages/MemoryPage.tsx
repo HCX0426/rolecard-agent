@@ -18,6 +18,14 @@ import { api, type RoleCard, type RuntimePayload, type MemoryPayload, type Memor
 import { useConfirm } from "../hooks/useConfirm";
 import { Button, Card, Notice } from "../components/ui";
 import { describeError } from "../lib/errors";
+import {
+  CADENCES,
+  CATEGORY_META,
+  categoryLabel,
+  importanceLabel,
+  MAX_FACT,
+  sourceLabel,
+} from "../lib/memoryLabels";
 
 // 响应契约（R1031-30）：GET/PUT `/api/settings/memory` 的精确手模在 `api/memory.ts`
 // 以别名收编（一个事实只住一个地址），这里**只引用**、不在页面里再抄一份。
@@ -38,63 +46,6 @@ import { describeError } from "../lib/errors";
  *
  * 与后端 `core/memory.MEMORY_CATEGORIES` 一一对应（那是唯一出处，这里只做界面文案）。
  */
-const CATEGORY_META: {
-  key: string;
-  label: string;
-  hint: string;
-  /** 默认是否每轮注入（后端 `DEFAULT_INJECT_CATEGORIES` 的同一口径）。 */
-  injectByDefault: boolean;
-}[] = [
-  {
-    key: "longterm",
-    label: "长期记忆",
-    hint: "跨会话稳定的事实：称呼、偏好、身份背景。每轮都注入。",
-    injectByDefault: true,
-  },
-  {
-    key: "self",
-    label: "角色自记",
-    hint: "角色自己想记住的。每轮注入。",
-    injectByDefault: true,
-  },
-  {
-    key: "session",
-    label: "会话记忆",
-    hint: "当前对话的上下文摘要。会话结束就过期。",
-    injectByDefault: false,
-  },
-  {
-    key: "project",
-    label: "项目记忆",
-    hint: "某个工作区/项目的状态与决策。按项目命中才注入。",
-    injectByDefault: false,
-  },
-];
-
-const CATEGORY_LABEL: Record<string, string> = Object.fromEntries(
-  CATEGORY_META.map((c) => [c.key, c.label]),
-);
-
-const SOURCE_LABEL: Record<string, string> = {
-  manual: "手动",
-  chat: "对话",
-  proactive: "主动",
-  extract: "提取",
-  seed: "预置",
-};
-
-/** 显著性三档的界面名。**"要紧"这个词是后端渲染注入文本时用的那一个**（`render_memory`
- *  给 2 档加【要紧】标记），界面与模型看到的必须同词，否则用户在面板上标的档与 prompt 里
- *  那个标签对不上，就成了一个猜不透的开关。 */
-const IMPORTANCE_LABEL: Record<number, string> = { 0: "次要", 1: "一般", 2: "要紧" };
-
-/** 界面上给的自动提取档位（"0" = 关）。env 里设成别的数仍会原样回显，不假装是这些档之一。 */
-const CADENCES = ["0", "6", "12", "24"];
-
-/** 一条记忆的字数上限（后端 `memory.MAX_ITEM_CHARS`）。**超了是被截断、不是报错**，
- *  所以行内编辑那个计数器不是装饰 —— 它是"再打下去要被切掉"的唯一提示。 */
-const MAX_FACT = 200;
-
 export default function MemoryPage() {
   // 跨会话记忆面板：enabled = 总开关（runtime 覆盖，保存即热生效）；
   // items = 事实面（逐条可钉/改/删），content = 同一批条目的渲染文本（下方"原文视图"）。
@@ -260,7 +211,7 @@ export default function MemoryPage() {
       });
       setMem(m);
       setMemDraft(m.content);
-      setMemMsg(memLayer ? `已保存到「${CATEGORY_LABEL[memLayer]}」` : "已保存");
+      setMemMsg(memLayer ? `已保存到「${categoryLabel(memLayer)}」` : "已保存");
     } catch (e) {
       setMemErr(`保存失败：${describeError(e)}`);
     }
@@ -271,7 +222,7 @@ export default function MemoryPage() {
     // 破坏性大过"删除一条"：一键抹掉整桶，必须有二次确认 —— 单条删除有、整桶清空反而
     // 裸奔是交互审计抓出来的不一致（收件箱/知识库的清空全都有确认）。
     const what = memLayer
-      ? `「${CATEGORY_LABEL[memLayer] ?? memLayer}」这一层`
+      ? `「${categoryLabel(memLayer)}」这一层`
       : memScope
         ? "该角色"
         : "全局";
@@ -299,7 +250,7 @@ export default function MemoryPage() {
       );
       setMem(m);
       setMemDraft(m.content);
-      setMemMsg(memLayer ? `已清空「${CATEGORY_LABEL[memLayer]}」` : "已清空");
+      setMemMsg(memLayer ? `已清空「${categoryLabel(memLayer)}」` : "已清空");
     } catch (e) {
       setMemErr(`清空失败：${describeError(e)}`);
     }
@@ -428,7 +379,7 @@ export default function MemoryPage() {
           `/api/settings/memory/item/${item.id}${scopeQs()}`,
           { importance: tier },
         ),
-      `已标为「${IMPORTANCE_LABEL[tier] ?? "一般"}」`,
+      `已标为「${importanceLabel(tier)}」`,
     );
 
   const removeItem = async (item: MemoryItem) => {
@@ -555,7 +506,7 @@ export default function MemoryPage() {
               .filter(Boolean)
           : CATEGORY_META.filter((c) => c.injectByDefault).map((c) => c.key),
       );
-      const label = CATEGORY_LABEL[layer] ?? layer;
+      const label = categoryLabel(layer);
       setMemMsg(on ? `「${label}」现在每轮都会带上` : `「${label}」不再每轮注入`);
     } catch (e) {
       setMemErr(`保存失败：${describeError(e)}`);
@@ -851,9 +802,9 @@ export default function MemoryPage() {
                     （注入带【要紧】标记），保留常显——键盘/触屏也能改，不再 hover 才出现。 */}
                     <span
                       className="mt-0.5 block text-10 text-slate-400"
-                      title={`来源：${SOURCE_LABEL[item.source] ?? item.source} · 注入过 ${item.hit_count} 次`}
+                      title={`来源：${sourceLabel(item.source)} · 注入过 ${item.hit_count} 次`}
                     >
-                      {CATEGORY_LABEL[item.category ?? "longterm"] ?? "长期记忆"}
+                      {categoryLabel(item.category ?? "longterm")}
                       {item.pinned ? " · 已钉住" : ""}
                       <label className="ml-1.5 inline-flex items-center gap-1">
                         <select
@@ -869,7 +820,7 @@ export default function MemoryPage() {
                         >
                           {[0, 1, 2].map((tier) => (
                             <option key={tier} value={tier}>
-                              {IMPORTANCE_LABEL[tier]}
+                              {importanceLabel(tier)}
                             </option>
                           ))}
                         </select>
