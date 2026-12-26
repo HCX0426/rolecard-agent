@@ -10,6 +10,21 @@
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-26
+
+这一版把本仓彻底收敛为单机形态，退役云端数据源切换与双机同步；同时收敛 Release 上传，改善打包速度，并修复启动期 Chroma 原生崩溃。
+
+### 变更
+- **云端同步退役**：删除 `/api/sync/*` 路由、同步向导、云端数据源切换与专用存储；保留云端模型网关，换机统一走本机 zip 备份/还原。
+- **发布链收敛**：electron-builder 固定只构建不发布，由 workflow 单步幂等创建 Release 并上传安装包、`latest.yml`、`.blockmap` 与 `SHA256SUMS`。
+- **打包提速**：7z 默认压缩级别由 9 降到 3（可用 `ELECTRON_BUILDER_COMPRESSION_LEVEL` 覆盖），Electron 语言包裁剪到 4 份。
+- **前端契约**：域清单类型收窄为 `id` / `display_name`，与 `/api/domains` 的实际响应一致。
+
+### 修复
+- **启动稳定性**：知识来源的一次性回填改读只读 sqlite 账本，不再创建 Chroma 客户端，消除 Windows 并行测试中的原生 access violation。
+- **发布链防假绿**：一致性检查改为解析真实 PowerShell 命令，核 `--publish never`、`gh release create/upload`、`latest.yml` 与 `SHA256SUMS` 的实际接线。
+- **文档与索引**：发布/打包/门禁口径与实现对齐，清理过时体积读数，并消除审计索引 §4.1 的跨文档编号歧义。
+
 ## [0.7.2] - 2026-12-25
 
 这一版把部署形态收敛为「单机自用、每台机器一份」，接通 GitHub Release 安装包与自动更新，并补上 magpie 本地免费路由、可配置下载镜像；同时做了一轮启动、门禁、探活与测试提速。
