@@ -10,11 +10,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from rolecard_agent.api.auth import Actor
-from rolecard_agent.api.deps import AppContext, get_actor, get_context
+from rolecard_agent.api.deps import AppContext, get_actor, get_context, reload_fields
 from rolecard_agent.contracts.response_models import (
     ModelProvidersView,
     ModelSettingsView,
@@ -130,8 +131,9 @@ def patch_model_context(
         target=name,
         detail={"num_ctx": body.num_ctx},
     )
-    ctx.rebuild_runtime()
-    return {"name": name, "num_ctx": body.num_ctx}
+    return {"name": name, "num_ctx": body.num_ctx} | reload_fields(
+        ctx.reload_runtime("改上下文窗口")
+    )
 
 
 class ModelSamplingBody(BaseModel):
@@ -171,8 +173,7 @@ def patch_model_sampling(
     # dict 不变：`dict[str, float | None]` 不是 `dict[str, object]`，交给审计要显式过一道。
     detail: dict[str, object] = dict(given)
     ctx.audit.log(actor=actor.id, action="update_model_sampling", target=name, detail=detail)
-    ctx.rebuild_runtime()
-    return {"name": name, **stored}
+    return {"name": name, **stored} | reload_fields(ctx.reload_runtime("改采样惩罚"))
 
 
 @router.put("/api/settings/models")
@@ -226,11 +227,8 @@ def put_model_settings(
             "fallbacks": body.fallbacks,
         },
     )
-    try:
-        ctx.rebuild_runtime()
-    except Exception as exc:  # noqa: BLE001 - 构建失败要给出可读原因，而不是 500 空壳
-        raise HTTPException(status_code=500, detail=f"模型建不起来：{exc}") from exc
-    return _models_payload(ctx)
+    # 同上：`save()` 已经提交，建不起来只该是「存下了、没装上」，不是「保存失败」。
+    return _models_payload(ctx) | reload_fields(ctx.reload_runtime("整表保存模型设置"))
 
 
 # ---------------------------------------------------------------- 逐条写入（新模型页）
@@ -284,19 +282,17 @@ def post_add_model(
             "key_given": bool(body.api_key),
         },
     )
-    try:
-        ctx.rebuild_runtime()
-    except Exception as exc:  # noqa: BLE001 - 配置已写进去，生效失败必须说清而不是静默
-        raise HTTPException(status_code=500, detail=f"配置已保存，但生效失败：{exc}") from exc
-    return _models_payload(ctx) | {"added": added}
+    # 201 + `reloaded` 而不是 500：配置已经写进库了，用 5xx 讲这件事会让前端整笔回滚，
+    # 用户按提示重试又撞「这个配置名已经存在」—— 他既不知道该信哪句，也没法再试一次。
+    return _models_payload(ctx) | {"added": added} | reload_fields(ctx.reload_runtime("加模型"))
 
 
-@router.delete("/api/settings/models/{name}", status_code=204)
+@router.delete("/api/settings/models/{name}", status_code=204, response_model=None)
 def delete_model(
     name: str,
     ctx: AppContext = Depends(get_context),
     actor: Actor = Depends(get_actor),
-) -> None:
+) -> Response:
     """删一行模型。组里没别的模型时连凭据一起删；服务页引用行同步删除（2026-11-08 起，
     原为呈现「失效」不动 —— 模型页删了，服务页不许再挂「引用已失效」幽灵行）。"""
     try:
@@ -304,7 +300,18 @@ def delete_model(
     except KeyError:
         raise HTTPException(status_code=404, detail=f"模型 {name!r} 不存在。") from None
     ctx.audit.log(actor=actor.id, action="delete_model", target=name, detail={})
-    ctx.rebuild_runtime()
+    outcome = ctx.reload_runtime("删模型")
+    if not outcome.reloaded:
+        # 行（连同凭据组）已经删了；204 装不下「但运行期没重载」这句话，改回 200 说清。
+        return JSONResponse(
+            status_code=200,
+            content={
+                "deleted": True,
+                **reload_fields(outcome),
+                "detail": f"已删除，但运行期未重载：{outcome.error}",
+            },
+        )
+    return Response(status_code=204)
 
 
 class CapabilityBody(BaseModel):
@@ -337,9 +344,9 @@ def patch_model_capabilities(
         target=name,
         detail=dict(given),
     )
-    ctx.rebuild_runtime()
-    return next(
+    row = next(
         b
         for b in ctx.model_settings.list_backends(user_id=ctx.current_user())
         if str(b["name"]) == name
     )
+    return {**row, **reload_fields(ctx.reload_runtime("写回能力位"))}

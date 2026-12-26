@@ -3,7 +3,8 @@
 四态：list / create / update / delete + 单服务器"测试连接"。所有写操作：
   * 经 `mcp_store` 校验（http/https 带主机、id 合法；URL 由 operator 主动填 → 本机/内网亦可）；
   * 写审计（actor=操作者，detail **不含 headers 值**，只记 url/transport/enabled）；
-  * 成功后 `ctx.rebuild_runtime()` 热重载 registry（新增/停用即时生效，无需重启）。
+  * 成功后 `ctx.reload_runtime()` 热重载 registry（新增/停用即时生效，无需重启）；
+    重载失败只降级成「存下了、暂时没生效」，不报成整笔失败。
 
 安全红线：这是 operator 动作，绝不注册成 LLM 可调用工具（自我扩权）。headers 里的密钥
 只写不回读：GET/写响应一律掩码，PATCH 省略 headers = 保留原值、传 {{}} = 清空。
@@ -13,11 +14,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from rolecard_agent.api.auth import Actor
-from rolecard_agent.api.deps import AppContext, get_actor, get_context
+from rolecard_agent.api.deps import AppContext, get_actor, get_context, reload_fields
 from rolecard_agent.api.errors import value_error_to_http
 from rolecard_agent.contracts.handwritten_models import McpTestResultView
 from rolecard_agent.contracts.response_models import ChannelsView, McpServersView
@@ -79,8 +81,7 @@ def create_mcp_server(
         target=f"mcp:{row['id']}",
         detail={"url": row["url"], "transport": "http", "enabled": bool(row["enabled"])},
     )
-    ctx.rebuild_runtime()
-    return mcp_store.to_api(row)
+    return mcp_store.to_api(row) | reload_fields(ctx.reload_runtime("新增 MCP server"))
 
 
 @router.patch("/api/mcp/servers/{server_id}")
@@ -109,22 +110,33 @@ def patch_mcp_server(
         target=f"mcp:{server_id}",
         detail={"url": row["url"], "enabled": bool(row["enabled"])},
     )
-    ctx.rebuild_runtime()
-    return mcp_store.to_api(row)
+    return mcp_store.to_api(row) | reload_fields(ctx.reload_runtime("修改 MCP server"))
 
 
-@router.delete("/api/mcp/servers/{server_id}", status_code=204)
+@router.delete("/api/mcp/servers/{server_id}", status_code=204, response_model=None)
 def delete_mcp_server(
     server_id: str,
     ctx: AppContext = Depends(get_context),
     actor: Actor = Depends(get_actor),
-) -> None:
+) -> Response:
     try:
         mcp_store.delete(ctx.conn, server_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"MCP server {server_id!r} 不存在。") from None
     ctx.audit.log(actor=actor.id, action="remove_mcp_server", target=f"mcp:{server_id}", detail={})
-    ctx.rebuild_runtime()
+    outcome = ctx.reload_runtime("删除 MCP server")
+    if not outcome.reloaded:
+        # 204 带不了正文，而「删了但没重载」必须说出口 —— 降成 200 才装得下这句话。
+        return JSONResponse(
+            status_code=200,
+            content={
+                "deleted": True,
+                "reloaded": False,
+                "reload_error": outcome.error,
+                "detail": f"已删除，但运行期未重载：{outcome.error}",
+            },
+        )
+    return Response(status_code=204)
 
 
 @router.post(

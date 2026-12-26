@@ -576,3 +576,59 @@ def test_duplicate_backend_name_400(client: TestClient) -> None:
         },
     )
     assert res.status_code == 400
+
+
+def test_write_lands_even_when_the_hot_reload_fails(tmp_path: Path) -> None:
+    """写成功、重载失败：**不许报成整笔失败**，也不许把写进去的值抹掉。
+
+    这一族曾经是「保存报错但其实已生效」：每个设置端点都是「先写库（commit 已发生）、
+    再调 `rebuild_runtime()`」，重建抛异常就冒成 500。用户看到「保存失败」→ 再点一次 →
+    撞「已存在」或「不存在」，而配置早就在库里了。更坏的是那次失败的重载会让后续每一次
+    保存都撞在同一个原因上，整页看起来被锁死。
+
+    这里让工厂在**保存之后**才抛，断言三件事：
+      1. 状态码是成功（写入真的落了库，用 5xx 讲它会诱导前端整笔回滚）；
+      2. 响应体带 `reloaded: false` 与可读原因（前端据此显示「存下了、暂时没生效」）；
+      3. 再读一次配置，新值是**在的**（不许因为重载失败就把写入回滚）。
+    """
+    state = {"fail": False}
+
+    def flaky(settings: object, backend_name: str | None = None, **_: object) -> ScriptedChat:
+        if state["fail"]:
+            raise RuntimeError("装配炸了：没有任何可用的嵌入端点")
+        return ScriptedChat([AIMessage(content="ok")])
+
+    app = create_app(sqlite_path=tmp_path / "reload.db", model_factory=flaky)
+    with TestClient(app) as c:
+        assert (
+            c.put(
+                "/api/settings/models",
+                json={
+                    "default": "cloud-a",
+                    "backends": [
+                        {"name": "cloud-a", "provider": "openai", "model": "m", "api_key": "sk"},
+                    ],
+                },
+            ).status_code
+            == 200
+        )
+
+        state["fail"] = True  # 从现在起，任何一次热重建都会抛
+        res = c.put(
+            "/api/settings/models",
+            json={
+                "default": "cloud-b",
+                "backends": [
+                    {"name": "cloud-a", "provider": "openai", "model": "m", "api_key": "sk"},
+                    {"name": "cloud-b", "provider": "openai", "model": "m2", "api_key": "sk"},
+                ],
+            },
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["reloaded"] is False
+        assert "装配炸了" in body["reload_error"]
+
+        # 重载失败不许回滚写入：再读一次，cloud-b 必须还在。
+        rows = model_rows(c.get("/api/settings/models").json())
+        assert "cloud-b" in {str(r["name"]) for r in rows}

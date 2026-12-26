@@ -19,7 +19,7 @@ from fastapi import HTTPException, Request
 from rolecard_agent.api.auth import Actor
 from rolecard_agent.base.audit import AuditTrail
 from rolecard_agent.base.identity import resolve_identity
-from rolecard_agent.base.observability import Tracer
+from rolecard_agent.base.observability import Tracer, logline
 from rolecard_agent.config import Settings
 from rolecard_agent.core.bootstrap import Runtime
 from rolecard_agent.core.common.approvals import ApprovalService
@@ -59,6 +59,30 @@ def get_thread(conn: ThreadLocalConnection, thread_id: str, *, user_id: str):
     if row is None or str(row["user_id"]) != user_id:
         raise HTTPException(status_code=404, detail=f"对话不存在：{thread_id}")
     return row
+
+
+@dataclass(slots=True)
+class ReloadOutcome:
+    """热重建的结果 —— **不是异常**，而是「存下了，但这份配置这次没装上去」。
+
+    端点把它放进响应体（`"reloaded": false` + `"reload_error": "…"`），状态码仍是成功：
+    写入已经落库，用 5xx 讲这件事会让前端整笔回滚，用户重试又撞「已存在」。
+    """
+
+    reloaded: bool
+    error: str | None
+
+
+def reload_fields(outcome: ReloadOutcome) -> dict[str, Any]:
+    """把热重载的结果并进响应体（`{**payload, **reload_fields(outcome)}`）。
+
+    成功时**一个键都不写**：这两个键只在「存下了、但这次没装上」时才值得出现在界面上，
+    平时多两个恒为 `true`/`null` 的字段，只会让每个前端调用点白多一次判断。
+    放在这里而不是各 router 里，是因为它有 10 多个调用点 —— 形状只该有一份。
+    """
+    if outcome.reloaded:
+        return {}
+    return {"reloaded": False, "reload_error": outcome.error}
 
 
 @dataclass(slots=True)
@@ -190,6 +214,26 @@ class AppContext:
     def rebuild_runtime(self) -> Callable[[], None]:
         """热重建入口（模型设置或服务策略保存时调用）—— 实现在 `Runtime.rebuild`。"""
         return self.runtime.rebuild
+
+    def reload_runtime(self, action: str) -> ReloadOutcome:
+        """热重建，**把「配置已落库」与「重载是否成功」分开**。
+
+        为什么会有这一层（2026-12-27，与前端那 13 处「写成功、刷新失败冲掉」同形）：
+        每个设置端点都是「先写库（commit 已发生）、再调 `rebuild_runtime()`」。重建抛异常
+        时异常往上冒成 500，而**写入早已落库** —— 用户看到「保存失败」就再点一次，于是撞
+        「已存在」或「不存在」，配置却已经生效了；更坏的是那次失败的重载会让后续每一次保存
+        都撞在同一个原因上，页面看起来被锁死。
+
+        所以这里统一降级：记一条 warning 留痕（重载失败是真该被看见的事，只是不该用
+        「保存失败」来讲），返回结果由调用方放进响应体，让用户知道「存下了、暂时没生效」。
+        `action` 只用于留痕与文案，不参与判断。
+        """
+        try:
+            self.runtime.rebuild()
+        except Exception as exc:  # noqa: BLE001 - 写入已落库，重载失败不配当保存失败
+            logline("warning", "runtime_reload_failed", f"{action}：{exc}")
+            return ReloadOutcome(reloaded=False, error=str(exc))
+        return ReloadOutcome(reloaded=True, error=None)
 
     def ocr_candidates(self) -> OcrBackend | None:
         """按「服务」页的 OCR 端点序选一个可用后端（L3：两处重复调用收拢到此）。

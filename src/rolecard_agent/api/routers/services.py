@@ -9,11 +9,14 @@ KnowledgeBase；OCR 在每次上传时实时读行序。
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from rolecard_agent.api.auth import Actor
-from rolecard_agent.api.deps import AppContext, get_actor, get_context
+from rolecard_agent.api.deps import AppContext, get_actor, get_context, reload_fields
 from rolecard_agent.api.errors import value_error_to_http
 from rolecard_agent.contracts.handwritten_models import (
     ServiceCheckView,
@@ -45,18 +48,25 @@ class ReorderBody(BaseModel):
     order: list[str] = Field(min_length=1)
 
 
-def _rebuild_if_runtime_affected(ctx: AppContext, key: str) -> None:
-    """嵌入/重排的实例在 KnowledgeBase 构造时注入，引用变更必须热重建；OCR 每次上传实时读。"""
-    if key in ("embedding", "rerank"):
-        ctx.rebuild_runtime()
+def _rebuild_if_runtime_affected(ctx: AppContext, key: str, action: str) -> dict[str, Any]:
+    """嵌入/重排的实例在 KnowledgeBase 构造时注入，引用变更必须热重建；OCR 每次上传实时读。
+
+    返回要并进响应体的 `reloaded` 字段（成功时为空 dict）。引用变更**已经落库**，
+    重建失败不该被讲成整笔失败 —— 尤其是"停用掉唯一可用的嵌入端点"这一步：
+    那次重建必然失败（没端点了），用 500 报它，用户会以为没停成、再点一次，
+    而此后每次保存都会撞同一个原因，整页像被锁死。
+    """
+    if key not in ("embedding", "rerank"):
+        return {}
+    return reload_fields(ctx.reload_runtime(action))
 
 
-def _row_or_404(ctx: AppContext, key: str, eid: str) -> object:
+def _row_or_404(ctx: AppContext, key: str, eid: str) -> dict[str, Any]:
     """回写后的那一行。用 `next(..., None)` + 显式 404 —— 旧写法是裸 `next()`，
     未命中会抛 `StopIteration`，被 FastAPI 兜成 500 而不是可读的 404（审查报告 L2）。"""
     for e in ctx.services.rows(key):
         if e.id == eid:
-            return e.to_api()
+            return dict(e.to_api())
     raise HTTPException(status_code=404, detail=f"服务 {key} 下不存在端点 {eid!r}")
 
 
@@ -98,8 +108,8 @@ def add_service_endpoint(
         target=f"{key}/{body.ref_backend}",
         detail={"ref_backend": body.ref_backend},
     )
-    _rebuild_if_runtime_affected(ctx, key)
-    return _row_or_404(ctx, key, body.ref_backend)
+    extra = _rebuild_if_runtime_affected(ctx, key, "新增服务端点")
+    return {**_row_or_404(ctx, key, body.ref_backend), **extra}
 
 
 @router.patch("/api/services/{key}/endpoints/{eid}")
@@ -123,17 +133,17 @@ def patch_service_endpoint(
         target=f"{key}/{eid}",
         detail={"enabled": body.enabled},
     )
-    _rebuild_if_runtime_affected(ctx, key)
-    return _row_or_404(ctx, key, eid)
+    extra = _rebuild_if_runtime_affected(ctx, key, "改服务端点")
+    return {**_row_or_404(ctx, key, eid), **extra}
 
 
-@router.delete("/api/services/{key}/endpoints/{eid}", status_code=204)
+@router.delete("/api/services/{key}/endpoints/{eid}", status_code=204, response_model=None)
 def delete_service_endpoint(
     key: str,
     eid: str,
     ctx: AppContext = Depends(get_context),
     actor: Actor = Depends(get_actor),
-) -> None:
+) -> Response:
     """移除一行：引用行只删引用（模型页配置不受影响）；本地实现行不可删。"""
     try:
         ctx.services.delete(key, eid)
@@ -147,7 +157,18 @@ def delete_service_endpoint(
         target=f"{key}/{eid}",
         detail={"scope": "reference_only"},
     )
-    _rebuild_if_runtime_affected(ctx, key)
+    extra = _rebuild_if_runtime_affected(ctx, key, "删服务端点")
+    if extra:
+        # 引用已经删了；204 装不下「但运行期没重载」，改回 200 把话说清。
+        return JSONResponse(
+            status_code=200,
+            content={
+                "deleted": True,
+                **extra,
+                "detail": f"已删除，但运行期未重载：{extra.get('reload_error')}",
+            },
+        )
+    return Response(status_code=204)
 
 
 @router.put("/api/services/{key}")
@@ -191,8 +212,12 @@ def put_service_order(
             target=key,
             detail={"order": body.order},
         )
-        ctx.rebuild_runtime()  # 默认模型与角色级模型缓存都随优先级变化
-        return {"service_key": key, "order": body.order, "reloaded": True}
+        # 默认模型与角色级模型缓存都随优先级变化
+        return {
+            "service_key": key,
+            "order": body.order,
+            "reloaded": ctx.reload_runtime("调整服务优先级").reloaded,
+        }
 
     try:
         ctx.services.reorder(key, body.order)
@@ -206,8 +231,8 @@ def put_service_order(
         target=key,
         detail={"order": body.order},
     )
-    _rebuild_if_runtime_affected(ctx, key)
-    return {"service_key": key, "order": body.order, "reloaded": True}
+    extra = _rebuild_if_runtime_affected(ctx, key, "调整服务优先级")
+    return {"service_key": key, "order": body.order, "reloaded": not extra} | extra
 
 
 @router.post(

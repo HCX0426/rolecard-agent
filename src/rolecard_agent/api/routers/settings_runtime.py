@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from rolecard_agent.api.auth import Actor
-from rolecard_agent.api.deps import AppContext, get_actor, get_context
+from rolecard_agent.api.deps import AppContext, get_actor, get_context, reload_fields
 from rolecard_agent.api.errors import value_error_to_http
 from rolecard_agent.base.observability import logline
 from rolecard_agent.base.paths import user_data_root
@@ -163,7 +163,10 @@ def put_runtime_settings(
         target="runtime",
         detail={"fields": sorted(body.values)},
     )
-    ctx.rebuild_runtime()
+    # 覆盖值已经落库（`save_overrides` 内部 commit）。后面这三件事都是**保存之后的副作用**，
+    # 任何一件失败都不该被讲成「保存失败」：用户按失败回滚界面、库里却是新值，
+    # 两处真相互相矛盾；而下一次保存还会撞在同一个原因上，页面看起来就锁死了。
+    reload_outcome = ctx.reload_runtime("保存运行环境")
     # 渠道配置（qq_*）保存后热重启渠道任务（2026-10-25 渠道可配置化）：rebuild 只换
     # 图与注册表，后台任务不跟着换 —— 渠道要 stop(复位)→start(读新配置)。
     # 其余字段保存时 restart 是无害的（总闸关着 → start 留痕即返）。
@@ -174,14 +177,22 @@ def put_runtime_settings(
     if any(f.startswith("qq_") for f in saved_fields):
         channel = ctx.runtime.background_task("qq-channel")
         if channel is not None and hasattr(channel, "restart"):
-            channel.restart()
+            try:
+                channel.restart()
+            except Exception as exc:  # noqa: BLE001 - 渠道重启失败 ≠ 配置没存上
+                logline("warning", "channel_restart_failed", f"qq-channel 重启失败：{exc}")
     # 保留档位保存即清（与开机走同一个 `run_retention`，档位读的是 rebuild 刚换进槽位的
     # effective —— `ctx.settings` 读穿同一对象，这里不重新叠覆盖，免得第二份读取姿势）。
     # 每次保存都跑一遍是刻意的：三条判据 0 = 永不清，成本就是几条 DELETE 谓词；而"改了
     # 天数但什么都没发生"才是这条产品承诺最坏的形状。有清理量才落事件（同开机 R102-64）。
-    pruned = run_retention(
-        ctx.conn, ctx.settings, backup_dir=user_data_root() / RETENTION_BACKUP_DIRNAME
-    )
+    try:
+        pruned = run_retention(
+            ctx.conn, ctx.settings, backup_dir=user_data_root() / RETENTION_BACKUP_DIRNAME
+        )
+    except Exception as exc:  # noqa: BLE001 - 清理是副作用，失败不该把保存判红
+        # 清理失败要留痕：这条产品承诺（"超过多少天自动删"）静默失效比报错更难查。
+        logline("warning", "runtime_retention_failed", f"保存触发清理失败：{exc}")
+        pruned = {}
     if any(pruned.values()):
         logline(
             "notice",
@@ -193,4 +204,4 @@ def put_runtime_settings(
         ctx.settings,
         runtime_settings.load_overrides(ctx.conn),
         declared_model_names(ctx.conn),
-    )
+    ) | reload_fields(reload_outcome)

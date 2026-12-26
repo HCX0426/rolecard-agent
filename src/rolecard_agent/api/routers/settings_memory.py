@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from rolecard_agent.api.auth import Actor
-from rolecard_agent.api.deps import AppContext, get_actor, get_context
+from rolecard_agent.api.deps import AppContext, get_actor, get_context, reload_fields
 from rolecard_agent.base.observability import TraceEvent
 from rolecard_agent.contracts.handwritten_models import (
     MemoryConsolidatedView,
@@ -199,9 +199,10 @@ def put_memory(
             "extract_turns": body.extract_turns,
         },
     )
-    if rebuilt:
-        ctx.rebuild_runtime()
-    return _memory_payload(ctx)
+    # 开关已经落库（`save_overrides` 内部 commit）：这一轮不重建不该被讲成保存失败 ——
+    # 用户按「失败」回滚界面，库里却是新值，两处真相互相矛盾。
+    extra = reload_fields(ctx.reload_runtime("保存记忆设置")) if rebuilt else {}
+    return _memory_payload(ctx) | extra
 
 
 class MemoryItemBody(BaseModel):
