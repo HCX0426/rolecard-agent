@@ -71,15 +71,24 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
   const [picked, setPicked] = useState<string>(""); // 选中的后端名
   const confirm = useConfirm();
 
-  const load = useCallback(async () => {
-    const [v, s] = await Promise.all([
-      api.get<ServicesView>("/api/services"),
-      api.get<ModelSettings>("/api/settings/models"),
-    ]);
-    setView(v);
-    // 候选的宇宙 = 模型页的凭据组（按供应商分组显示）。用途不在这里存第二份：
-    // 这一页写的是引用行，模型页读的是派生值。
-    setProviders(s.providers ?? []);
+  /** 读服务台账与模型凭据组。**返回是否读成功**：写操作之后要据此把"写成功、刷新失败"
+   *  分开说 —— 从前它把异常抛给调用方，于是 `await load()` 一失败就冲进保存的 catch，
+   *  把已经落库的修改报成"保存失败"。 */
+  const load = useCallback(async (): Promise<boolean> => {
+    try {
+      const [v, s] = await Promise.all([
+        api.get<ServicesView>("/api/services"),
+        api.get<ModelSettings>("/api/settings/models"),
+      ]);
+      setView(v);
+      // 候选的宇宙 = 模型页的凭据组（按供应商分组显示）。用途不在这里存第二份：
+      // 这一页写的是引用行，模型页读的是派生值。
+      setProviders(s.providers ?? []);
+      return true;
+    } catch (e) {
+      setError(`加载失败：${describeError(e)}`);
+      return false;
+    }
   }, []);
 
   /** 真实能力探测 + 刷新（「重新检测」专用；首载在下面的 effect 里走 bootProbe）。
@@ -97,22 +106,20 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
       ok = false;
       setError(`重新检测失败：${describeError(e)}（下方是上一次的检测结果）`);
     }
-    try {
-      await load();
-    } catch (e) {
+    // `load` 不再抛：失败时它自己把原因写进 error，这里只记"这一趟没全绿"。
+    if (!(await load())) {
       ok = false;
-      setError((prev) =>
-        prev ? `${prev}；刷新失败：${describeError(e)}` : `加载失败：${describeError(e)}`,
-      );
-    } finally {
-      setProbing(false);
+      // `load` 已经把"加载失败：<原因>"写进 error；探测也失败时那句在前面，
+      // 这里只在两者都在场时补一句，别让后一句盖掉前一句。
+      setError((prev) => (prev && !prev.startsWith("加载失败") ? `${prev}；刷新失败` : prev));
     }
+    setProbing(false);
     return ok;
   }, [load]);
 
   const retryLoad = useCallback(() => {
     setError("");
-    load().catch((e) => setError(`加载失败：${describeError(e)}`));
+    void load(); // 失败原因由 `load` 自己写进 error
   }, [load]);
 
   // 首探只在面板**首次可见**时才发：隐藏的页签不挂载/不激活时不发任何请求
@@ -152,8 +159,13 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
     setError("");
     try {
       await fn();
-      await load();
-      setFlash(`${okMsg}· ${new Date().toLocaleTimeString()}`);
+      // 写成功但刷新失败要分开说：冲进下面的 catch 会让人以为没存上，再存一遍。
+      const fresh = await load();
+      setFlash(
+        fresh
+          ? `${okMsg}· ${new Date().toLocaleTimeString()}`
+          : `${okMsg}，但列表没刷新出来· ${new Date().toLocaleTimeString()}`,
+      );
     } catch (e) {
       setError(`保存失败：${describeError(e)}`);
     } finally {

@@ -79,20 +79,30 @@ export function ExtensionPanel() {
   const [conn, setConn] = useState<ConnectivityResult | null>(null);
   const [connBusy, setConnBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    const v = await api.get<McpServersView>("/api/mcp/servers");
-    setServers(v.servers ?? []);
-    setEffective(v.effective_count ?? 0);
-    setLoaded(true);
+  /** 读服务器表。**返回是否读成功**：写操作之后要据此把"写成功、刷新失败"分开说 ——
+   *  从前它把异常抛给调用方，于是 `await load()` 一失败就冲进写操作的 catch，
+   *  把已经落库的保存报成"保存失败"，用户会再存一遍。 */
+  const load = useCallback(async (): Promise<boolean> => {
+    try {
+      const v = await api.get<McpServersView>("/api/mcp/servers");
+      setServers(v.servers ?? []);
+      setEffective(v.effective_count ?? 0);
+      setLoaded(true);
+      return true;
+    } catch (e) {
+      setLoadErr(`加载失败：${describeError(e)}`);
+      return false;
+    }
   }, []);
 
   useEffect(() => {
-    load().catch((e) => setLoadErr(`加载失败：${describeError(e)}`));
+    // 失败原因已由 `load` 自己写进 `loadErr`（它不再抛）。
+    void load();
   }, [load]);
 
   function retryLoad() {
     setLoadErr("");
-    load().catch((e) => setLoadErr(`加载失败：${describeError(e)}`));
+    void load(); // 失败原因由 `load` 自己写进 `loadErr`
   }
 
   function openAdd() {
@@ -133,9 +143,13 @@ export function ExtensionPanel() {
           enabled: form.enabled,
         });
       }
-      await load();
+      // 写成功但刷新失败要分开说：冲进下面的 catch 会让人以为没存上，再存一遍。
+      const fresh = await load();
       closeForm();
-      setStatus({ ok: true, msg: "已保存并热生效；正在自动测试连接…" });
+      setStatus({
+        ok: true,
+        msg: `已保存并热生效；正在自动测试连接…${fresh ? "" : "（列表没刷新出来，见上方红条）"}`,
+      });
       void test(saved); // 添加即自动测；连不上保留该行、交通灯标红
     } catch (e) {
       setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
@@ -148,7 +162,7 @@ export function ExtensionPanel() {
     setBusy(s.id);
     try {
       await api.patch(`/api/mcp/servers/${encodeURIComponent(s.id ?? "")}`, { enabled: !s.enabled });
-      await load();
+      if (!(await load())) setStatus({ ok: true, msg: "开关已切换，但列表没刷新出来（见上方红条）" });
     } catch (e) {
       setStatus({ ok: false, msg: `操作失败：${describeError(e)}` });
     } finally {
@@ -175,8 +189,11 @@ export function ExtensionPanel() {
     setBusy(s.id);
     try {
       await api.del(`/api/mcp/servers/${encodeURIComponent(s.id ?? "")}`);
-      await load();
-      setStatus({ ok: true, msg: `已移除 ${s.display_name}。` });
+      const fresh = await load();
+      setStatus({
+        ok: true,
+        msg: fresh ? `已移除 ${s.display_name}。` : `已移除 ${s.display_name}，但列表没刷新出来（见上方红条）`,
+      });
     } catch (e) {
       setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
     } finally {

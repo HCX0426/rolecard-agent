@@ -35,19 +35,23 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
   const [justAdded, setJustAdded] = useState("");
   const confirm = useConfirm();
 
-  const load = useCallback(async () => {
-    const settings = await api.get<ModelSettings>("/api/settings/models");
-    setData(settings);
-    return settings;
+  /** 读模型设置。**读成功返回 settings，失败返回 null**（并把原因写进 status）：
+   *  写操作之后要据此把"写成功、刷新失败"分开说 —— 从前它把异常抛给调用方，
+   *  于是 `await load()` 一失败就冲进写操作的 catch，把已落库的修改报成"删除失败"。 */
+  const load = useCallback(async (): Promise<ModelSettings | null> => {
+    try {
+      const settings = await api.get<ModelSettings>("/api/settings/models");
+      setData(settings);
+      return settings;
+    } catch (e) {
+      setStatus({ ok: false, msg: `加载失败：${describeError(e)}` });
+      return null;
+    }
   }, []);
 
   const reload = useCallback(async () => {
     setStatus(null);
-    try {
-      await load();
-    } catch (e) {
-      setStatus({ ok: false, msg: `加载失败：${describeError(e)}` });
-    }
+    await load(); // 失败原因由 `load` 自己写进 status
   }, [load]);
 
   useEffect(() => {
@@ -71,8 +75,14 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
     if (!ok) return;
     try {
       await api.del(`/api/settings/models/${row.name}`);
-      await load();
-      setStatus({ ok: true, msg: `已删除 ${row.name}（下一轮对话起生效）。` });
+      // 写成功但刷新失败要分开说：冲进下面的 catch 会让人以为没删掉，再删一遍。
+      const fresh = await load();
+      setStatus({
+        ok: true,
+        msg: fresh
+          ? `已删除 ${row.name}（下一轮对话起生效）。`
+          : `已删除 ${row.name}，但列表没刷新出来 —— 点「重新载入」`,
+      });
     } catch (e) {
       setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
     }
@@ -94,13 +104,14 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
       if (Object.keys(write).length > 0) {
         await api.patch(`/api/settings/models/${target.row.name}/capabilities`, write);
       }
-      await load();
+      const fresh = await load();
       setProbeFor(null);
       setStatus({
         ok: outcome.reachable,
         msg: outcome.reachable
           ? `探测完成（本次 ${outcome.calls_used} 次调用）：工具 ${tri(outcome.tools)} · 视觉 ${tri(outcome.vision)}` +
-            (outcome.detail ? ` · ${outcome.detail}` : "")
+            (outcome.detail ? ` · ${outcome.detail}` : "") +
+            (fresh ? "" : "（列表没刷新出来，点「重新载入」）")
           : `端点不通：${outcome.detail || "没有响应"}`,
       });
     } catch (e) {
@@ -185,7 +196,7 @@ export function ModelsPanel({ onOpenServices }: { onOpenServices?: () => void })
         catalog={catalog}
         onAdded={(name) => {
           setJustAdded(name);
-          load().catch((e) => setStatus({ ok: false, msg: `刷新失败：${describeError(e)}` }));
+          void load(); // 失败原因由 `load` 自己写进 status
         }}
       />
 

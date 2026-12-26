@@ -160,10 +160,12 @@ export default function RolesPage({
         report.tags_dropped && `标签 ${report.tags_dropped} 个`,
         report.alternate_greetings_dropped && `交替开场白 ${report.alternate_greetings_dropped} 条`,
       ].filter(Boolean);
-      await load();
+      const fresh = await load();
       setStatus({
         ok: true,
-        msg: `已导入「${body.role.role_id}」${dropped.length ? `（${dropped.join("；")}）` : ""}`,
+        msg: `已导入「${body.role.role_id}」${dropped.length ? `（${dropped.join("；")}）` : ""}${
+          fresh ? "" : "；列表没刷新出来 —— 点「重试」"
+        }`,
       });
     } catch (e) {
       setStatus({ ok: false, msg: `导入失败：${describeError(e)}` });
@@ -174,13 +176,17 @@ export default function RolesPage({
   }
 
 
-  async function load() {
+  /** 读角色表。**返回是否读成功**：写操作之后要据此把"写成功、刷新失败"分开说 ——
+   *  从前它自己吞掉错误只写 `rolesLoadErr`，调用方永远看不出刷新失败过。 */
+  async function load(): Promise<boolean> {
     setRolesLoading(true);
     setRolesLoadErr("");
     try {
       setRoles(await api.get<RoleCard[]>("/api/roles"));
+      return true;
     } catch (e) {
       setRolesLoadErr(describeError(e));
+      return false;
     } finally {
       setRolesLoading(false);
     }
@@ -348,6 +354,7 @@ export default function RolesPage({
       pet_pack: form.pet_pack,
     };
     try {
+      const action = editing ? "已更新" : "已创建";
       if (editing) {
         const { role_id: _omit, ...patch } = payload;
         await api.patch(`/api/roles/${form.role_id}`, patch);
@@ -357,7 +364,12 @@ export default function RolesPage({
         setStatus({ ok: true, msg: `已创建角色 ${payload.role_id}` });
       }
       setEditing(null);
-      await load();
+      // 写成功但刷新失败要分开说：冲进 catch 会让人以为没存上，再存一遍。
+      const fresh = await load();
+      if (!fresh) {
+        const who = editing ? form.role_id : payload.role_id;
+        setStatus({ ok: true, msg: `${action}角色 ${who}，但列表没刷新出来 —— 点「重试」` });
+      }
     } catch (e) {
       setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
     }
@@ -366,8 +378,11 @@ export default function RolesPage({
   async function remove(roleId: string) {
     try {
       await api.del(`/api/roles/${roleId}`);
-      setStatus({ ok: true, msg: `已删除 ${roleId}` });
-      await load();
+      const fresh = await load();
+      setStatus({
+        ok: true,
+        msg: fresh ? `已删除 ${roleId}` : `已删除 ${roleId}，但列表没刷新出来 —— 点「重试」`,
+      });
     } catch (e) {
       setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
     }

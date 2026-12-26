@@ -374,4 +374,23 @@ describe("失效模型占位：指向已不在对话清单里的模型时不能�
     expect(screen.getByRole("option", { name: "已失效：ghost-model" })).toBeTruthy();
     expect(screen.getByRole("option", { name: "live-model" })).toBeTruthy();
   });
+
+  it("删除已落库但列表没刷新：说清已删除，不许报成删除失败", async () => {
+    // 回归锁（2026-12-27）：从前 `load()` 把异常抛给调用方，刷新一失败就冲进
+    // 删除的 catch —— 用户看到"删除失败"、其实已经删了，于是再删一遍。
+    const { fireEvent } = await import("@testing-library/react");
+    render(<RolesPage />);
+    await screen.findByText("测试角色");
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/roles") throw new Error("list down");
+      if (url === "/api/tools/catalog") return { kernel: [], domains: {} };
+      if (url === "/api/settings/models") return { default: "", providers: [], fallbacks: [] };
+      if (url === "/api/knowledge/scopes") return { scopes: [] };
+      return {};
+    });
+    fireEvent.click(screen.getByText("删除"));
+    fireEvent.click(await screen.findByText("确认删除"));
+    expect(await screen.findByText(/已删除 r1，但列表没刷新出来/)).toBeTruthy();
+    expect(screen.queryByText(/^删除失败/)).toBeNull();
+  });
 });
