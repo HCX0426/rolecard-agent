@@ -22,7 +22,7 @@ contracts：只被 api 与 domains 引用，零仓内依赖
 | `rag` | 知识库：解析/OCR、切块、嵌入、检索重排、`search_knowledge` | `rag/retriever.py` 的 `KnowledgeBase` | `pytest tests/unit/test_knowledge_lifecycle.py -q` |
 | `base` | 零业务原语：路径、观测、文本、身份、审计、出站 | `base/paths.py`、`base/observability.py` | `pytest tests/unit/test_paths.py -q` |
 | `storage` | 业务表 repository：一张张具体表的 SQL 只住这里 | `storage/db.py` 的 `connect` / `bootstrap` | `pytest tests/unit/test_thread_repository.py -q` |
-| `contracts` | API 响应形状声明（生成物 + 13 个手写视图） | `contracts/response_models.py`（生成物） | `pytest tests/unit/test_response_models_fallbacks.py -q` |
+| `contracts` | API 响应形状声明（生成物 + 15 个手写视图） | `contracts/response_models.py`（生成物） | `pytest tests/unit/test_response_models_fallbacks.py -q` |
 | `config.py` | 单一 `Settings`（pydantic）+ 环境变量解析，零仓内依赖 | `config.py` 的 `Settings` | `pytest tests/unit/test_settings_runtime.py -q` |
 
 各模块的完整测试文件清单在该模块 README 的「测试」节；全量是
