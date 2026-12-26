@@ -51,6 +51,54 @@
       "上游修复版本": null,
       "理由": "同上：1.5.9 已是最新，无修复版本可升。",
       "复查": "同 PYSEC-2026-311。"
+    },
+    {
+      "id": "PYSEC-2026-4403",
+      "package": "orjson",
+      "aliases": [
+        "CVE-2026-111182",
+        "GHSA-8w9h-qcf8-jg86"
+      ],
+      "入库": "2026-12-26",
+      "上游修复版本": null,
+      "理由": "orjson 3.13.0 已是 PyPI 最新（实查 `pip index versions orjson`），OSV 给这条的 fix_versions 为空。它是 langgraph / langsmith 的传递依赖，升无可升。",
+      "复查": "orjson 发新版时重跑 `python scripts/tools/audit_deps.py`：带出 fix 版本会自己变红。"
+    },
+    {
+      "id": "PYSEC-2026-4404",
+      "package": "orjson",
+      "aliases": [
+        "CVE-2026-111186",
+        "GHSA-gxwc-9pfr-x84p"
+      ],
+      "入库": "2026-12-26",
+      "上游修复版本": null,
+      "理由": "同上：3.13.0 已是最新，无修复版本可升。",
+      "复查": "同 PYSEC-2026-4403。"
+    },
+    {
+      "id": "PYSEC-2026-4405",
+      "package": "orjson",
+      "aliases": [
+        "CVE-2026-111189",
+        "GHSA-xx49-6mph-j9xm"
+      ],
+      "入库": "2026-12-26",
+      "上游修复版本": null,
+      "理由": "同上：3.13.0 已是最新，无修复版本可升。",
+      "复查": "同 PYSEC-2026-4403。"
+    },
+    {
+      "id": "PYSEC-2026-4406",
+      "package": "orjson",
+      "aliases": [
+        "CVE-2026-120506",
+        "GHSA-x24x-6cph-g679"
+      ],
+      "入库": "2026-12-26",
+      "上游修复版本": null,
+      "理由": "同上：3.13.0 已是最新，无修复版本可升。",
+      "复查": "同 PYSEC-2026-4403。"
     }
   ]
 }
