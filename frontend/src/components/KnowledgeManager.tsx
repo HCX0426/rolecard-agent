@@ -63,6 +63,12 @@ export function KnowledgeManager() {
     try {
       const list = await api.get<KnowledgeScope[]>("/api/knowledge");
       setScopes(list);
+      // 读成功了，那条「已创建，但列表没刷新出来 —— 点「重新读取列表」」就该消失。
+      // 从前只清 loadErr：提示条上写着「点这里重试」，点完列表确实刷新了，提示却还挂着，
+      // 只有下一次写操作才会覆盖它 —— 一个不响应自身按钮的提示比不给提示更糟，
+      // 用户会以为刷新又失败了（2026-12-27 实测）。位置在 setScopes 之后、不在 try 开头：
+      // 读失败时它得留着，那正是它的用途。
+      setRefreshErr("");
       // 默认选中第一个库：以前未选库时「导入文档」可点但选完文件静默无反应。
       setImportScope((cur) => {
         if (cur && list.some((s) => s.scope === cur)) return cur;
@@ -95,7 +101,8 @@ export function KnowledgeManager() {
       await api.post<{ scope: string }>("/api/knowledge/scopes", { name });
       setNewScope("");
       say("ok", `已创建知识库 ${name} —— 在角色卡勾选作用域即可授权检索`);
-      setRefreshErr((await load()) ? "" : "已创建，但列表没刷新出来 —— 点「重新读取列表」");
+      // load() 成功时自己会清掉这条提示，所以这里只在失败时**重新写上**。
+      if (!(await load())) setRefreshErr("已创建，但列表没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
       say("error", failureStatus("创建", e));
     } finally {

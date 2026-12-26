@@ -1,1 +1,0 @@
-import{r as t,f as y,d as o}from"./index-q2PQXzGy.js";function l(r,s){const[c,a]=t.useState(!1),u=t.useCallback(async(f,i)=>{a(!0);try{return await f(),!0}catch(e){const n=i??s;return r==null||r(n?y(n,e):o(e),"warn"),!1}finally{a(!1)}},[r,s]);return{busy:c,run:u}}export{l as u};
