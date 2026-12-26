@@ -110,6 +110,10 @@ def check_module_readme_shape() -> None:
             problems.append(
                 f"{rel} 没写边界（不管：/职责边界）—— 范围蔓延总是从「反正它也能算这个」开始"
             )
+        # 引用的测试路径必须真实存在：README 里写错一个文件名，接手的人跑第一条命令就红。
+        for m in re.finditer(r"tests/[a-z_]+/test_[a-z0-9_]+\.py", text):
+            if not (ROOT / m.group()).exists():
+                problems.append(f"{rel} 引用了不存在的测试文件 {m.group()}")
     ok = not problems
     out(
         "module README shape",
