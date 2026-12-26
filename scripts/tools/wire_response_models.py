@@ -72,7 +72,15 @@ WIRING: dict[str, tuple[str, str]] = {
 #: 接线表"同集合"（锚点用例钉着），删表项会让那条锚点红；而把这行留在这儿又会让工具每次
 #: 重跑都把自动生成那份接回去（2026-11-07 实测：settings.py 里同名两个 `SettingsMemoryView`
 #: 被 ruff F811 抓到）。名单化之后，两者仍同集合，而接线这一侧不会再有第二个来源。
-HANDWRITTEN_TAKEOVER: frozenset[str] = frozenset({"/api/settings/memory"})
+#: 契约由**手写模型**接管、自动生成副本不许接线的端点。
+#:
+#: `/api/settings/memory`：生成模型丢字段语义，手写那份才是准的。
+#: `/api/roles`（2026-12-27）：返回 `list[RoleCard]` —— 手写强类型模型
+#: （`roles/models.py:112`，字段带 pattern / min_length / ge-le 约束）。自动生成的
+#: `RoleList` 是**弱类型副本**（字段全成 `str | None`，还带只存在于采样快照里的键），
+#: 接上就是响应校验失败（实测：5 条测试当场红，`datetime` 被判成"不是 string"）。
+#: 接线只会把一个更弱的形状盖在正确的上面，所以登记在这里 = "已接过，别再碰"。
+HANDWRITTEN_TAKEOVER: frozenset[str] = frozenset({"/api/settings/memory", "/api/roles"})
 
 
 def _available_models() -> set[str]:
@@ -262,8 +270,17 @@ def main() -> int:
         if not path.exists():
             print(f"⚠️ 路由文件不存在：{filename} —— 跳过")
             continue
+        before = path.read_text(encoding="utf-8")
+        # 归一化再比：`_wire_file` 用 `\n` 拼接，而仓库里有 CRLF 文件 —— 拿含 `\r`
+        # 的原文直接比，永远"不相等"，幂等性又没了。
+        before_norm = before.replace("\r\n", "\n")
         new_text, changed = _wire_file(path, entries)
-        if changed:
+        # **判"文本真的变了"而不是判 `changed`**（2026-12-27）：`changed` 数的是
+        # "扫描到几个带装饰器的端点"，装饰器早已接对时它照样非零。从前按它写盘，
+        # 于是**每次运行都重写 17 个文件** —— 而写盘用 `newline="\n"`，把原本 CRLF
+        # 的文件统一成 LF，`git status` 立刻多出十几条只有行尾不同的 diff。
+        # 一个每跑一次就弄脏半个目录的工具，会把它自己真正的改动淹掉。
+        if new_text != before_norm:
             path.write_text(new_text, encoding="utf-8", newline="\n")
             total += changed
             print(f"  {filename}: 接线 {changed} 个端点")
