@@ -27,10 +27,23 @@ from ..core import (
 from ._ast import _top_level_args
 from ._shared import _crlf_exempt_globs
 
+#: `frontend/public` 里算"文本"的扩展名。其余（图片 / 字体 / `.moc3`）是二进制，
+#: 里面偶然出现 `\r\n` 字节序列不算缺陷。
+_PUBLIC_TEXT_SUFFIXES = frozenset(
+    {".json", ".txt", ".md", ".csv", ".html", ".svg", ".xml", ".js", ".css"}
+)
+
 
 def check_line_endings() -> None:
-    """Everything under src/ tests/ scripts/ must be LF, **except** what `.gitattributes`
-    deliberately keeps as CRLF.
+    """Everything under src/ tests/ scripts/ **and frontend/public/** must be LF, **except**
+    what `.gitattributes` deliberately keeps as CRLF.
+
+    为什么 `frontend/public/` 也在分母里（2026-12-27 补）：`vite` 把 `public/` **原样字节
+    复制**进 `dist/`，不经过任何规范化。仓库里存 LF，工作区那几份一旦被写成 CRLF，每次
+    `npm run build` 之后 `dist/` 里就多出几个"已修改"、`git diff` 却是空的文件 —— 于是
+    「dist 入库同步」这道门禁在**源码一字未改**时红，红的却是换行符。实测代价：一轮夜间
+    优化里它连续造出四次假红和四次纯 chore 提交。它们原先落在扫描范围之外，所以谁也没
+    拦下来。
 
     33 files were CRLF on the first real lint run, because PowerShell's Set-Content and
     several Windows editors default to CRLF. Mixed line endings become whole-file diffs on
@@ -42,11 +55,20 @@ def check_line_endings() -> None:
     exempt = _crlf_exempt_globs()
     offenders: list[str] = []
     skipped = 0
-    for base in ("src", "tests", "scripts"):
+    # `frontend/public` 只看**文本类**扩展名：图片、字体、`.moc3` 是二进制，其中偶然出现
+    # `\r\n` 字节序列会误报（与上面 `__pycache__` 那条同一条理由）。
+    for base, suffixes in (
+        ("src", None),
+        ("tests", None),
+        ("scripts", None),
+        ("frontend/public", _PUBLIC_TEXT_SUFFIXES),
+    ):
         for path in (ROOT / base).rglob("*"):
             if "__pycache__" in path.parts:
                 continue  # 字节码是二进制：其中偶然出现 \r\n 字节序列会造成误报
             if not path.is_file():
+                continue
+            if suffixes is not None and path.suffix.lower() not in suffixes:
                 continue
             if any(fnmatch.fnmatch(path.name, glob) for glob in exempt):
                 skipped += 1
