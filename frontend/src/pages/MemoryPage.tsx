@@ -17,7 +17,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type RoleCard, type RuntimePayload, type MemoryPayload, type MemoryItem } from "../api";
 import { useConfirm } from "../hooks/useConfirm";
 import { Button, Card, Notice } from "../components/ui";
-import { describeError } from "../lib/errors";
+import { describeError, failureStatus } from "../lib/errors";
 import {
   CADENCES,
   CATEGORY_META,
@@ -131,7 +131,7 @@ export default function MemoryPage() {
   }, []);
 
   useEffect(() => {
-    loadRoles().catch((e) => setMemErr(`角色列表加载失败：${describeError(e)}`));
+    loadRoles().catch((e) => setMemErr(failureStatus("角色列表加载", e)));
     void loadMemory(memScope, memLayer);
   }, [loadRoles, loadMemory, memScope, memLayer]);
 
@@ -194,7 +194,7 @@ export default function MemoryPage() {
       setMemDraft(m.content);
       setMemMsg(m.enabled ? "已开启（此后的对话会带上记忆）" : "已关闭");
     } catch (e) {
-      setMemErr(`保存失败：${describeError(e)}`);
+      setMemErr(failureStatus("保存", e));
     }
   }
 
@@ -213,7 +213,7 @@ export default function MemoryPage() {
       setMemDraft(m.content);
       setMemMsg(memLayer ? `已保存到「${categoryLabel(memLayer)}」` : "已保存");
     } catch (e) {
-      setMemErr(`保存失败：${describeError(e)}`);
+      setMemErr(failureStatus("保存", e));
     }
   }
 
@@ -252,7 +252,7 @@ export default function MemoryPage() {
       setMemDraft(m.content);
       setMemMsg(memLayer ? `已清空「${categoryLabel(memLayer)}」` : "已清空");
     } catch (e) {
-      setMemErr(`清空失败：${describeError(e)}`);
+      setMemErr(failureStatus("清空", e));
     }
   }
 
@@ -284,7 +284,7 @@ export default function MemoryPage() {
           : "已关掉自动提取：只留对话页那个「提取精华」按钮",
       );
     } catch (e) {
-      setMemErr(`保存失败：${describeError(e)}`);
+      setMemErr(failureStatus("保存", e));
     } finally {
       setExtractBusy(false);
     }
@@ -318,7 +318,7 @@ export default function MemoryPage() {
           : p.detail || "没有需要整理的条目。",
       );
     } catch (e) {
-      setMemErr(`整理失败：${describeError(e)}`);
+      setMemErr(failureStatus("整理", e));
     } finally {
       setConsolidating(false);
     }
@@ -337,7 +337,7 @@ export default function MemoryPage() {
       setMemMsg(ok);
       return true;
     } catch (e) {
-      setMemErr(`操作失败：${describeError(e)}`);
+      setMemErr(failureStatus("操作", e));
       return false;
     } finally {
       setItemBusy(false);
@@ -509,7 +509,7 @@ export default function MemoryPage() {
       const label = categoryLabel(layer);
       setMemMsg(on ? `「${label}」现在每轮都会带上` : `「${label}」不再每轮注入`);
     } catch (e) {
-      setMemErr(`保存失败：${describeError(e)}`);
+      setMemErr(failureStatus("保存", e));
       // 保存失败要把界面**退回**真实状态 —— 留着乐观的勾选会骗人。
       loadInjectLayers().catch(() => undefined);
     }
