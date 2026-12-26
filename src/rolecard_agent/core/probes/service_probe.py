@@ -173,14 +173,19 @@ def probe_all(
             api_key=raw_key,
         )
 
-        def chat_thunk(
-            *, _provider_id: str = provider_id, _model: str = row_model, _uid: str = user_id
-        ) -> str:
-            try:
-                target = resolve_target(ms, user_id=_uid, provider_id=_provider_id, model=_model)
-            except Exception as exc:  # noqa: BLE001 - 拼不出靶子本身就是结论
-                return f"{type(exc).__name__}: {exc}"[:180]
-            ok, error = probe_chat(target)
+        # resolve_target 会读 SQLite（group_for / _provider_rows），而 storage/db.py 按线程
+        # ident 强引用连接。若放到短命 ThreadPoolExecutor 里做，每轮请求都会留下一批
+        # 已退出线程的连接永不释放。主线程先把靶子解析好（SSRF 校验也在这一步），
+        # 线程池里只跑纯网络探测 probe_chat。
+        try:
+            target = resolve_target(ms, user_id=user_id, provider_id=provider_id, model=row_model)
+        except Exception as exc:  # noqa: BLE001 - 拼不出靶子本身就是结论
+            error_text = f"{type(exc).__name__}: {exc}"[:180]
+            jobs.append(("models", name, identity, lambda _e=error_text: _e))
+            continue
+
+        def chat_thunk(*, _target: object = target) -> str:
+            ok, error = probe_chat(_target)
             return "" if ok else error
 
         jobs.append(("models", name, identity, chat_thunk))
