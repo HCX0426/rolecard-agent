@@ -333,8 +333,10 @@ export default function PetPage() {
     setLive2dFailure((prev) => (prev && prev.id !== looked.pack?.id ? null : prev));
     // 内容边界同理：它是**上一个模型**量出来的。换包（尤其 live2d → 序列帧/默认包）不清掉，
     // 命中区会继续按上一只人物的那一格收窄，用户看到的是"点她却点不动"。
-    // 这里只清 ref，不自己调 `reportHotRects`：下面那条"每次渲染后重报"的 effect 就在同一次
-    // 提交里、且声明在它之后 —— 它会按清掉之后的状态重报一遍（落回整盒 ⇒ 壳那边落回旧常数）。
+    // 这里只清 ref，不自己调 `reportHotRects`：下面那条重报的 effect 依赖 `looked.pack?.id`，
+    // 换包时它会在同一次提交里按清掉之后的状态重跑一遍（落回整盒 ⇒ 壳那边落回旧常数）。
+    // 2026-12-27：那条 effect 从前**没有依赖数组**（每渲染都跑），现在只在热区真会变的
+    // 几件东西上跑 —— 所以这句注释改成按依赖说事，不再说"每次渲染"。
     spriteContentRef.current = null;
   }, [looked.pack?.id, looked.pack?.kind]);
   const failedLive2d =
@@ -502,12 +504,24 @@ export default function PetPage() {
     };
   }, []);
 
-  // 每次渲染后重报一遍形状，再补一次给 CSS 动画落定的那帧（面板/气泡是长出来的）。
+  // 重报形状，再补一次给 CSS 动画落定的那帧（面板/气泡是长出来的）。
+  //
+  // **从前这个 effect 没有依赖数组** —— 每次渲染都跑一遍 `querySelectorAll` +
+  // `getBoundingClientRect`（3 个 DOM 节点的布局查询）再挂一个 260ms 定时器，而这一页
+  // 有 22 个 state、3 秒一拍轮询：稳态下光轮询就让它每拍重报一次热区。`reportHotRects`
+  // 自己会比对 key、值没变就不发消息，但**量布局和建定时器在比对之前就已经付掉了**。
+  //
+  // 现在只在这几件真的会改热区的事变化时才跑：展开/收起、面板位移、气泡出现、模型就绪。
+  // 函数本体仍走 ref（下面 `reportRef`），这样不必把它塞进依赖、也就不会每次渲染都变。
+  const reportRef = useRef(reportHotRects);
+  reportRef.current = reportHotRects;
   useEffect(() => {
-    reportHotRects();
-    const later = window.setTimeout(reportHotRects, 260);
+    reportRef.current();
+    const later = window.setTimeout(() => reportRef.current(), 260);
     return () => window.clearTimeout(later);
-  });
+    // `bubbleShownAt` 每次出新气泡都变（0 也是合法值，所以只当"变了"用）；
+    // `looked.pack?.id` 是"换了形象"，色片尺寸跟着变 —— 这两件都会改热区。
+  }, [expanded, panelShift, bubbleShownAt, looked.pack?.id]);
 
   /** 这次指针动作是不是落在"画了像素的地方"（色片本体，或面板/气泡那块 UI）。
    *  与 `insideUi` 的区别：`insideUi` 只认 `[data-pet-ui]`（面板、气泡），色片不在里头

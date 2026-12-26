@@ -654,6 +654,28 @@ describe("PetPage 点开面板（§7：想回话不用开控制台）", () => {
     expect(shell.petHitTest).toHaveBeenLastCalledWith(false);
   });
 
+  it("稳态轮询不许反复重报热区：effect 只挂在这些真会变的量上", async () => {
+    // 从前的 effect **没有依赖数组** —— 每次渲染都跑一遍 `querySelectorAll` +
+    // `getBoundingClientRect`，而这一页有 22 个 state、3 秒一拍轮询。`petHotRects` 自己
+    // 会比对形状、没变就不发消息，所以"发了几条"看不出问题；**量布局这件事本身**
+    // 才是每拍都白付的成本。这条用例数的是"量了几次"，不是"发了几条"。
+    const shell = withShell();
+    await mount();
+    const querySpy = vi.spyOn(document, "querySelectorAll");
+    querySpy.mockClear();
+    const before = querySpy.mock.calls.filter((c) => String(c[0]).includes(".pet-nodrag")).length;
+
+    // 轮询几拍：没有任何展开/位移/换形象/新气泡，热区形状不可能变。
+    await act(async () => {
+      vi.advanceTimersByTime(3_000 * 4);
+    });
+    const after = querySpy.mock.calls.filter((c) => String(c[0]).includes(".pet-nodrag")).length;
+    expect(after - before).toBeLessThanOrEqual(1); // 稳态下最多 0~1 次，不许"每渲染一次"
+    querySpy.mockRestore();
+    // 有壳、形状报过：别让"不重报"退化成"一次都没报"。
+    expect((shell.petHotRects as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(0);
+  });
+
   it("浏览器里直接开这一页（没有壳）：不报像素块，也不报错", async () => {
     const { container } = await mount();
     expect(() => {
