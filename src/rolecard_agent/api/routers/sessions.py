@@ -24,9 +24,17 @@ from rolecard_agent.api.deps import (
     get_thread,
 )
 from rolecard_agent.api.message_view import expand_to_turns, serialize_message
+from rolecard_agent.api.routers._turn_payload import (
+    IMAGE_B64_LIMIT as _IMAGE_B64_LIMIT,
+)
+from rolecard_agent.api.routers._turn_payload import (  # noqa: F401 - re-export 旧导入面
+    ChatMessage,
+)
+from rolecard_agent.api.routers._turn_payload import (
+    user_message as _user_message,
+)
 from rolecard_agent.base.observability import TraceEvent
 from rolecard_agent.base.scopes import UPLOAD_SCOPE
-from rolecard_agent.config import Settings
 from rolecard_agent.contracts.handwritten_models import DistillOutcomeView
 from rolecard_agent.contracts.response_models import (
     SessionContextView,
@@ -58,11 +66,6 @@ from rolecard_agent.roles.models import RoleCard
 
 router = APIRouter()
 
-# 单张图片原始上限的唯一出处是 `config.Settings.max_image_bytes`；base64 载荷按
-# 3 字节 → 4 字符放大（15MB → 20MB，整除无余），Field 的静态边界在导入期定死 ——
-# 运行时用 env 覆盖 max_image_bytes 不会改它（要动就得换模型形状，刻意省略）。
-_IMAGE_B64_LIMIT = int(Settings.model_fields["max_image_bytes"].default) * 4 // 3
-
 
 class SessionCreate(BaseModel):
     """Create-session request. Omitting `role_id` binds the default assistant."""
@@ -86,54 +89,6 @@ class SessionPatch(BaseModel):
     # 会话级对话模式：'chat' / 'agent'（显式设置）；null / 空串 = 清除，回落全局默认
     # （settings.agent_default_mode）。
     agent_mode: str | None = None
-
-
-class ChatMessage(BaseModel):
-    """One user turn. Length-capped so a pasted novel cannot become a checkpoint bomb."""
-
-    thread_id: str
-    message: str = Field(default="", max_length=8000)
-    # 多模态传图（用户 2026-09-18）：data URL（data:image/...;base64, ...）。
-    # None = 纯文本。原始上限与 OCR 同一档（config.max_image_bytes）：base64 放大 4/3
-    # 见 _IMAGE_B64_LIMIT；前端读文件前先行检查（同源现读 /api/health）。
-    # 是否真正接受取决于**当前生效后端**是否支持视觉 —— 由模型能力决定，界面按探测禁用。
-    image: str | None = Field(default=None, max_length=_IMAGE_B64_LIMIT)
-
-    @field_validator("message")
-    @classmethod
-    def _text_or_image(cls, v: str, info: ValidationInfo) -> str:
-        """至少得有一样：纯文字 or 文字+图 or 纯图。空消息没有任何文本时必须有图，
-        否则是无效轮次（防止"点发送无事发生"的静默失败）。"""
-        if v.strip():
-            return v
-        if (info.data.get("image") or "").strip():
-            return v
-        raise ValueError("message 为空且未附图片")
-
-
-def _user_message(text: str, image: str | None, *, created_at: str) -> HumanMessage:
-    """构造用户消息：纯文本 or 文本 + 图片（多模态 content 块，langchain 会按模型能力解析）。
-
-    langchain_ollama 把 `{"type": "image_url", "image_url": {"url": data_url}}` 转成
-    Ollama 的 images 数组（源码 verified）；openai 兼容路径走标准 image_url。
-    **现状**：两条路并存 ——
-    ① 调用前拦截（P1-2，2026-09-20 落地）：这一轮要送出去的内容含图片、且"该行声明
-    `supports_vision=false`"与"Ollama `/api/show` 实测 capabilities 不含 vision"**两条同时
-    成立**时，`core/nodes._reject_unsupported_vision` 直接拒，不发那次调用；
-    ② 反应式兜底仍然留着：云端行探不了视觉、探测问不到答案（老版本 Ollama / 超时）时
-    一律放行，由供应商 400 再翻成同一句可读答复（`core/turn._VISION_MISMATCH_SIGNALS`）。
-    前端仍只渲染「视觉」徽标、**发图按钮不 disabled** —— 拦与不拦的判定在后端，界面不
-    复制一份（复制就是两处事实面）。
-    """
-    if not image:
-        return HumanMessage(content=text, additional_kwargs={"created_at": created_at})
-    return HumanMessage(
-        content=[
-            {"type": "text", "text": text},
-            {"type": "image_url", "image_url": {"url": image}},
-        ],
-        additional_kwargs={"created_at": created_at, "has_image": True},
-    )
 
 
 @router.post("/api/session", status_code=201)
