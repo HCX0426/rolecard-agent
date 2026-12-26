@@ -203,15 +203,23 @@ async def test_denials_carry_json_detail_over_asgi(auth_on_env: _ClientCtx) -> N
 
 def _router_write_endpoints() -> dict[str, tuple[str, str]]:
     """每个 router 文件 → (方法, 第一个非 GET 端点)。读源码 AST 级正则即可（测试侧，
-    与生成器"不碰正则"的纪律无关 —— 那里是改写代码，这里只是读数）。"""
+    与生成器"不碰正则"的纪律无关 —— 那里是改写代码，这里只是读数）。
+
+    **递归扫子目录**（2026-12-27）：路由按职责切包后，`sessions` 从单文件变成
+    `routers/sessions/` 下的四个模块。只 `glob("*.py")` 一层的版本会把它们整个漏掉 ——
+    实测切包后这一族参数化用例从 58 条掉到 57 条，而**掉的正是新切出来的那几个写端点**：
+    "未鉴权的写碰不到 handler"这条保护对它们就静默不存在了。文件名带子目录前缀
+    （`sessions/_turn.py`）以免两个包的 `_shared.py` 撞键。
+    """
     out: dict[str, tuple[str, str]] = {}
     routers_dir = ROOT / "src" / "rolecard_agent" / "api" / "routers"
-    files = [p for p in routers_dir.glob("*.py") if p.name != "__init__.py"]
+    files = [p for p in routers_dir.rglob("*.py") if p.name != "__init__.py"]
     files.append(ROOT / "src" / "rolecard_agent" / "api" / "diagnostics.py")
     for f in sorted(files):
         text = f.read_text(encoding="utf-8")
+        key = f.relative_to(routers_dir).as_posix() if routers_dir in f.parents else f.name
         for method, path in re.findall(r'@router\.(post|put|patch|delete)\(\s*"([^"]+)"', text):
-            out[f.name] = (method.upper(), path)
+            out[key] = (method.upper(), path)
             break
     return out
 

@@ -15,7 +15,7 @@
   `core/sessions/session_service.py:30`。
 - 线程池：`api/chat.py:33`、`core/agent/nodes.py:43`、`core/ingest/upload_service.py:37`、
   `core/memory/memory_distill.py:30`、`features/channels/qq.py:53`、`features/reachout/scheduler.py:28`。
-- token 账：`core/agent/turn.py:53`、`api/chat.py:34`、`api/routers/sessions.py:48`、`features/reachout/triggers.py:31`。
+- token 账：`core/agent/turn.py:53`、`api/chat.py:34`、`api/routers/sessions/`、`features/reachout/triggers.py:31`。
 - 复读：`core/agent/nodes.py:42`（出口抹除）、`features/reachout/triggers.py:25`（记分）、
   `core/memory/memory_distill.py:29`（相似度）。
 - 周期任务：`features/reachout/scheduler.py:27` 继承 `PeriodicTask`。

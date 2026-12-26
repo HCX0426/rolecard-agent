@@ -8,7 +8,7 @@ DTO"那一格）：`deps.py` 的本职是**请求上下文与依赖注入**（`A
 动词：这里管**形状**，`deps` 管**注入**。
 
 搬家不改行为：序列化的契约由 `tests/unit/test_serialize_message.py` 整支钉着，调用方
-（`api/routers/sessions.py`）与测试只换 import 来源。
+（`api/routers/sessions/`）与测试只换 import 来源。
 """
 
 from __future__ import annotations

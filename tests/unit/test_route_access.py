@@ -31,19 +31,30 @@ def _live_routes(app: Any) -> list[tuple[str, str]]:
     """枚举运行时 (method, path)。
 
     这个版本 FastAPI 把 `include_router` 存成惰性的 `_IncludedRouter`，`app.routes` 里
-    根本没有 APIRoute —— 不递归展开就会"看到 19 条"而实际 75 条，清单检查会假绿。
+    根本没有 APIRoute —— 不展开就会"看到 19 条"而实际 75 条，清单检查会假绿。
+
+    **必须递归**（2026-12-27）：路由按职责切包后，`sessions` 这一条变成了
+    `app → sessions(router) → crud/_turn/_history/_reads`，是**两层** include。
+    只展开一层的版本会把 `/api/chat` 漏掉 —— 而它漏的方式正是"清单说降级了、
+    运行时没降级"，也就是这条判据本身要防的那种假绿。所以这里按层递归到底。
     """
     out: list[tuple[str, str]] = []
+
+    def walk(route: Any, depth: int = 0) -> None:
+        if depth > 10:  # 防环：include 图不该有环，有环就是构建错了
+            return
+        if type(route).__name__ == "_IncludedRouter":
+            for item in route.effective_candidates():
+                walk(item, depth + 1)
+            return
+        target = getattr(route, "route", route)
+        path = getattr(target, "path", None) or getattr(route, "path", "")
+        for method in sorted(getattr(target, "methods", None) or {"GET"}):
+            if method not in ("HEAD", "OPTIONS"):
+                out.append((method, path))
+
     for route in app.routes:
-        items = (
-            route.effective_candidates() if type(route).__name__ == "_IncludedRouter" else [route]
-        )
-        for item in items:
-            target = getattr(item, "route", item)
-            path = getattr(target, "path", None) or getattr(item, "path", "")
-            for method in sorted(getattr(target, "methods", None) or {"GET"}):
-                if method not in ("HEAD", "OPTIONS"):
-                    out.append((method, path))
+        walk(route)
     return out
 
 

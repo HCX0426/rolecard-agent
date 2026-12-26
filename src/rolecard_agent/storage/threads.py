@@ -1,7 +1,7 @@
 """`session_thread` 读写的**唯一 repository**（2026-10-02 轮 `R102-05` 第二步，`R102-62` 的归宿）。
 
 第一步（批 2）收的是两件公共动作：`touch_thread` 唯一出处 + 按 thread_id 级联删唯一入口。
-第二步收的是**剩下的全部写点**：从前 `api/routers/sessions.py` 里 5 处、
+第二步收的是**剩下的全部写点**：从前 `api/routers/sessions/` 里 5 处、
 `features/reachout/inbox.py` 1 处、`core/memory/memory_distill.py` 1 处、
 `roles/service.py` 1 处 —— 一层之上一把多个写入者，而这张表的形状（毫秒 `updated_at`、
 `title` 的 COALESCE 语义、`distilled_at_seq` 是游标不是计数）每一条都有它的道理。
@@ -11,7 +11,7 @@
 另外五处不动"—— `R102-42` 那一族（同一句理由散在七处、注释传到第二处就停）的正面解法。
 
 2026-10-04 service 收口把**读侧**也收进来（`thread_row` / `thread_exists` /
-`thread_display_state` / `session_list_rows`）：从前 `api/deps.py` 与 `api/routers/sessions.py`
+`thread_display_state` / `session_list_rows`）：从前 `api/deps.py` 与 `api/routers/sessions/`
 各写一份 `SELECT ... FROM session_thread`，加一列要同时记着改三处投影，而"漏了一处"的
 症状不是报错，是界面上那一格永远是 NULL。读侧归同一处 repository 之后，**列集只有一份**。
 404/归属判定仍留接入层（那是 HTTP 语义，不是这张表的事实）。
@@ -320,7 +320,7 @@ def set_current_role(conn: SqlConnection, *, thread_id: str, user_id: str, role_
 
 # ---------------------------------------------------------------- 读侧（同一处列集）
 #
-# 三个读点从前各写一份投影：`api/deps.get_thread` 取五列、`sessions.py` 的改标题回显取三列、
+# 三个读点从前各写一份投影：`api/deps.get_thread` 取五列、`sessions/` 的改标题回显取三列、
 # 主动会话探测取一列。加一列（比如 P1-9 要加的 `message_count`）就得记着改三处，
 # 而"漏了一处"不会报错 —— 症状是界面上那一格永远是 NULL。列集收在这里之后只有一份。
 

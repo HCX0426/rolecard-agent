@@ -24,7 +24,7 @@
 ## 依赖
 
 - 依赖：`base`、`storage`、`roles`、`config`。
-- 被依赖：`core/agent`（每轮注入）、`api/routers/settings_memory.py`、`api/routers/sessions.py`
+- 被依赖：`core/agent`（每轮注入）、`api/routers/settings_memory.py`、`api/routers/sessions/`
   （提取钩子）。
 
 ## 接口

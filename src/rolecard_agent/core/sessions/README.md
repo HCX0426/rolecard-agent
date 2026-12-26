@@ -15,7 +15,7 @@
 管：会话行的内核读写、agent 模式解析、把历史切成 prompt 素材。
 
 不管：
-- 会话的 HTTP 路由与 SSE → `api/routers/sessions.py`。
+- 会话的 HTTP 路由与 SSE → `api/routers/sessions/`。
 - 主动会话 id 的生成 → `core/proactive/proactive_thread.py`。
 
 ## 依赖

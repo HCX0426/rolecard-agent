@@ -1,7 +1,7 @@
 """上传 → 解析 → 建索引的整条写链（Router 长成事实 service 的收口：upload_report 搬家）。
 
 从前这段（流式落盘 + sha256 幂等 + 解析/OCR + 建索引 + intake 状态机推进 + 给模型的
-说明文案）整段长在 `api/routers/sessions.py::upload_report` 里。越层的代价不是读不出来，
+说明文案）整段长在 `api/routers/sessions/::upload_report` 里。越层的代价不是读不出来，
 是**非 HTTP 宿主复用不了**：桌宠壳传张图、`scripts/` 的真机探针要走同一条链，只能再抄
 一遍，而抄的那一份不跟着幂等与状态机一起改（本仓 `R28-14` 那一族的形状）。归属照旧三层：
 语句在 `IngestionService` / `storage`，顺序与事实（消毒、幂等、状态推进、文案）在本模块，

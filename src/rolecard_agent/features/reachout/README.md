@@ -23,7 +23,7 @@
 - 主动会话的 id / 标题 / 建行 → `core/proactive/proactive_thread.py`（内核与接入层都要用，
   留在功能包里就得让 core 反向 import 功能）；本包仍从那里 re-export，旧命名空间逐字可用。
 - 把 `(说话人, 原文)` 切成 prompt 素材的纯函数 → `core/sessions/thread_transcript.py`。
-- 对话流的检查点与 SSE → `core/agent/` 与 `api/routers/sessions.py`。
+- 对话流的检查点与 SSE → `core/agent/` 与 `api/routers/sessions/`。
 
 ## 依赖
 

@@ -6,7 +6,7 @@
 
 - 会话身份：`proactive_thread.proactive_thread_id(role_id, *, user_id)`、
   `proactive_thread_title(role_name)`、`ensure_proactive_thread(...)`。所有需要「这条主动
-  消息属于哪个会话」的地方都调它，`api/routers/sessions.py` 与 `features/reachout/inbox.py` 是主要调用方。
+  消息属于哪个会话」的地方都调它，`api/routers/sessions/` 与 `features/reachout/inbox.py` 是主要调用方。
 - 状态：`proactive_state.get_state` / `save_state` / `save_open_threads` / `record_recall_open` /
   `record_interaction`，值对象 `ProactiveState`。`features/reachout/scheduler.py`、
   `triggers.py`、`__init__.py` 用它记「上次主动开口是什么时候、开了哪些话题」。

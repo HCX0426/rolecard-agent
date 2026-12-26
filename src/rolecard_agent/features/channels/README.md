@@ -15,7 +15,7 @@
 管：外部事件的解析/鉴权、身份到会话的绑定、出站消息体的构造与投递。
 
 不管：
-- 对话流本身 → `core/agent/` 与 `api/routers/sessions.py`。
+- 对话流本身 → `core/agent/` 与 `api/routers/sessions/`。
 - 主动开口 → `features/reachout/`。
 
 ## 依赖

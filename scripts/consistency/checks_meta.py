@@ -1130,7 +1130,7 @@ def check_identity_implicit_reads_are_registered() -> None:
 def check_session_thread_write_seam() -> None:
     """`session_thread` 的写 SQL 只许住在 storage 层（`R102-05` 第二步的尺子）。
 
-    这条表从前有七个写入者：`api/routers/sessions.py`（5 处）、`core/sync.py`（2，该模块
+    这条表从前有七个写入者：`api/routers/sessions/`（5 处）、`core/sync.py`（2，该模块
     后迁 `features/`）、
     `core/reachout/inbox.py`（后迁 `features/`）、`core/memory/memory_distill.py`、
     `roles/service.py` 与已删除的 `api/routers/sync.py` 各 1 —— 而它的每一条写都有道理（毫秒

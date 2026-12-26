@@ -5,7 +5,7 @@
 ## 入口
 
 - 上传主路径：`upload_service.persist_upload(...)` 落盘，`submit_processing(...)` 交给线程池，
-  `process_upload(...)` 在池里跑完整条链；`api/routers/console.py` 与 `api/routers/sessions.py`
+  `process_upload(...)` 在池里跑完整条链；`api/routers/console.py` 与 `api/routers/sessions/`
   调的是这一组。
 - 台账状态机：`ingestion.IngestionService`（`create` / `advance` / `record_failure` / `get` /
   `find_by_hash`）。它**不解析、不建索引**，只推状态；`core/bootstrap.py` 与

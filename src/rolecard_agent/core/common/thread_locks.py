@@ -202,7 +202,7 @@ def request_stop(thread_id: str) -> None:
     """给这个会话下"停"的手势。
 
     从前它返回 `bool`（"这次是不是新增的"）并在文档里承诺"调用方据此决定要不要留痕"，
-    而两处调用方（`sessions.py:486` 与 `turn.py:305`）都把返回值丢掉 —— 一个没人兑现的
+    而两处调用方（`sessions/_shared.py` 与 `turn.py:305`）都把返回值丢掉 —— 一个没人兑现的
     承诺比没有承诺更容易骗到下一个人（R26-13）。签名照实收成 None。
     """
     if not thread_id:
