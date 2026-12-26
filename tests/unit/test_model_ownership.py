@@ -28,6 +28,7 @@ from rolecard_agent.core.model_settings import (
     ModelSettingsError,
     ModelSettingsService,
 )
+from rolecard_agent.core.model_settings.rules import ModelNotFound
 from rolecard_agent.core.probes.model_probe import resolve_target
 from rolecard_agent.storage.db import bootstrap, connect
 
@@ -171,13 +172,13 @@ def test_a_new_group_for_one_identity_does_not_reuse_anothers_key(
 def test_renaming_or_editing_a_foreign_row_is_a_404_not_an_edit(
     svc: ModelSettingsService,
 ) -> None:
-    with pytest.raises(KeyError):
+    with pytest.raises(ModelNotFound):
         svc.set_num_ctx("b-chat", 8192, user_id=A)
-    with pytest.raises(KeyError):
+    with pytest.raises(ModelNotFound):
         svc.set_sampling("b-chat", {"frequency_penalty": 0.5}, user_id=A)
-    with pytest.raises(KeyError):
+    with pytest.raises(ModelNotFound):
         svc.set_capabilities("b-chat", {"supports_vision": True}, user_id=A)
-    with pytest.raises(KeyError):
+    with pytest.raises(ModelNotFound):
         svc.remove_model("b-chat", user_id=A)
     assert svc.sampling("b-chat", user_id=B) == {
         "repeat_penalty": None,
@@ -197,7 +198,7 @@ def test_reading_back_another_identitys_sampling_is_not_a_read(
 ) -> None:
     """回显也按主人读：`sampling` 不带过滤就成了"按名猜别人的设置"。"""
     svc.set_sampling("b-chat", {"frequency_penalty": 0.7}, user_id=B)
-    with pytest.raises(KeyError):
+    with pytest.raises(ModelNotFound):
         svc.sampling("b-chat", user_id=A)
     assert svc.sampling("b-chat", user_id=B)["frequency_penalty"] == 0.7
 

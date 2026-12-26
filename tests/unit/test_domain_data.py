@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import pytest
 
-from rolecard_agent.core.domain.domain_data import DomainDataService
+from rolecard_agent.core.domain.domain_data import (
+    DomainDataService,
+    DomainRecordNotFound,
+)
 from rolecard_agent.storage.db import bootstrap, connect
 
 
@@ -94,11 +97,13 @@ def test_patch_and_delete(svc: DomainDataService) -> None:
     assert svc.list_records("finance", "u1") == []
 
 
-def test_missing_record_is_keyerror(svc: DomainDataService) -> None:
-    # 找不到 → KeyError（路由映射 404），不是 ValueError/400。
-    with pytest.raises(KeyError):
+def test_missing_record_raises_the_named_404(svc: DomainDataService) -> None:
+    # 找不到 → DomainRecordNotFound（路由族映射 404），不是 ValueError/400。
+    # 2026-12-27：从裸 `KeyError` 换成具名异常 —— 判据不变（"找不到要 404"），
+    # 变的是异常带上了领域名与 id，路由不再手拼那句通用文案。
+    with pytest.raises(DomainRecordNotFound):
         svc.patch_record("finance", "u1", "nope", {"label": "x"})
-    with pytest.raises(KeyError):
+    with pytest.raises(DomainRecordNotFound):
         svc.delete_record("finance", "u1", "nope")
 
 

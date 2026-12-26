@@ -21,6 +21,16 @@ from urllib.parse import urlparse
 from rolecard_agent.config import McpServerConfig
 from rolecard_agent.storage.db import SqlConnection
 
+
+class McpServerNotFound(Exception):
+    """按 id 找不到这条 MCP server。
+
+    为什么单独一个具名异常（2026-12-27，评审 BE-4）：从前这里抛 `KeyError(id)` ——
+    裸 id 没带任何话，路由层只好自己拼「MCP server 'x' 不存在。」，而同一句话在两个
+    端点里各写一遍。具名异常 + 抛出点写文案，路由就只剩「把族映射成状态码」这一件事。
+    """
+
+
 # id 会进工具名前缀 `{id}__`，所以禁下划线外的分隔符冲突：只允许字母数字与 -_.，
 # 且不得含 `__`（与多 server 前缀分隔符撞车）。
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -79,7 +89,7 @@ def update(
     """局部更新。`headers=None` = 保留原值（只写不回读的 round-trip）；传 dict = 整体替换。"""
     row = get(conn, id)
     if row is None:
-        raise KeyError(id)
+        raise McpServerNotFound(f"MCP server {id!r} 不存在。")
     new_url = row["url"] if url is None else url.strip()
     if url is not None:
         validate_server(id, new_url)
@@ -99,7 +109,7 @@ def update(
 
 def delete(conn: SqlConnection, id: str) -> None:
     if get(conn, id) is None:
-        raise KeyError(id)
+        raise McpServerNotFound(f"MCP server {id!r} 不存在。")
     conn.execute("DELETE FROM mcp_server WHERE id=?", (id,))
     conn.commit()
 

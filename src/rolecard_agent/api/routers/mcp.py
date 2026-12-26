@@ -100,8 +100,6 @@ def patch_mcp_server(
             headers=body.headers,
             enabled=body.enabled,
         )
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"MCP server {server_id!r} 不存在。") from None
     except ValueError as exc:
         raise value_error_to_http(exc) from exc
     ctx.audit.log(
@@ -119,10 +117,7 @@ def delete_mcp_server(
     ctx: AppContext = Depends(get_context),
     actor: Actor = Depends(get_actor),
 ) -> Response:
-    try:
-        mcp_store.delete(ctx.conn, server_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"MCP server {server_id!r} 不存在。") from None
+    mcp_store.delete(ctx.conn, server_id)
     ctx.audit.log(actor=actor.id, action="remove_mcp_server", target=f"mcp:{server_id}", detail={})
     outcome = ctx.reload_runtime("删除 MCP server")
     if not outcome.reloaded:

@@ -24,7 +24,7 @@ def test_create_get_list_delete(conn: sqlite3.Connection) -> None:
     assert [r["id"] for r in mcp_store.list_rows(conn)] == ["srv1"]
     mcp_store.delete(conn, "srv1")
     assert mcp_store.get(conn, "srv1") is None
-    with pytest.raises(KeyError):
+    with pytest.raises(mcp_store.McpServerNotFound):
         mcp_store.delete(conn, "srv1")
 
 
@@ -76,7 +76,7 @@ def test_update_roundtrip_headers_and_toggle(conn: sqlite3.Connection) -> None:
     assert mcp_store.get(conn, "s")["headers_json"] == "{}"
     # 启停 + 不存在的 id
     assert mcp_store.update(conn, "s", enabled=False)["enabled"] == 0
-    with pytest.raises(KeyError):
+    with pytest.raises(mcp_store.McpServerNotFound):
         mcp_store.update(conn, "ghost", enabled=True)
 
 

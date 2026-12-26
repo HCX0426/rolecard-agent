@@ -15,6 +15,17 @@ class ModelSettingsError(Exception):
     """A settings write that would produce an unusable configuration. Message is user-safe."""
 
 
+class ModelNotFound(ModelSettingsError):
+    """按名字找不到这个模型配置（改 num_ctx / 采样 / 能力位 / 删除 都会撞上）。
+
+    为什么挂在 `ModelSettingsError` 族下（2026-12-27，评审 BE-4）：它和"配置不合法"
+    都是**用户可读**的写入失败，但状态码不同 —— 前者 404（找不到资源），后者 400
+    （读方给的信息不合法）。挂在同一族里，`api/errors.py` 的 `_FAMILIES` 就能先声明
+    404 那一格、再落到族的 400，路由侧不再手写 `except KeyError → 404`（从前 4 处各拼
+    一遍 `f"模型 {name!r} 不存在。"`）。
+    """
+
+
 #: 用户从文档里直接抄来的「完整接口地址」尾巴。base_url 只认到 `/v1` 那一层，带上这些尾巴
 #: 会让客户端再拼一次路径（`…/v1/chat/completions/chat/completions`）。只认**精确后缀**：
 #: 不做模糊匹配，免得把 `/v1/completions-v2` 这种合法自建端点也砍掉。

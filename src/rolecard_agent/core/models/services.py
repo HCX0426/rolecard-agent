@@ -36,6 +36,25 @@ from rolecard_agent.storage.db import SqlConnection
 # ---------------------------------------------------------------- 服务类别定义
 
 
+class ServiceError(Exception):
+    """服务端点目录的异常族根。
+
+    为什么要有具名异常而不是继续抛 `KeyError`（2026-12-27，评审 BE-4）：路由侧原先有
+    五处 `except KeyError → 404` 各自手拼文案，同一件事（"这个类别/端点不存在"）在四个
+    端点里各写一遍。文案带变量（`{key}` / `{eid}`）时，手拼还容易写错 id —— 而"告诉用户
+    哪个 id 不存在"恰恰是 404 唯一有价值的信息。收到族里之后，文案只在抛出点写一次，
+    路由只负责把族映射成状态码（`api/errors.py` 的 `_FAMILIES`）。
+    """
+
+
+class ServiceCategoryNotFound(ServiceError):
+    """服务类别不在 `SERVICE_CATEGORIES` 里（`model` / `embedding` / `rerank` / `ocr` …）。"""
+
+
+class ServiceEndpointNotFound(ServiceError):
+    """某类别下没有这个端点 id。"""
+
+
 @dataclass(frozen=True, slots=True)
 class ServiceCategory:
     """一类服务（OCR / 嵌入 / 重排）：标题 + 兜底说明。候选 = 引用行 + 本地实现行。"""
@@ -70,7 +89,7 @@ def category(key: str) -> ServiceCategory:
     for c in SERVICE_CATEGORIES:
         if c.key == key:
             return c
-    raise KeyError(f"unknown service category: {key!r}")
+    raise ServiceCategoryNotFound(f"未知服务类别：{key!r}")
 
 
 # ------------------------------------------------------------- 真实能力探测的台账
@@ -370,9 +389,9 @@ class ServiceEndpointService:
 
     def _require_category(self, key: str) -> None:
         if key not in _CATEGORY_KEYS:
-            # KeyError（而不是 ValueError）：调用方据此回 404 —— "类别不存在"是找不到资源，
-            # 不是"参数格式不对"。见类 docstring 的异常语义。
-            raise KeyError(f"未知服务类别：{key!r}")
+            # 具名异常（而不是裸 KeyError）：调用方据此回 404 —— "类别不存在"是找不到
+            # 资源，不是"参数格式不对"。文案只在抛出点写一次，路由不再各拼一遍。
+            raise ServiceCategoryNotFound(f"未知服务类别：{key!r}")
 
     def _has_row(self, key: str, eid: str) -> bool:
         return (
@@ -420,7 +439,7 @@ class ServiceEndpointService:
         """
         self._require_category(key)
         if not self._has_row(key, eid):
-            raise KeyError(f"服务 {key} 下不存在端点 {eid!r}。")
+            raise ServiceEndpointNotFound(f"服务 {key} 下不存在端点 {eid!r}。")
         if enabled is not None:
             if not enabled:
                 remaining = [
@@ -453,7 +472,7 @@ class ServiceEndpointService:
             "SELECT builtin FROM service_endpoint WHERE category = ? AND id = ?", (key, eid)
         ).fetchone()
         if row is None:
-            raise KeyError(f"服务 {key} 下不存在端点 {eid!r}。")
+            raise ServiceEndpointNotFound(f"服务 {key} 下不存在端点 {eid!r}。")
         if bool(row["builtin"]):
             raise ValueError(f"端点 {eid!r} 是内置本地实现，不可删除（可停用）。")
         self._conn.execute("DELETE FROM service_endpoint WHERE category = ? AND id = ?", (key, eid))

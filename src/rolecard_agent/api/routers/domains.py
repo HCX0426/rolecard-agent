@@ -249,8 +249,6 @@ def patch_domain_record(
         row = _domain_service(ctx).patch_record(domain, ctx.current_user(), record_id, changes)
     except ValueError as exc:
         raise value_error_to_http(exc) from exc
-    except KeyError:
-        raise HTTPException(status_code=404, detail="记录不存在") from None
     ctx.audit.log(
         actor=actor.id,
         action="update_domain_record",
@@ -272,8 +270,6 @@ def delete_domain_record(
         _domain_service(ctx).delete_record(domain, ctx.current_user(), record_id)
     except ValueError as exc:
         raise value_error_to_http(exc) from exc
-    except KeyError:
-        raise HTTPException(status_code=404, detail="记录不存在") from None
     ctx.audit.log(actor=actor.id, action="delete_domain_record", target=f"{domain}/{record_id}")
 
 

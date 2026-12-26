@@ -13,6 +13,16 @@ import uuid
 
 from rolecard_agent.storage.db import SqlConnection
 
+
+class DomainRecordNotFound(Exception):
+    """按 id 找不到这条领域记录（改/删都会撞上）。
+
+    从前这里抛 `KeyError(record_id)` —— 裸 id 没带领域名，路由层只好拼一句通用的
+    「记录不存在」，用户既看不出是哪条记录、也看不出哪个领域（2026-12-27，评审 BE-4）。
+    具名异常 + 抛出点写全信息，路由只负责把族映射成 404。
+    """
+
+
 _DOMAIN_ID = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 
 _COLUMNS = "id, domain, label, value_text, value_num, unit, note, created_at"
@@ -114,7 +124,7 @@ class DomainDataService:
             (record_id, domain, user_id),
         ).fetchone()
         if row is None:
-            raise KeyError(record_id)
+            raise DomainRecordNotFound(f"「{domain}」下没有这条记录：{record_id}")
         # 纵深防御：调用方的 Pydantic 模型是 strict 的，但拼列名发生在本层 ——
         # 在这里再校验一次，调用方放宽模型时不会悄悄变成注入面（审查报告 P2）。
         for key in changes:
@@ -139,7 +149,7 @@ class DomainDataService:
             (record_id, domain, user_id),
         ).fetchone()
         if row is None:
-            raise KeyError(record_id)
+            raise DomainRecordNotFound(f"「{domain}」下没有这条记录：{record_id}")
         self._conn.execute("DELETE FROM domain_data WHERE id = ?", (record_id,))
         self._conn.commit()
 

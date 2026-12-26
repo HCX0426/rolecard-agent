@@ -8,6 +8,7 @@ from rolecard_agent.core.model_settings.migration import _dedupe, _group_id, end
 from rolecard_agent.core.model_settings.read import _ReadMixin
 from rolecard_agent.core.model_settings.rows import _OWNED_MODEL_ROWS, _opt_float
 from rolecard_agent.core.model_settings.rules import (
+    ModelNotFound,
     ModelSettingsError,
     client_style,
     is_keyless_provider,
@@ -37,7 +38,7 @@ class _WriteMixin(_ReadMixin):
             # `database is locked`（`R102-42`；领域服务里那两处早就按同一个写法收口了，
             # 漏的是这里 —— 所以本轮给它加了断言 `dangling write txn`）。
             self._conn.rollback()
-            raise KeyError(name)
+            raise ModelNotFound(f"模型 {name!r} 不存在。")
         self._conn.commit()
 
     #: 三栏惩罚的可接受区间。**故意不给"聪明"的默认值**：出厂全 NULL = 不传 = 引擎默认
@@ -67,7 +68,7 @@ class _WriteMixin(_ReadMixin):
             (name, user_id),
         ).fetchone()
         if row is None:
-            raise KeyError(name)
+            raise ModelNotFound(f"模型 {name!r} 不存在。")
         native = client_style(str(row["provider"])) == "native"
         if not native and values.get("repeat_penalty") is not None:
             raise ModelSettingsError(
@@ -101,7 +102,7 @@ class _WriteMixin(_ReadMixin):
             (name, user_id),
         ).fetchone()
         if row is None:
-            raise KeyError(name)
+            raise ModelNotFound(f"模型 {name!r} 不存在。")
         return {
             "repeat_penalty": _opt_float(row["repeat_penalty"]),
             "frequency_penalty": _opt_float(row["frequency_penalty"]),
@@ -173,7 +174,7 @@ class _WriteMixin(_ReadMixin):
         """
         row = next((r for r in self._raw_backends(user_id=user_id) if str(r["name"]) == name), None)
         if row is None:
-            raise KeyError(name)
+            raise ModelNotFound(f"模型 {name!r} 不存在。")
         gid = str(row["provider_id"])
         pool = [n for n in self._chat_ref_names(user_id=user_id) if n != name]
         self._conn.execute(
@@ -201,7 +202,7 @@ class _WriteMixin(_ReadMixin):
         ("没测过" → 界面 `?`)。把 None 当"没提交"，PATCH 就永远没法把 `✗` 改回 `?`。
         """
         if not self._has_backend(name, user_id=user_id):
-            raise KeyError(name)
+            raise ModelNotFound(f"模型 {name!r} 不存在。")
         unknown = set(capabilities) - {"supports_vision", "supports_tools"}
         if unknown:
             raise ModelSettingsError(f"未知能力位：{', '.join(sorted(unknown))}")

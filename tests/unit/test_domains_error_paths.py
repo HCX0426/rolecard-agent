@@ -65,14 +65,17 @@ def test_同一条_patch_路由上两种异常两个码(client: TestClient) -> N
 
     missing = client.patch("/api/domains/notes/records/abc", json={"note": "改一下"})
     assert missing.status_code == 404, missing.text
-    assert "记录不存在" in missing.json()["detail"], missing.text
+    # 2026-12-27：文案从通用的「记录不存在」换成带领域名与 id 的那句 ——
+    # 断言点仍是"说清是记录没了"，只是现在它把"哪个领域、哪条记录"也说了出来。
+    assert "没有这条记录" in missing.json()["detail"], missing.text
+    assert "abc" in missing.json()["detail"], missing.text
     assert nothing.status_code != missing.status_code, "两个码混成一个，这条路由就撒谎了"
 
 
 def test_删除不存在的记录是_404_不是_500(client: TestClient) -> None:
     resp = client.delete("/api/domains/notes/records/abc")
     assert resp.status_code == 404, resp.text
-    assert "记录不存在" in resp.json()["detail"], resp.text
+    assert "没有这条记录" in resp.json()["detail"], resp.text
     # 同一族的另一半：**域不在清单上**时也是 404，但话说的是"域不存在或已删除" ——
     # "域写错了"与"记录没了"仍然是两句不同的话，只是都归在 404（域不活 => 它的记录不服务）。
     bad_domain = client.delete("/api/domains/no_such_domain/records/abc")

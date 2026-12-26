@@ -15,7 +15,11 @@ from __future__ import annotations
 import pytest
 
 from rolecard_agent.core.model_settings import ModelSettingsService
-from rolecard_agent.core.models.services import ServiceEndpointService
+from rolecard_agent.core.models.services import (
+    ServiceCategoryNotFound,
+    ServiceEndpointNotFound,
+    ServiceEndpointService,
+)
 from rolecard_agent.storage.db import bootstrap, connect
 
 # 引用行解析凭据时的那个主人（M2d）= 这台实例默认那份。
@@ -195,29 +199,30 @@ def _settings_stub():
 
 
 def test_unknown_category_rejected(svc: ServiceEndpointService) -> None:
-    """未知类别抛 **KeyError**（接入层据此回 404），不是 ValueError。
+    """未知类别抛 **ServiceCategoryNotFound**（族注册成 404），不是 ValueError。
 
-    异常类型是契约的一部分：路由里 `except KeyError → 404` 与 `except ValueError → 400`
-    两条分支必须各自可达，否则 404 那条就是死代码（代码审查报告（第二轮）补服务端点
-    测试时发现它们此前永远走不到）。
+    异常类型是契约的一部分：404 与 400 两条路必须各自可达，否则 404 那条就是死代码
+    （代码审查报告（第二轮）补服务端点测试时发现它们此前永远走不到）。
+    2026-12-27：从裸 `KeyError` 换成具名异常，判据不变（"找不到资源"仍要 404），
+    只是路由侧不再手写 `except KeyError → 404` —— 族在 `api/errors.py` 里声明一次。
     """
-    with pytest.raises(KeyError, match="未知服务类别"):
+    with pytest.raises(ServiceCategoryNotFound, match="未知服务类别"):
         svc.add("teleport", ref_backend="siliconflow")
-    with pytest.raises(KeyError, match="未知服务类别"):
+    with pytest.raises(ServiceCategoryNotFound, match="未知服务类别"):
         svc.patch("teleport", "hash", enabled=True)
-    with pytest.raises(KeyError, match="未知服务类别"):
+    with pytest.raises(ServiceCategoryNotFound, match="未知服务类别"):
         svc.delete("teleport", "hash")
-    with pytest.raises(KeyError, match="未知服务类别"):
+    with pytest.raises(ServiceCategoryNotFound, match="未知服务类别"):
         svc.reorder("teleport", ["hash"])
 
 
-def test_unknown_endpoint_is_keyerror_but_rule_violations_are_valueerror(
+def test_unknown_endpoint_is_named_404_but_rule_violations_are_valueerror(
     svc: ServiceEndpointService,
 ) -> None:
     """**找不到** vs **规则不允许**：前者 404、后者 400，两者不能混。"""
-    with pytest.raises(KeyError, match="不存在端点"):
+    with pytest.raises(ServiceEndpointNotFound, match="不存在端点"):
         svc.patch("embedding", "ghost", enabled=True)
-    with pytest.raises(KeyError, match="不存在端点"):
+    with pytest.raises(ServiceEndpointNotFound, match="不存在端点"):
         svc.delete("embedding", "ghost")
     # 规则不允许 → ValueError（400）。ocr 只有 rapidocr 一行，停掉它就等于该类服务没有实现。
     with pytest.raises(ValueError, match="至少保留一个"):

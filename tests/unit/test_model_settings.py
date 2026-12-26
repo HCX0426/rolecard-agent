@@ -40,6 +40,7 @@ from rolecard_agent.core.model_settings import (
     unmanaged_backend_columns,
     validate_base_url,
 )
+from rolecard_agent.core.model_settings.rules import ModelNotFound
 from rolecard_agent.core.storage.migrations import MIGRATION_PLAN, SHAPE_TABLES
 from rolecard_agent.storage.db import bootstrap, connect, reconcile_columns
 
@@ -592,7 +593,7 @@ def test_num_ctx_roundtrip_and_validation() -> None:
     assert svc.list_backends(user_id=OWNER)[0]["num_ctx"] == 16384
     svc.set_num_ctx("a", None, user_id=OWNER)
     assert svc.list_backends(user_id=OWNER)[0]["num_ctx"] is None
-    with pytest.raises(KeyError):
+    with pytest.raises(ModelNotFound):
         svc.set_num_ctx("ghost", 4096, user_id=OWNER)
     with pytest.raises(ModelSettingsError, match="不得小于 512"):
         svc.set_num_ctx("a", 100, user_id=OWNER)

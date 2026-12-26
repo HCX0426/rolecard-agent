@@ -121,10 +121,7 @@ def patch_model_context(
     为什么不让前端走整表 PUT：那要求前端持有全部行与回退链，改一个数字却要重传整套
     配置——写放大且易把并发编辑互相覆盖。这里只改一列。名称不存在 → 404（KeyError）。
     """
-    try:
-        ctx.model_settings.set_num_ctx(name, body.num_ctx, user_id=ctx.current_user())
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"模型 {name!r} 不存在。") from None
+    ctx.model_settings.set_num_ctx(name, body.num_ctx, user_id=ctx.current_user())
     ctx.audit.log(
         actor=actor.id,
         action="update_model_context",
@@ -166,10 +163,7 @@ def patch_model_sampling(
     given = body.given()
     if not given:
         raise HTTPException(status_code=400, detail="没有要保存的内容。")
-    try:
-        stored = ctx.model_settings.set_sampling(name, given, user_id=ctx.current_user())
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"模型 {name!r} 不存在。") from None
+    stored = ctx.model_settings.set_sampling(name, given, user_id=ctx.current_user())
     # dict 不变：`dict[str, float | None]` 不是 `dict[str, object]`，交给审计要显式过一道。
     detail: dict[str, object] = dict(given)
     ctx.audit.log(actor=actor.id, action="update_model_sampling", target=name, detail=detail)
@@ -295,10 +289,7 @@ def delete_model(
 ) -> Response:
     """删一行模型。组里没别的模型时连凭据一起删；服务页引用行同步删除（2026-11-08 起，
     原为呈现「失效」不动 —— 模型页删了，服务页不许再挂「引用已失效」幽灵行）。"""
-    try:
-        ctx.model_settings.remove_model(name, user_id=ctx.current_user())
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"模型 {name!r} 不存在。") from None
+    ctx.model_settings.remove_model(name, user_id=ctx.current_user())
     ctx.audit.log(actor=actor.id, action="delete_model", target=name, detail={})
     outcome = ctx.reload_runtime("删模型")
     if not outcome.reloaded:
@@ -334,10 +325,7 @@ def patch_model_capabilities(
 ) -> object:
     """写回能力位并热重建（徽标与调用前拦截都读这一处，界面不再自己判）。"""
     given = body.model_dump(exclude_unset=True)
-    try:
-        ctx.model_settings.set_capabilities(name, given, user_id=ctx.current_user())
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"模型 {name!r} 不存在。") from None
+    ctx.model_settings.set_capabilities(name, given, user_id=ctx.current_user())
     ctx.audit.log(
         actor=actor.id,
         action="update_model_capabilities",

@@ -98,8 +98,6 @@ def add_service_endpoint(
     """新增一条引用（选择模型页已配置的后端；同类服务内一后端至多一条）。"""
     try:
         ctx.services.add(key, ref_backend=body.ref_backend)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"未知服务类别：{key}") from None
     except ValueError as exc:
         raise value_error_to_http(exc) from exc
     ctx.audit.log(
@@ -123,8 +121,6 @@ def patch_service_endpoint(
     """启停一行（引用的连接配置在模型页编辑 —— 本路由只管参与与否）。写审计；嵌入/重排热生效。"""
     try:
         ctx.services.patch(key, eid, enabled=body.enabled)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"未知服务类别：{key}") from None
     except ValueError as exc:
         raise value_error_to_http(exc) from exc
     ctx.audit.log(
@@ -147,8 +143,6 @@ def delete_service_endpoint(
     """移除一行：引用行只删引用（模型页配置不受影响）；本地实现行不可删。"""
     try:
         ctx.services.delete(key, eid)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"未知服务类别：{key}") from None
     except ValueError as exc:
         raise value_error_to_http(exc) from exc
     ctx.audit.log(
@@ -221,8 +215,6 @@ def put_service_order(
 
     try:
         ctx.services.reorder(key, body.order)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"未知服务类别：{key}") from None
     except ValueError as exc:
         raise value_error_to_http(exc) from exc
     ctx.audit.log(

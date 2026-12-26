@@ -42,10 +42,18 @@ from rolecard_agent.core.common.approvals import (
     ApprovalUnauthorised,
 )
 from rolecard_agent.core.common.thread_locks import ThreadBusy
+from rolecard_agent.core.domain.domain_data import DomainRecordNotFound
 from rolecard_agent.core.ingest.ingestion import IngestionNotFound
 from rolecard_agent.core.ingest.upload_service import UploadRejected, UploadUnreadable
 from rolecard_agent.core.model_settings import ModelSettingsError
+from rolecard_agent.core.model_settings.rules import ModelNotFound
+from rolecard_agent.core.models.services import (
+    ServiceCategoryNotFound,
+    ServiceEndpointNotFound,
+    ServiceError,
+)
 from rolecard_agent.core.plugins import PluginError, UnknownPlugin
+from rolecard_agent.core.plugins.mcp_store import McpServerNotFound
 from rolecard_agent.roles.service import (
     BuiltinRoleProtected,
     RoleAlreadyExists,
@@ -124,6 +132,15 @@ _FAMILIES: tuple[tuple[type[Exception], int, str], ...] = (
     (IngestionNotFound, 404, "摄取任务不存在"),
     (UploadRejected, 400, "超限/空文件：什么都没登记，400 让用户改一改再传"),
     (UploadUnreadable, 500, "已登记但读不出来（台账已 failed）—— 要人来看，不是用户能修的"),
+    # —— 会话外的"按 id 找不到"三族（2026-12-27，评审 BE-4 收口）——
+    # 它们从前是路由里 12 处手写的 `except KeyError → 404`，文案还各拼一遍。
+    # 现在异常带着 id 从 service 抛出来，这里只声明"该是几码"。
+    (ModelNotFound, 404, "模型配置不存在（改窗口/采样/能力位、删除都会撞上）"),
+    (ServiceCategoryNotFound, 404, "服务类别不在登记表里（model/embedding/rerank/ocr…）"),
+    (ServiceEndpointNotFound, 404, "该类别下没有这个端点 id"),
+    (ServiceError, 400, "族里其余：服务端点的语义错（读方给的信息不合法）"),
+    (McpServerNotFound, 404, "MCP server 不存在（按 id 查不到）"),
+    (DomainRecordNotFound, 404, "领域记录不存在（改/删都会撞上）"),
 )
 
 
