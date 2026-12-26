@@ -322,20 +322,20 @@ def check_update_feed() -> None:
     那类会关掉清单的开关），且 `ci.yml` 的打包臂要把它打进 artifact。
 
     2026-12-25 起发布链回来了，但**不是** 2026-12-23 删掉的那份 `release.yml`（它带子模块与
-    ghcr，本仓早就零子模块、也没有容器形态了）：tag 触发 `ci.yml` 的那一条臂，
-    `--publish always` 让 electron-builder 自己建 Release。于是这条断言也要补齐另一半 ——
+    ghcr，本仓早就零子模块、也没有容器形态了）：tag 触发 `ci.yml` 的那一条臂。打包一律
+    `--publish never`，上传由「发布到 GitHub Release」一步统一做（`gh release create` 幂等，
+    `gh release upload` 覆盖上传）。不让 electron-builder 自己 publish 是因为它的并发上传会
+    竞争建 Release（v0.7.2 就撞出过两个同 tag 的 Release）。于是这条断言也要补齐另一半 ——
     从前只钉"清单产得出来"，因为上传那一步不存在；现在钉"上传那一步真的被接上"，
     否则症状同样是静默的：清单产了、artifact 也传了，而 **Release 里没有它**，
     消费端的自动更新永远看不到新版本。
 
     第四块骨头（2026-12-25，与发布链同一轮）是 **`SHA256SUMS`**：不签名的代价由它补一半。
-    这条腿刻意比前三块钉得更紧 —— 前三块只判"字在不在"，而那一行字随便一句注释就能喂绿
-    （`check_updater_channel_feed_wiring` 收编时实测过这种假绿）。这里先用 PyYAML 把
-    ci.yml 读成 step 列表，再逐行读每个 step 的 `run` **标量**、**跳过注释行**，认三条语句：
-    `Set-Content … SHA256SUMS`（写清单）、`Get-FileHash -Algorithm SHA256`（哈希从哪来）、
-    `gh release upload … SHA256SUMS`（挂上 Release）。比全文子串强在两点：YAML 的注释
-    根本不在 `run` 标量里，`run` 标量里的 `#` 行被跳过，且语句名与参数必须同行 ——
-    第一版按全文子串判，实测"注释里提一句"就能喂绿。
+    发布链与校验和都按 PyYAML 读出的真实 `run` 代码判定：先剥掉 PowerShell 行/块注释，
+    再把引号里的文本遮掉后识别真正的命令，避免"注释或报错文案里提一句"就喂绿。打包命令必须
+    带 `--publish never` 且实际命令里不许出现 `--publish always`；tag 路径必须真实执行
+    `gh release create` 与 `gh release upload`，上传内容必须包含 `latest.yml`。校验和还另认
+    `Set-Content … SHA256SUMS`、`Get-FileHash -Algorithm SHA256` 与同一上传 step 的资产接线。
     上传那半单独一条：清单生成了却没挂上 Release，与 latest.yml 没挂上是同一种静默死法。
     """
     problems: list[str] = []
@@ -426,39 +426,30 @@ def check_update_feed() -> None:
         yml_text = read_text(yml_path, errors="strict")
         if re.search(r"(?m)^\s*differentialPackage:\s*false", yml_text):
             problems.append("electron-builder.yml 写了 differentialPackage:false，会停掉清单")
-        # electron-builder 的 releaseType 默认是 **draft**（scheme.json 的 GithubOptions 里写着
-        # "By default draft release will be created"）。draft 的 Release 对未登录访客不可见、
-        # API 列表也只在带 token 时看得到 —— 症状是 workflow 绿、上传日志全绿，而另一台机器
-        # 打开 Releases 页什么都下不到。这条路的成败就在这一行，所以钉死它。
+        # 当前打包固定 `--publish never`，这个字段不参与发布；保留它是为了将来若恢复
+        # electron-builder publisher 时不落回默认 draft（scheme.json 写明默认会建 draft）。
+        # 真正建 Release 的 `gh release create` 默认就是 published，不写 draft。
         if not re.search(r"(?m)^\s{2}releaseType:\s*release\s*$", yml_text):
             problems.append(
                 "electron-builder.yml 的 publish 段没写 `releaseType: release`："
-                "默认是 draft，Release 建了但访客看不见"
+                "若将来恢复 builder publisher，默认 draft 会让访客看不见"
             )
-    # 2026-11-04 收编（见 check_updater_channel_feed_wiring 注）：「文本出现 latest.yml」能被
-    # 注释喂绿，所以钉的是产清单那行本身。2026-12-25 起 ci.yml 是唯一发布臂，两条触发路：
-    # 推 `v*` tag（`--publish always`，建 Release 并上传）与手动 dispatch（`--publish never`，
-    # 只产 artifact）。这三行钉的正是那条 tag 路的三块骨头：
-    #   ① 触发器里有 push.tags —— 少了它，推送 tag 什么都不会发生；
-    #   ② `--publish always` —— 少了它，包只进 artifact，Release 列表永远空着；
-    #   ③ `contents: write` —— 少了它，上传死在 403 而不是"token 缺失"那种更好认的红。
-    # 三条都只判"字在不在"，但每一条单独缺都会让发布链**静默半死**，所以值得各占一行。
+    # 2026-12-25 起 ci.yml 是唯一发布臂，两条触发路都 `--publish never` 打包，tag 那条路再由
+    # 唯一的「发布到 GitHub Release」步骤建 Release 并上传。触发器、写权限仍是 workflow 级
+    # 结构；打包/上传与资产接线交给 `_release_wiring` 读真实 `run` 代码，注释无法喂绿。
     ci_text = read_text((ROOT / ".github" / "workflows" / "ci.yml"), errors="strict")
-    if "latest.yml" not in ci_text:
-        problems.append("ci.yml 缺「latest.yml」：feed 清单没人产，检查更新会静默失灵")
     if not re.search(r"(?m)^\s+push:\s*$", ci_text) or not re.search(
         r"(?m)^\s+-\s*['\"]?v\*", ci_text
     ):
         problems.append("ci.yml 的 on: 里没有 push.tags v*：推 tag 不触发打包，Release 永远空着")
-    if "--publish always" not in ci_text:
-        problems.append("ci.yml 没有 `--publish always`：包只进 artifact，Release 列表不增")
     if not re.search(r"(?m)^permissions:\s*\n(?:\s*#.*\n)*\s+contents:\s*write\s*$", ci_text):
         problems.append("ci.yml 缺 `permissions: contents: write`：建 Release 缺了死在 403")
+    problems.extend(_release_wiring(ci_text))
 
-    # ④ `SHA256SUMS` 那条腿：按 YAML 结构读 step、再按行判语句，不按全文子串判
+    # ④ `SHA256SUMS` 那条腿：按 YAML 结构读 step、再按真实代码判语句，不按全文子串判
     # （理由见 docstring 末段）。读不动 ci.yml 就等于这条腿没在量东西，所以解析失败直接红
     # （与 `_imported_modules` 里"解析失败不许静默返回 []"同一条纪律）。
-    sums = _sha256sums_wiring()
+    sums = _sha256sums_wiring(ci_text)
     problems.extend(sums)
 
     # 壳的依赖：electron-updater 必须在 shell/package.json 的 dependencies（不是 devDependencies
@@ -507,22 +498,307 @@ def _ci_steps(ci_text: str) -> list[dict]:
     return steps
 
 
-def _sha256sums_wiring() -> list[str]:
-    """`SHA256SUMS` 的两条腿（生成 / 挂 Release）是否真在 ci.yml 的 step 里。
+def _strip_powershell_comments(text: str) -> str:
+    """剥掉 PowerShell 行注释与块注释，引号内的 `#` / `<#` 不当注释。
 
-    判据形状：按行读每个 step 的 `run`，**跳过注释行**（`#` 开头），认三条语句：
-      1. `Set-Content … SHA256SUMS`（写清单）；
-      2. `Get-FileHash … -Algorithm SHA256`（哈希从哪来 —— 写死一个假串也该红）；
-      3. `gh release upload … SHA256SUMS`（挂上 Release）。
-    三条都只认"语句里有这个调用 + 这个字面量"，但**行级**比全文级强得多：注释行被跳过、
-    语句名与参数必须同行，所以"注释里提一句"喂不绿（第一版按全文子串判，实测能喂绿）。
+    保持原文长度与换行位置不变：后面用同一偏移量从「脱注释正文」取路径字面量、从
+    「遮蔽字符串后的骨架」识别命令，两份切片不会错位。
     """
+    chars = list(text)
+    i = 0
+    quote: str | None = None
+    in_block = False
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_block:
+            if ch == "#" and i + 1 < n and text[i + 1] == ">":
+                chars[i] = chars[i + 1] = " "
+                i += 2
+                in_block = False
+            else:
+                if ch not in "\r\n":
+                    chars[i] = " "
+                i += 1
+            continue
+        if quote == "'":
+            if ch == "'":
+                if i + 1 < n and text[i + 1] == "'":
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "`" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                if i + 1 < n and text[i + 1] == '"':
+                    i += 2
+                    continue
+                quote = None
+            i += 1
+            continue
+        if ch == "`" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "<" and i + 1 < n and text[i + 1] == "#":
+            chars[i] = chars[i + 1] = " "
+            i += 2
+            in_block = True
+            continue
+        if ch == "#":
+            while i < n and text[i] not in "\r\n":
+                chars[i] = " "
+                i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+        i += 1
+    return "".join(chars)
+
+
+def _mask_powershell_strings(text: str) -> str:
+    """把 PowerShell 引号字符串遮成空格（保留长度和换行），只留代码骨架。"""
+    chars = list(text)
+    i = 0
+    quote: str | None = None
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote is None:
+            if ch == "`" and i + 1 < n:
+                i += 2
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+                chars[i] = " "
+            i += 1
+            continue
+        if ch not in "\r\n":
+            chars[i] = " "
+        if ch == "`" and i + 1 < n:
+            if text[i + 1] not in "\r\n":
+                chars[i + 1] = " "
+            i += 2
+            continue
+        if ch == quote:
+            if i + 1 < n and text[i + 1] == quote:
+                if text[i + 1] not in "\r\n":
+                    chars[i + 1] = " "
+                i += 2
+                continue
+            quote = None
+        i += 1
+    return "".join(chars)
+
+
+def _powershell_command_segments(cleaned: str) -> list[tuple[str, str, int]]:
+    """按语句/管道边界切 `run`，返回 `(正文, 遮蔽字符串后的骨架, 起始偏移)`。
+
+    反引号续行（含 `npm run package` 与 `gh release upload` 的常见多行写法）不切；
+    引号里的分隔符也被遮罩，不会把 `throw "a; b"` 切出一段伪命令。
+    """
+    masked = _mask_powershell_strings(cleaned)
+    segments: list[tuple[str, str, int]] = []
+    start = 0
+    i = 0
+    n = len(masked)
+
+    def emit(end: int) -> None:
+        skeleton = masked[start:end]
+        if skeleton.strip():
+            segments.append((cleaned[start:end], skeleton, start))
+
+    while i < n:
+        ch = masked[i]
+        cut = 0
+        if ch in "\r\n":
+            newline_end = i + (2 if ch == "\r" and i + 1 < n and masked[i + 1] == "\n" else 1)
+            prev = i - 1
+            while prev >= start and masked[prev] in " \t":
+                prev -= 1
+            if prev >= start and masked[prev] == "`":
+                i = newline_end
+                continue
+            cut = newline_end - i
+        elif ch in ";{}":
+            cut = 1
+        elif ch == "|":
+            cut = 2 if i + 1 < n and masked[i + 1] == "|" else 1
+        elif ch == "&" and i + 1 < n and masked[i + 1] == "&":
+            cut = 2
+        if cut:
+            emit(i)
+            i += cut
+            start = i
+        else:
+            i += 1
+    emit(n)
+    return segments
+
+
+def _powershell_expression_end(masked: str, start: int) -> int:
+    """从赋值等号后找表达式结尾；括号内的换行不算结束。"""
+    depth = 0
+    i = start
+    while i < len(masked):
+        ch = masked[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth:
+            depth -= 1
+        if depth == 0 and ch == ";":
+            return i
+        if depth == 0 and ch in "\r\n":
+            width = 2 if ch == "\r" and i + 1 < len(masked) and masked[i + 1] == "\n" else 1
+            prev = i - 1
+            while prev >= start and masked[prev] in " \t":
+                prev -= 1
+            if prev >= start and masked[prev] == "`":
+                i += width
+                continue
+            return i
+        i += 1
+    return len(masked)
+
+
+def _powershell_assignments(
+    cleaned: str,
+) -> dict[str, list[tuple[int, str, str]]]:
+    """收集 `$var = …` / `$var += …`，供 `gh release upload … @assets` 反查资产列表。"""
+    masked = _mask_powershell_strings(cleaned)
+    found: dict[str, list[tuple[int, str, str]]] = {}
+    for match in re.finditer(r"(?<![$\w])\$([A-Za-z_][\w:]*)\s*(\+=|=)(?!=)", masked):
+        end = _powershell_expression_end(masked, match.end())
+        name = match.group(1).casefold()
+        found.setdefault(name, []).append(
+            (match.start(), cleaned[match.end() : end].strip(), masked[match.end() : end])
+        )
+    return found
+
+
+def _command_probe(full: str, skeleton: str) -> tuple[str, str]:
+    """去掉行首赋值与调用符 `&`，让 `$r = gh …` / `& npm …` 也能认出命令头。"""
+    prefix = re.match(r"^\s*(?:\$[A-Za-z_][\w:]*\s*(?:\+=|=)\s*)?(?:&\s*)?", skeleton)
+    offset = prefix.end() if prefix else 0
+    return full[offset:], skeleton[offset:]
+
+
+_PACKAGE_COMMAND = re.compile(
+    r"^(?:(?:npm|pnpm|yarn)(?:\.cmd)?\s+(?:run\s+)?package"
+    r"|(?:npx(?:\s+(?:--yes|-y))?|pnpm\s+exec|yarn\s+dlx)\s+electron-builder(?:\.cmd)?"
+    r"|(?:[^\s]*[\\/])?electron-builder(?:\.cmd)?)(?=\s|$)",
+    re.IGNORECASE,
+)
+_GH_RELEASE_COMMAND = re.compile(r"^gh(?:\.exe)?\s+release\s+(create|upload)\b", re.IGNORECASE)
+_PUBLISH_NEVER = re.compile(r"(?i)(?:^|\s)--publish(?:=|\s+)[\"']?never(?=[\"'\s]|$)")
+_PUBLISH_ALWAYS = re.compile(r"(?i)(?:^|\s)--publish(?:=|\s+)[\"']?always(?=[\"'\s]|$)")
+_VARIABLE_REF = re.compile(r"[@$]([A-Za-z_][\w:]*)")
+
+
+def _uploaded_assets(
+    full: str,
+    skeleton: str,
+    assignments: dict[str, list[tuple[int, str, str]]],
+    command_start: int,
+) -> tuple[bool, bool]:
+    """返回一次 upload 的 `(带 latest.yml, 带 SHA256SUMS)`，支持 `@assets` 间接引用。"""
+    latest = "latest.yml" in full.casefold()
+    sums = "sha256sums" in full.casefold()
+    pending = {name.casefold() for name in _VARIABLE_REF.findall(skeleton)}
+    seen: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for position, expression, expression_skeleton in assignments.get(name, []):
+            if position >= command_start:
+                continue
+            lower = expression.casefold()
+            latest = latest or "latest.yml" in lower
+            sums = sums or "sha256sums" in lower
+            pending.update(ref.casefold() for ref in _VARIABLE_REF.findall(expression_skeleton))
+    return latest, sums
+
+
+def _release_wiring(ci_text: str) -> list[str]:
+    """按真实 `run` 代码核对打包固定 `--publish never`，且上传只走 gh release。"""
+    try:
+        steps = _ci_steps(ci_text)
+    except Exception as exc:  # noqa: BLE001 —— 读不动就是红，不许静默绿
+        return [f"ci.yml 解析失败：{exc}（发布链接线没法判）"]
+    if not steps:
+        return ["ci.yml 里一个 step 都没读到（发布链接线在空转）"]
+
+    packages: list[str] = []
+    has_create = False
+    has_upload = False
+    upload_has_latest = False
+    for step in steps:
+        script = step.get("run")
+        if not isinstance(script, str):
+            continue
+        cleaned = _strip_powershell_comments(script)
+        assignments = _powershell_assignments(cleaned)
+        for full, skeleton, start in _powershell_command_segments(cleaned):
+            probe_full, probe_skeleton = _command_probe(full, skeleton)
+            if _PACKAGE_COMMAND.match(probe_skeleton):
+                packages.append(probe_full.strip())
+            gh = _GH_RELEASE_COMMAND.match(probe_skeleton)
+            if not gh:
+                continue
+            if gh.group(1).casefold() == "create":
+                has_create = True
+            else:
+                has_upload = True
+                latest, _ = _uploaded_assets(probe_full, probe_skeleton, assignments, start)
+                upload_has_latest = upload_has_latest or latest
+
+    problems: list[str] = []
+    if not packages:
+        problems.append(
+            "ci.yml 没有真实执行打包命令（`npm run package` / `electron-builder`）："
+            "Release 永远没有安装包"
+        )
+    else:
+        always = [cmd for cmd in packages if _PUBLISH_ALWAYS.search(cmd)]
+        missing_never = [cmd for cmd in packages if not _PUBLISH_NEVER.search(cmd)]
+        if always:
+            problems.append(
+                "ci.yml 的真实打包命令仍带 `--publish always`："
+                "上传必须只走 `gh release create/upload`"
+            )
+        elif missing_never:
+            problems.append(
+                "ci.yml 的打包命令没带 `--publish never`："
+                "electron-builder 可能自行发布并并发建重复 Release"
+            )
+    if not has_create:
+        problems.append("ci.yml 没有真实执行 `gh release create`：tag 推送不会建 Release")
+    if not has_upload:
+        problems.append(
+            "ci.yml 没有真实执行 `gh release upload`：安装包与 `latest.yml` 没上传到 Release"
+        )
+    elif not upload_has_latest:
+        problems.append(
+            "ci.yml 的 `gh release upload` 没接上 `latest.yml`：自动更新 feed 不在 Release 里"
+        )
+    return problems
+
+
+def _sha256sums_wiring(ci_text: str | None = None) -> list[str]:
+    """`SHA256SUMS` 的生成、哈希来源与 Release 接线是否真在 ci.yml 的 run 代码里。"""
     problems: list[str] = []
     ci_path = ROOT / ".github" / "workflows" / "ci.yml"
-    if not ci_path.exists():
-        return [f"{ci_path.relative_to(ROOT).as_posix()} 不见了（这条尺子的输入丢了）"]
+    if ci_text is None:
+        if not ci_path.exists():
+            return [f"{ci_path.relative_to(ROOT).as_posix()} 不见了（这条尺子的输入丢了）"]
+        ci_text = read_text(ci_path, errors="strict")
     try:
-        steps = _ci_steps(read_text(ci_path, errors="strict"))
+        steps = _ci_steps(ci_text)
     except Exception as exc:  # noqa: BLE001 —— 读不动就是红，不许静默绿
         return [f"ci.yml 解析失败：{exc}（SHA256SUMS 那条腿没法判）"]
     if not steps:
@@ -533,16 +809,22 @@ def _sha256sums_wiring() -> list[str]:
         script = step.get("run")
         if not isinstance(script, str):
             continue
-        for line in script.splitlines():
-            code = line.strip()
-            if not code or code.startswith("#"):
-                continue
-            if "Set-Content" in code and "SHA256SUMS" in code:
+        cleaned = _strip_powershell_comments(script)
+        assignments = _powershell_assignments(cleaned)
+        for full, skeleton, start in _powershell_command_segments(cleaned):
+            probe_full, probe_skeleton = _command_probe(full, skeleton)
+            if re.match(r"^Set-Content\b", probe_skeleton, re.IGNORECASE) and (
+                "sha256sums" in probe_full.casefold()
+            ):
                 gen = True
-            if "Get-FileHash" in code and re.search(r"-Algorithm\s+SHA256\b", code):
+            if re.search(r"\bGet-FileHash\b", probe_skeleton, re.IGNORECASE) and re.search(
+                r"(?i)-Algorithm\s+[\"']?SHA256\b", probe_full
+            ):
                 hash_ok = True
-            if re.search(r"\bgh\s+release\s+upload\b", code) and "SHA256SUMS" in code:
-                up = True
+            gh = _GH_RELEASE_COMMAND.match(probe_skeleton)
+            if gh and gh.group(1).casefold() == "upload":
+                _, has_sums = _uploaded_assets(probe_full, probe_skeleton, assignments, start)
+                up = up or has_sums
 
     if not gen:
         problems.append(
@@ -828,7 +1110,7 @@ def check_session_thread_write_seam() -> None:
     这条表从前有七个写入者：`api/routers/sessions.py`（5 处）、`core/sync.py`（2，该模块
     后迁 `features/`）、
     `core/reachout/inbox.py`（后迁 `features/`）、`core/memory/memory_distill.py`、
-    `roles/service.py`、`api/routers/sync.py` 各 1 —— 而它的每一条写都有道理（毫秒
+    `roles/service.py` 与已删除的 `api/routers/sync.py` 各 1 —— 而它的每一条写都有道理（毫秒
     `updated_at` 是为了侧栏同秒能分先后、`title` 的 `COALESCE` 是"只兜第一次"、
     `distilled_at_seq` 是游标不是计数）。
     道理散在七处，就等于哪一处都没有：`R102-62` 抄 7 遍的那条 SQL 是同一件事。

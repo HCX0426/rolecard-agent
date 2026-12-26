@@ -3,15 +3,16 @@ name: 打包臂（Windows 安装包；推 v* tag 发 GitHub Release，手动触�
 # 本仓定位：单机自用、不上公网、每台机器装一份、无容器。CI 只有**一条臂** —— 在干净的
 # Windows runner 上从零装依赖、打包、核对产物。触发两条路，产物去向不同：
 #
-# - **推 `v*` tag**（2026-12-25 起）：`--publish always` 让 electron-builder 建 Release，把
-#   安装包（名字形如 `rolecard-agent-0.7.1-x64.exe`，版本取自 `shell/package.json`）与
-#   `latest.yml` 传上去。这就是「从 GitHub Release 下载安装包、分发到几台机器」的那条路；
-#   壳的自动更新读同一份 `latest.yml`，因此它也跟着活了。
-#   **注意 tag 必须是新的**：`v0.7.0` / `v0.7.1` 早已在远端（发版链断掉之前打的），
-#   `git push origin v0.7.1` 是"Everything up-to-date"、不会触发 workflow。第一次走这条路
-#   要先跑 `scripts/tools/bump_version.py` 升到 0.7.2（或更高）再推新 tag。
-# - **手动 dispatch**（`build_windows=true`）：`--publish never`，只产 artifact —— 试打不污染
-#   Release 列表。两条路都保留 `upload-artifact` 兜底（Release 传失败也能从 artifact 拿包）。
+# - **推 `v*` tag**（2026-12-25 起）：打包一律 `--publish never`，再由「发布到 GitHub Release」
+#   一步统一建 Release，上传安装包（名字形如 `rolecard-agent-0.7.2-x64.exe`，版本取自
+#   `shell/package.json`）、`latest.yml`、`.blockmap` 与 `SHA256SUMS`。这就是「从 GitHub
+#   Release 下载安装包、分发到几台机器」的那条路；壳的自动更新读同一份 `latest.yml`。
+#   不让 electron-builder 自己 publish：它并发上传时会竞争建 Release，v0.7.2 就撞出过两个
+#   同 tag 的 Release（一个只有 blockmap）。上传只走一处，资产与校验清单才同源。
+#   **注意 tag 必须是新的**：已存在的 tag 重推不会触发 workflow；重发同一版本要删远端 tag
+#   重打，或先跑 `scripts/tools/bump_version.py` 升版本。
+# - **手动 dispatch**（`build_windows=true`）：同样 `--publish never`，只产 artifact —— 试打
+#   不污染 Release 列表。两条路都保留 `upload-artifact` 兜底。
 #
 # 为什么没有恢复 0eb46f6b 删掉的那份 `release.yml`（342 行）：它带子模块与 ghcr 镜像，而本仓
 # 早就**零子模块**（见下）、容器也随公网形态退役。今天需要的只有「打一个 Windows 包、传上
@@ -50,7 +51,7 @@ on:
       - "v*"
   # 手动点按钮试打一发：只产 artifact，不建 Release（理由见上）。
   # 普通 push / PR / schedule 都不触发：那几条臂今天全是 skipped 或恒红，而它们的判据在
-  # 本地 `--full` 里一格不少。paths-ignore / concurrency 随 push 一起删。
+  # 本地 `--full` 里一格不少。paths-ignore 随 push 一起删。
   workflow_dispatch:
     inputs:
       build_windows:
@@ -58,9 +59,14 @@ on:
         type: boolean
         default: true
 
+# 同一 ref 的发布串行：连点两次或重跑时，后一个排队而不是与前一个并发建 Release。
+concurrency:
+  group: rolecard-release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   # 建 Release 与上传资产要写权限。仓默认是 read（公开仓的 fork PR 拿不到写），所以这一行
-  # 不是可选的：少了它，`--publish always` 死在 403，而不是"token 缺失"那种更好认的报错。
+  # 不是可选的：少了它，`gh release create/upload` 死在 403。
   contents: write
 
 env:
@@ -218,32 +224,15 @@ jobs:
         # 两条命令之间**逐条查退出码**（pwsh 里 `a; b` 只认最后一条的返回码，于是 `npm ci`
         # 失败被后面那条盖掉，报出来是"electron-builder 找不到目录"这种指错地方的红）。
         #
-        # `--publish` 按触发走，**一种机制两档用法**（不另写 `gh release create` —— 两套上传
-        # 就是同一件事的两个家，迟早一边忘了改）：
-        #   tag push   → `always`：electron-builder 按 `electron-builder.yml` 的 publish 段
-        #                （provider: github, owner/repo）建 Release 并上传 exe + latest.yml
-        #                + blockmap。tag 名由它自己拼（`v` 前缀 + `shell/package.json` 的
-        #                version），不是读 `github.ref_name` —— 版本闸那一步就是为这个而设。
-        #                Release 类型由 yml 里的 `releaseType: release` 决定（默认是 draft，
-        #                draft 对未登录访客不可见，等于没发），别在这里另加 `--config.*`。
-        #   dispatch   → `never`：试打不污染 Release 列表。
-        # `GH_TOKEN` 只在 always 那条路上需要（publish 段一在，electron-builder 就会去拿
-        # token；缺了它死法明确：`GitHubPublisher: token is not set`）。用 `secrets.GITHUB_TOKEN`
-        # 就够：它由 Actions 自动注入、作用域是本仓、job 一结束就失效，**不需要建任何 secret**。
-        # 不按触发条件设成空串：`publish=never` 那条路根本不碰 publisher，多一个条件表达式
-        # 只会多一处要跟着 `if:` 一起改的地方。
-        # 读 PublishManager.js 核实过 never 不砍清单：latest.yml 与包内 app-update.yml 的产出
-        # 都不看 isPublish，只看 publish 配置在不在。
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # 打包一律 `--publish never`：electron-builder 只负责产出安装包/`latest.yml`/`.blockmap`。
+        # 不再用 `--publish always` —— electron-builder 的 GitHub publisher 并发上传时会竞争建
+        # Release，v0.7.2 就出现过一个 tag 两个 Release（一个只有 blockmap）。上传统一交给后面的
+        # 「发布到 GitHub Release」一步，上传只留一处。读 PublishManager.js 核实过：never 不砍
+        # 清单，latest.yml 与包内 app-update.yml 的产出只看 publish 配置在不在。
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { throw "npm ci 失败（exit=$LASTEXITCODE）—— 后面那步不该跑" }
-          if ("${{ github.event_name }}" -eq "push") {
-            npm run package -- --publish always
-          } else {
-            npm run package -- --publish never
-          }
+          npm run package -- --publish never
           if ($LASTEXITCODE -ne 0) { throw "electron-builder 失败（exit=$LASTEXITCODE）" }
 
       - name: 生成 SHA256SUMS（发布资产的校验和清单）
@@ -251,24 +240,23 @@ jobs:
         # "下下来的文件就是那次构建的那个字节"这件事只要一行哈希。取 magpie 的发布做法，
         # 只取这一条。
         #
-        # 算的是 `shell/release` 下的**每个文件**（安装包、latest.yml、blockmap、yml），不是
-        # 挑几个 —— 清单要能回答"你手上这份对不对"，而消费端手里拿着哪个就得能验哪个。
+        # 算的是 `shell/release` 下**真正上传的资产**（安装包、latest.yml、blockmap）：排除
+        # electron-builder 的调试产物 builder-debug.yml 与清单自身 —— 清单只列 Release 里
+        # 下得到的文件，列了没上传的文件等于让消费端验一个不存在的东西。
         # 形状照 sha256sum 的 `%HASH%  %NAME%`（两个空格：sha256sum 的单空格是文本模式标记，
         # 消费端 `sha256sum -c` 若只认那份文件，这里就必须与它逐字节同形）。
         #
         # `-Encoding utf8NoBOM` 不是口味：PS 5.1 的 `utf8` 带 BOM，sha256sum 读到行首那三个
         # 字节会认不出文件名。`$_.Name` 而不是 FullName：清单里写相对名，验的人 `cd` 进去再跑。
         #
-        # 这**不是第二套发布机制**：electron-builder 的 `--publish always` 已经建好 Release 并
-        # 传了包与 latest.yml，这里只在 tag 存在之后**补挂一个资产**（`--clobber`：同一 tag 的
-        # 工作流重跑时覆盖同名资产，不让第二次上传死在"asset already exists"）。dispatch 那条
-        # 路没有 tag、也不建 Release，整步跳过，只靠 artifact 兜底（下面 artifact 的 path 里
-        # 带着这份清单）。
+        # 这里只算文件不上传：upload 统一在下一步「发布到 GitHub Release」做（唯一上传入口）。
+        # dispatch 那条路没有 tag、也不建 Release，整步跳过，只靠 artifact 兜底（下面 artifact
+        # 的 path 里带着这份清单）。
         if: ${{ github.event_name == 'push' }}
         shell: pwsh
         run: |
           $dir = "shell/release"
-          $files = @(Get-ChildItem $dir -File | Sort-Object Name)
+          $files = @(Get-ChildItem $dir -File | Where-Object { $_.Name -ne "builder-debug.yml" -and $_.Name -ne "SHA256SUMS" } | Sort-Object Name)
           if ($files.Count -eq 0) { throw "$dir 里一个文件都没有 —— 上一步的产物呢" }
           $lines = foreach ($f in $files) {
             $hash = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -286,19 +274,36 @@ jobs:
           }
           Write-Host "SHA256SUMS 自校验通过"
 
-      - name: 上传 SHA256SUMS 到 Release（补挂，不另建 Release）
-        # tag 已由 electron-builder 建好（上一步 `--publish always`），这里只把清单挂上去。
-        # tag 名从 `github.ref_name` 来，不另拼 `v` 前缀 —— 与 Release 自己那条 `v${version}`
-        # 同形是**版本闸**保证的（tag 去 `v` 必须等于 shell/package.json 的 version），不在这里
-        # 造第三个版本来源。`GH_TOKEN` 与打包那一步同一个注入（`contents: write` 也同一行管着）。
+      - name: 发布到 GitHub Release（唯一上传入口）
+        # electron-builder 只负责把包打出来（`--publish never`），上传集中在这一步：先确保
+        # Release 存在（重跑同一 tag 时复用，不新建第二个），再把 4 个资产一次性挂上去
+        # （`--clobber` 覆盖同名资产，重跑不死在"asset already exists"）。Release 说明取自
+        # annotated tag 的描述（`--notes-from-tag`）。tag 名从 `github.ref_name` 来，与版本闸
+        # 保证的同形关系一致，不另造版本来源。
         if: ${{ github.event_name == 'push' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "${{ github.ref_name }}" "shell/release/SHA256SUMS" --clobber
-          if ($LASTEXITCODE -ne 0) { throw "SHA256SUMS 上传失败（exit=$LASTEXITCODE）：Release 里没有校验和清单" }
-          Write-Host "SHA256SUMS 已挂到 ${{ github.ref_name }}"
+          $tag = "${{ github.ref_name }}"
+          # 用列表接口查（永远 200），避免 `gh release view` 404 的非零退出码在 stop 模式下
+          # 直接炸掉脚本。
+          $existing = gh api "repos/${{ github.repository }}/releases?per_page=100" --jq ".[] | select(.tag_name == `"$tag`") | .id"
+          if ($LASTEXITCODE -ne 0) { throw "查询 Release 失败（exit=$LASTEXITCODE）" }
+          if (-not $existing) {
+            gh release create $tag --title "rolecard-agent $tag" --notes-from-tag --verify-tag
+            if ($LASTEXITCODE -ne 0) { throw "Release $tag 创建失败（exit=$LASTEXITCODE）" }
+            Write-Host "已创建 Release $tag"
+          } else {
+            Write-Host "Release $tag 已存在（id=$existing），复用并覆盖上传"
+          }
+          $assets = @(
+            "shell/release/latest.yml",
+            "shell/release/SHA256SUMS"
+          ) + @(Get-ChildItem "shell/release/rolecard-agent-*-x64.exe" -File | ForEach-Object { $_.FullName }) + @(Get-ChildItem "shell/release/rolecard-agent-*-x64.exe.blockmap" -File | ForEach-Object { $_.FullName })
+          gh release upload $tag @assets --clobber
+          if ($LASTEXITCODE -ne 0) { throw "资产上传失败（exit=$LASTEXITCODE）" }
+          Write-Host "已上传 $($assets.Count) 个资产到 $tag：$($assets -join ', ')"
 
       - name: 产物核对并上传
         shell: pwsh
