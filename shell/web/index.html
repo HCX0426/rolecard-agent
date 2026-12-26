@@ -126,6 +126,8 @@
         while (Date.now() < deadline) {
           // 探活由主进程做（着陆页是 file:// 页面，自己跨源 fetch 只会拿到恒假的结果）。
           if (await shell.backendReachable()) {
+            // 地址以探活通过这一刻为准，不用户口缓存的旧值：端口可能刚被重新定过。
+            base = await shell.backendUrl();
             line.textContent = PET ? "" : "已连接，正在打开控制台…";
             // 之后的一切都是后端托管的那一份界面（B/S 与 C/S 同源）。
             location.replace(PET ? `${base}/#/pet` : `${base}/`);

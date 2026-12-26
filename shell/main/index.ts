@@ -15,7 +15,16 @@ import { BrowserWindow, Notification, app, dialog, globalShortcut, ipcMain, shel
 import { appendFileSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { Backend, consoleUrl, endpoint, serving, type BackendOptions, type Outcome } from "./backend";
+import {
+  Backend,
+  consoleUrl,
+  consoleUrlAfterBoot,
+  endpoint,
+  markBackendBoot,
+  servingAfterBoot,
+  type BackendOptions,
+  type Outcome,
+} from "./backend";
 import { canManageLoginItem, loginItemEnabled, setLoginItemEnabled, startedByLoginItem } from "./autostart";
 import { Ollama } from "./ollama";
 import { navigationVerdict, windowOpenVerdict } from "./navigation";
@@ -329,11 +338,11 @@ function fromOwnWindow(event: { sender: { id: number } }): boolean {
 function boot(): void {
   ipcMain.handle("shell:backend-url", (event) => {
     if (!fromOwnWindow(event)) return;
-    return consoleUrl();
+    return consoleUrlAfterBoot();
   });
   ipcMain.handle("shell:backend-reachable", (event) => {
     if (!fromOwnWindow(event)) return;
-    return serving();
+    return servingAfterBoot();
   });
   // 更新偏好（设置→关于 的更新卡）：读 + 写两条。
   //
@@ -476,7 +485,7 @@ function boot(): void {
     }
   });
 
-  void backend.ensure().then(report);
+  markBackendBoot(backend.ensure().then(report));
 
   // 吸边状态一变就落库 + 记一行：判边在主进程（windows.ts），落库在这，两边各管一件事。
   onPetDockChanged((edge) => {

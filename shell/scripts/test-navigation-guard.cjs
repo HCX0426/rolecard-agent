@@ -11,8 +11,16 @@
  */
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 const { navigationVerdict, windowOpenVerdict } = require("../out/main/navigation.js");
-const { normalizeConsoleUrl } = require("../out/main/backend.js");
+const {
+  consoleUrlAfterBoot,
+  markBackendBoot,
+  normalizeConsoleUrl,
+  servingAfterBoot,
+} = require("../out/main/backend.js");
 
 let passed = 0;
 const t = (name, fn) => {
@@ -192,5 +200,133 @@ t("空串 / 非字符串 → deny", () => {
 t("协议相对写法（//host）没有 scheme → deny", () =>
   assert.equal(windowOpenVerdict("//evil.test/x"), "deny"));
 
-console.log(`导航护栏 + 控制台地址归一：${passed} 项通过`);
-if (process.exitCode) console.error("有失败项");
+// ---- 2026-12-26：端口没定稿前不许回答地址/探活（GAF 占 8000 那次卡死）----
+t("IPC 两个入口都走落定后的读法，且首次 ensure 登记了闸", () => {
+  const src = fs.readFileSync(path.join(__dirname, "..", "main", "index.ts"), "utf8");
+  assert.match(src, /ipcMain\.handle\("shell:backend-url"[\s\S]{0,220}consoleUrlAfterBoot\(\)/);
+  assert.match(src, /ipcMain\.handle\("shell:backend-reachable"[\s\S]{0,220}servingAfterBoot\(\)/);
+  assert.match(src, /markBackendBoot\(backend\.ensure\(\)\.then\(report\)\)/);
+});
+
+function loadLanding({ search = "", urls, reachable }) {
+  const html = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "utf8");
+  const found = html.match(/<script type="module">([\s\S]*?)<\/script>/);
+  assert.ok(found, "着陆页里找不到内联 module 脚本");
+  const makeEl = () => ({ textContent: "", hidden: false, addEventListener() {} });
+  const els = { line: makeEl(), detail: makeEl(), retry: makeEl() };
+  const replaced = [];
+  let urlCalls = 0;
+  let reachCalls = 0;
+  const location = { search, replace: (url) => replaced.push(url) };
+  const sandbox = {
+    window: {
+      location,
+      rolecardShell: {
+        backendUrl: async () => {
+          const i = Math.min(urlCalls, urls.length - 1);
+          urlCalls += 1;
+          return urls[i];
+        },
+        backendReachable: async () => reachable(reachCalls++),
+      },
+    },
+    location,
+    document: {
+      getElementById: (id) => els[id],
+      documentElement: { dataset: {} },
+    },
+    URLSearchParams,
+    setTimeout: (fn) => {
+      fn();
+      return 0;
+    },
+    console,
+  };
+  vm.runInNewContext(found[1], sandbox, { filename: "shell/web/index.html" });
+  return { els, replaced };
+}
+
+async function waitForReplace(state) {
+  for (let i = 0; i < 100 && state.replaced.length === 0; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(state.replaced.length, 1, "着陆页应在探活成功后跳转一次");
+}
+
+(async () => {
+  const check = async (name, fn) => {
+    try {
+      await fn();
+      passed += 1;
+    } catch (e) {
+      console.error(`FAIL ${name}\n  ${e.message}`);
+      process.exitCode = 1;
+    }
+  };
+
+  await check("着陆页探活通过后重取地址：端口从 8000 改为 8001 就跳 8001", async () => {
+    const state = loadLanding({
+      urls: ["http://127.0.0.1:8000", "http://127.0.0.1:8001"],
+      reachable: (i) => i > 0,
+    });
+    await waitForReplace(state);
+    assert.equal(state.replaced[0], "http://127.0.0.1:8001/");
+    assert.equal(state.els.line.textContent, "已连接，正在打开控制台…");
+  });
+
+  await check("桌宠窗 ?pet=1 同样用定稿后的端口", async () => {
+    const state = loadLanding({
+      search: "?pet=1",
+      urls: ["http://127.0.0.1:8001"],
+      reachable: () => true,
+    });
+    await waitForReplace(state);
+    assert.equal(state.replaced[0], "http://127.0.0.1:8001/#/pet");
+    assert.equal(state.els.line.textContent, "");
+  });
+
+  await check("首次地址已定稿时行为不变", async () => {
+    const state = loadLanding({
+      urls: ["http://127.0.0.1:8001"],
+      reachable: () => true,
+    });
+    await waitForReplace(state);
+    assert.equal(state.replaced[0], "http://127.0.0.1:8001/");
+  });
+
+  await check("端口落定前两个 IPC 读法都要等（不把占着 8000 的别的程序当真）", async () => {
+    let release;
+    markBackendBoot(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    let urlDone = false;
+    let servingDone = false;
+    const urlPromise = consoleUrlAfterBoot().then((url) => {
+      urlDone = true;
+      return url;
+    });
+    const servingPromise = servingAfterBoot().then((value) => {
+      servingDone = true;
+      return value;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(urlDone, false, "端口未落定时 consoleUrlAfterBoot 不该返回");
+    assert.equal(servingDone, false, "端口未落定时 servingAfterBoot 不该返回");
+    release();
+    const envPort = Number.parseInt(process.env.ROLECARD_API_PORT ?? "", 10);
+    const expected = normalizeConsoleUrl(
+      process.env.ROLECARD_BACKEND_URL,
+      "127.0.0.1",
+      Number.isFinite(envPort) && envPort > 0 ? envPort : 8000,
+    );
+    assert.equal(await urlPromise, expected);
+    await servingPromise;
+    assert.equal(urlDone, true);
+    assert.equal(servingDone, true);
+  });
+
+  console.log(`导航护栏 + 控制台地址归一：${passed} 项通过`);
+  if (process.exitCode) console.error("有失败项");
+})();

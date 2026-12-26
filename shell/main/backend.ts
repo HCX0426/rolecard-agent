@@ -111,6 +111,33 @@ export function serving(timeoutMs = 300): Promise<boolean> {
   return portBusy(activePort, timeoutMs);
 }
 
+/**
+ * 首次 `ensure()` 落定的 promise —— **回答"控制台在哪 / 后端在不在"之前必须等它**。
+ *
+ * 2026-12-26 真机：GAF 占着 8000，`probe()` 正把后端改到 8001；着陆页却先拿到默认 8000
+ * 并缓存下来，探活又把占着 8000 的 GAF 当真（TCP 能连上）⇒ 跳转时护栏按 8001 判
+ * "不是本机控制台 origin"拒绝，界面永远停在「已连接，正在打开控制台…」。更坏的一档是
+ * 护栏还没来得及切到 8001 就直接放行到别人的页面。所以两个 IPC 入口都要先过这道闸。
+ */
+let backendBoot: Promise<unknown> = Promise.resolve();
+
+/** 登记第一次 `ensure()`：在它完成前，控制台地址与探活都没有可信答案。 */
+export function markBackendBoot(promise: Promise<unknown>): void {
+  backendBoot = promise;
+}
+
+/** 等端口落定后再读控制台地址（`shell:backend-url` 走这一条）。 */
+export async function consoleUrlAfterBoot(): Promise<string> {
+  await backendBoot;
+  return consoleUrl();
+}
+
+/** 等端口落定后再做 TCP 探活（`shell:backend-reachable` 走这一条）。 */
+export async function servingAfterBoot(): Promise<boolean> {
+  await backendBoot;
+  return serving();
+}
+
 function portBusy(port: number, timeoutMs = 300): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = createConnection({ host: "127.0.0.1", port });
@@ -214,7 +241,9 @@ async function probe(
   }
 
   // 记下的端口只是**候选**：它可能早被别的程序拿走了，所以照样要试绑。
-  const wanted = [saved, DEFAULT_PORT].filter((port): port is number => port !== null && port > 0);
+  const wanted = [
+    ...new Set([saved, DEFAULT_PORT].filter((port): port is number => port !== null && port > 0)),
+  ];
   const scan = Array.from({ length: PORT_SCAN_SPAN }, (_, i) => DEFAULT_PORT + i + 1);
   let skipped: number[] = [];
   for (const port of [...wanted, ...scan]) {
