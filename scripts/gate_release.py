@@ -1,9 +1,9 @@
 """发布档门禁：在常规 `--full` 之外，把分钟级重步逐个跑一遍。
 
-为什么单独一个入口（2026-12-27 用户口径）：`--full` 里最贵的一步是覆盖率趟
-（`pytest_with_evidence.py --lane coverage`，跑两遍 pytest，本机 4 分钟以上），
-而它只产出 `docs/gate-readings.json` 与 README 的覆盖率徽章。把它挂在每笔提交上，
-一次反馈就变成 5 分钟以上；所以现在分两档：
+为什么单独一个入口（2026-12-27 用户口径）：最贵的一步是覆盖率趟
+（`pytest_with_evidence.py --lane coverage`，本机约 5 分钟），而它只产出
+`docs/gate-readings.json` 与 README 的覆盖率徽章。把它挂在每笔提交上，
+一次反馈就会越过 5 分钟；所以现在分两档（同机实测：默认档 58.7s、`--full` 69.2s）：
 
   · `--full`：大重构与发布前的标准档，不含标了 `release` 的步，分钟级以内；
   · 本脚本：发布新版本时再跑，逐个执行清单里 `"release": true` 的步。
