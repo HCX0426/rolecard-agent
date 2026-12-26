@@ -32,7 +32,7 @@
     {"name": "mypy(linux 档)", "command": "python -m mypy --platform linux --cache-dir .mypy_cache/linux", "mode": "both", "timeout": 180, "parallel": true},
     {"name": "依赖方向", "command": "python scripts/check_import_layers.py", "mode": "both", "timeout": 60, "parallel": true},
     {"name": "壳 typecheck", "command": "npm run typecheck", "mode": "full", "timeout": 180, "cwd": "shell/"},
-    {"name": "壳编译产物（四条判据的前置）", "command": "npm run build", "mode": "full", "timeout": 300, "cwd": "shell/"},
+    {"name": "壳编译产物（五条判据的前置）", "command": "npm run build", "mode": "full", "timeout": 300, "cwd": "shell/"},
     {"name": "壳升级清理判据", "command": "node scripts/test-update-cache-cleanup.cjs", "mode": "full", "timeout": 180, "cwd": "shell/"},
     {"name": "壳桌宠趴边几何判据", "command": "node scripts/test-pet-dock-geometry.cjs", "mode": "full", "timeout": 180, "cwd": "shell/"},
     {"name": "壳更新反馈判据", "command": "node scripts/test-update-feedback.cjs", "mode": "full", "timeout": 180, "cwd": "shell/"},

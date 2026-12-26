@@ -4,7 +4,7 @@
 > 触发：用户 2026-10-13 三连问（覆盖安装？检查更新按钮？增量/自动更新？）+ 一个
 > 顺带挖出的 P0（装机版根本没有本地 OCR）。**都要做**——都做了。
 >
-> **前提变过两次，本稿结论以第二次为准**：
+> **前提变过三次，本稿结论以第三次为准**：
 >
 > 1. 2026-12-23：本仓定位改为**单机自用、不上公网**，`release.yml` 发布链与 tag 发布一起退役
 >    （下文提到的「两条打包臂」一度只剩 `ci.yml` 的手动 `installer`）。
@@ -12,11 +12,15 @@
 >    `--publish always` 让 electron-builder 直接建 Release，安装包与 `latest.yml` 同一次上传。
 >    所以自动更新不再恒报「已是最新」：装好的机器点「检查更新」会拿到新 tag 那一版。
 >    手动 dispatch 仍是 `--publish never`，试打不污染 Release 列表。
+> 3. 2026-12-26：electron-builder 并发 publish 会竞争创建同 tag Release（v0.7.2 实测出现
+>    两个），因此打包一律 `--publish never`；由 workflow 唯一的「发布到 GitHub Release」
+>    步骤幂等 `gh release create`，再统一 `gh release upload` 安装包、`latest.yml`、
+>    `.blockmap` 与 `SHA256SUMS`。自动更新的消费端未变，仍读同一份 `latest.yml`。
 >
-> 更新链的**代码没改过一行**（`updater.ts` / `update_check.py` / `electron-builder.yml` 的 publish 段）——
-> 这正是当初"代码保留、只停发布链"的回报：路重新接通，更新链自己就活了。
-> `check_update_feed` 也从"只钉清单产得出来"补齐成"钉 tag 触发器 + `--publish always` +
-> `contents: write`"，任一缺了都让发布链静默半死。
+> 更新链的**消费端代码没改过一行**（`updater.ts` / `update_check.py`）；`electron-builder.yml`
+> 的 `publish` 段仍保留，负责产出 `latest.yml` 与包内 `app-update.yml`，但不再让 builder
+> 自己上传。`check_update_feed` 现按真实 PowerShell 命令核 tag 触发器、`--publish never`、
+> `gh release create/upload`、`latest.yml` 与 `SHA256SUMS` 的接线。
 
 ---
 
@@ -41,9 +45,10 @@
 **绝不默认启用** —— 于是「传图片/报告 → 本地 OCR → 入检索」这条核心卖点，在所有真实
 用户那里一直是死的。
 
-**体积账**（本机实测）：`build/ocrworker/ocr-worker` 未压缩 **257.8 MB**（大头是
-onnxruntime / cv2 / numpy 的 DLL，模型本身十几 MB）。随包后安装包预估 **~330–380 MB**
-（NSIS LZMA 对这类 DLL 约压掉 30–40%）。当前不含 OCR 的包是 198 MB。
+**体积账**（2026-10 当时本机实测，作历史快照）：`build/ocrworker/ocr-worker` 未压缩
+**257.8 MB**（大头是 onnxruntime / cv2 / numpy 的 DLL，模型本身十几 MB）。随包后安装包
+预估 **~330–380 MB**（NSIS LZMA 对这类 DLL 约压掉 30–40%）；当时不含 OCR 的包是 198 MB。
+当前版体积以实际 `shell/release/` 产物为准，不再把随时漂移的读数抄进正文。
 
 ---
 
@@ -103,7 +108,7 @@ electron-updater 的 blockmap 差分只对**逐字节稳定**的部分有效。�
 
 | 东西 | 处置 | 依据 |
 |---|---|---|
-| `pending/` 里**已装完**的新版安装包 | **删** | electron-updater 只在"下次下载 sha512 对不上"才清它（`DownloadedUpdateHelper.js:74-82`），装完不清；Windows 的 NsisUpdater 路径**零清理**。不删 = 每次升级永久泄漏一整个包（本项目 ~281 MB） |
+| `pending/` 里**已装完**的新版安装包 | **删** | electron-updater 只在"下次下载 sha512 对不上"才清它（`DownloadedUpdateHelper.js:74-82`），装完不清；Windows 的 NsisUpdater 路径**零清理**。不删 = 每次升级永久泄漏一整个包（数百 MB） |
 | `installer.exe`（差量下载基线） | **留** | NSIS 每次安装自己 `copyFile "$EXEPATH"` 写的（`installer.nsh:93`），是 `differentialDownloadInstaller` 的 oldFile（`AppUpdater.js:668`）；删了下次退化全量重下。且每次安装覆盖、不累积（实测本机这一份 = 今天装的那版，逐字节吻合） |
 | 升级前的数据快照 | **不在这里管** | 它是回滚路径不是临时文件，寿命由 `BACKUP_KEEP`（留最近 2 份）定。把"清临时文件"读成"顺手删备份"是要出人命的读法 |
 
@@ -156,7 +161,7 @@ v0.5.1-beta.1 已发四版，完整链仍未被一次真升级走过；下一次
 | 项 | 值 | 依据 |
 |---|---|---|
 | 定时检查间隔 `checkIntervalMinutes` | 30 / 60 / 360 / 1440 分钟，默认 **360**（6 小时） | 应用挂在托盘里几天不重启是常态，只有开机检查的机器收不到"这中间发的那版" |
-| 自动下载窗口 | **24 小时最多一次**，时间戳落 `update-fetched.json` | 一天查 4 次 × 上游一天 3 版 = 原先一天下三次 ~281 MB 整包 |
+| 自动下载窗口 | **24 小时最多一次**，时间戳落 `update-fetched.json` | 一天查 4 次 × 上游一天 3 版 = 原先一天下三次数百 MB 整包 |
 
 **为什么关掉 `autoUpdater.autoDownload`**：上游那个开关是"每次发现新版就整包下一次"，
 管不住频率。所以 `applyPrefs()` 里它**恒关**，自动下载改由 `update-available` 里过一次
@@ -211,7 +216,7 @@ stable.yml 桥吃到正式版**。桥只服务存量老壳、新壳读 latest.ym
 
 #### 3.5.2 下载镜像（用户 2026-12-27 追加，对齐 magpie 的 `update mirror <prefix>`）
 
-GitHub 在国内网络下常拉不动 281 MB 的整包。偏好键 `mirror`（`updater-prefs.json`，默认空 =
+GitHub 在国内网络下常拉不动数百 MB 的整包。偏好键 `mirror`（`updater-prefs.json`，默认空 =
 直连）填一个前缀，之后**清单与安装包都走它**。
 
 | 项 | 直连（默认） | 镜像 |
@@ -294,9 +299,9 @@ Release 资产原样铺在一个目录下**，不需要会讲 GitHub API。代�
       latest.yml 在场」）。第一次 dispatch（`38406037773`）红在 NSIS —— 那是
       publish 段让 electron-builder 在无 token 的 job 上尝试上传，`71ec11a` 修成
       `--publish never`（读 PublishManager.js 核实 never 不砍 latest.yml/app-update.yml）
-      ——当时发布链被删，这一句成了**唯一**挡上传的保险。**2026-12-25 起它只守着手动 dispatch
-      那条路**：tag 触发走 `--publish always`（这一版就是上面那条前提第 2 点的由来），
-      两档共用同一段 `publish` 配置，所以清单形状在两条路上是同一个。
+      ——当时发布链被删，这一句成了**唯一**挡上传的保险。**2026-12-25 至 12-26 初**它只守着手动
+      dispatch，tag 触发曾短暂走 `--publish always`；**2026-12-26 起**两档都 `--publish never`，
+      创建 Release 与上传资产统一由 workflow 的单个步骤完成。
 - [x] H. 升级后自动清临时文件（§3.4，用户 10-13 追加）：`updateCacheCleanup.ts` 纯函数 +
       十五条真跑读数进 full 门禁（「壳升级清理判据」步；CI 的 frontend job 已删）；
       对真实缓存目录实测不误删差量基线

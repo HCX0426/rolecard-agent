@@ -26,7 +26,7 @@
         "文件": ".github/workflows/ci.yml",
         "job": "installer"
       },
-      "说明": "桌面安装包。2026-10-13 P0 起这条臂真的会建 .venv-ocr 并跑 build_ocr_worker.py（从前配置指着那份产物、CI 却从没构建过它 —— v0.3.0~v0.4.1 每个包都没本地 OCR）。OCR 栈只进 .venv-ocr，主 venv 依旧不带。2026-12-25 起这条臂是 ci.yml 里**唯一**的 job（原名 windows-release，随「只剩一条打包臂」改成 installer），触发扩成两条：推 v* tag 走 --publish always 建 Release（分发给其他机器的那条路），手动 dispatch 走 --publish never 只产 artifact。两条路装的族是同一份 requirements.lock，所以这一格的 requires 不区分触发方式。"
+      "说明": "桌面安装包。2026-10-13 P0 起这条臂真的会建 .venv-ocr 并跑 build_ocr_worker.py（从前配置指着那份产物、CI 却从没构建过它 —— v0.3.0~v0.4.1 每个包都没本地 OCR）。OCR 栈只进 .venv-ocr，主 venv 依旧不带。2026-12-25 起这条臂是 ci.yml 里**唯一**的 job（原名 windows-release，随「只剩一条打包臂」改成 installer），触发扩成两条：推 v* tag 建 Release，手动 dispatch 只产 artifact；2026-12-26 起打包统一 --publish never，由 workflow 唯一发布步骤幂等 gh release create/upload 全部资产。两条路装的族是同一份 requirements.lock，所以这一格的 requires 不区分触发方式。"
     },
     "dev": {
       "requires": [

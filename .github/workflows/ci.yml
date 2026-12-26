@@ -30,7 +30,7 @@ name: 打包臂（Windows 安装包；推 v* tag 发 GitHub Release，手动触�
 #   `dev-skills/scripts/gate.py --manifest gate-manifest.json` 在本机跑，快档日常、`--full`
 #   提交前与发布前 —— 本地跑比 runner 快、还能拿到真 OCR / 真 ADB / 真 Windows 分支。
 #   所以**远端仍然不替你把关**：普通 push 不触发这里，只有 tag 与手动点按钮才跑。
-# - 前端（tsc / eslint / vitest / dist 同步 / 壳的四条判据）同理，本机 full 档全覆盖。
+# - 前端（tsc / eslint / vitest / dist 同步 / 壳的五条判据）同理，本机 full 档全覆盖。
 # - 这条臂只做本机**做不了**的那一件：从零装依赖、打包、核对产物、上传。本机打一发要两小时
 #   且会污染工作树，runner 上是一次性的。
 #
