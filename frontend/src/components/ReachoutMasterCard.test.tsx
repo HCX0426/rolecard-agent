@@ -86,6 +86,49 @@ describe("主动开口总闸条（2026-10-30 从记忆页签搬来角色卡页�
     );
   });
 
+  it("首载读不到要说出原因并给重试，而不是停在「…」", async () => {
+    // 回归（2026-12-27 实测）：从前 effect 里 `.catch(() => setReachoutOn(null))` 把读失败
+    // 画成"未设置"，`toggle` 又因 `reachoutOn === null` 直接 return —— 用户面对一个永远
+    // 「…」的死开关，点它什么都不发生，屏幕上也没有一句话解释。这里钉三件事：
+    // 失败要说出来、要给重试入口、重试成功后回到可写状态。
+    let fail = true;
+    apiMock.get.mockImplementation(async () => {
+      if (fail) {
+        fail = false;
+        throw new Error("读运行环境炸了");
+      }
+      return {
+        note: "",
+        groups: [
+          {
+            key: "reachout",
+            label: "主动开口",
+            items: [
+              {
+                key: "REACHOUT_ENABLED",
+                field: "reachout_enabled",
+                label: "全局总闸",
+                value: "1",
+                default: "1",
+                changed: false,
+                overridden: false,
+                override_value: null,
+                kind: "bool",
+                choices: null,
+              },
+            ],
+          },
+        ],
+      };
+    });
+    render(<ReachoutMasterCard />);
+    expect(await screen.findByText(/读取主动开口设置失败：.*读运行环境炸了/)).toBeTruthy();
+    // 死开关不再存在：此时呈现的是可点的重试，而不是点了没反应的「…」
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByRole("button", { name: "总闸已开启" })).toBeTruthy();
+    expect(screen.queryByText(/读取主动开口设置失败/)).toBeNull();
+  });
+
   it("点总闸走 runtime 覆盖保存", async () => {
     render(<ReachoutMasterCard />);
     fireEvent.click(await screen.findByRole("button", { name: "总闸已开启" }));

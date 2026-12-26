@@ -19,19 +19,33 @@ export function ReachoutMasterCard() {
   const [mergeChoices, setMergeChoices] = useState<string[]>(["1", "3", "7"]);
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
+  // 「还在读」与「读失败」必须是两个量：两者在 `reachoutOn` 上都表现成 `null`，
+  // 从前用同一个 `null` 兼表两种含义，于是读失败也被画成加载中的「…」，永远停在那里。
+  const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    const rt = await api.get<RuntimePayload>("/api/settings/runtime");
-    const items = (rt.groups ?? []).flatMap((g) => g.items ?? []);
-    const sw = items.find((i) => i.field === "reachout_enabled");
-    setReachoutOn(sw ? sw.value !== "0" && sw.value !== "未设置" : null);
-    const merge = items.find((i) => i.field === "reachout_merge_days");
-    setMergeDays(merge ? Number.parseInt(merge.value ?? "", 10) || 1 : null);
-    if (merge?.choices && merge.choices.length > 0) setMergeChoices(merge.choices);
+  const load = useCallback(() => {
+    setLoading(true);
+    setErr("");
+    return api
+      .get<RuntimePayload>("/api/settings/runtime")
+      .then((rt) => {
+        const items = (rt.groups ?? []).flatMap((g) => g.items ?? []);
+        const sw = items.find((i) => i.field === "reachout_enabled");
+        setReachoutOn(sw ? sw.value !== "0" && sw.value !== "未设置" : null);
+        const merge = items.find((i) => i.field === "reachout_merge_days");
+        setMergeDays(merge ? Number.parseInt(merge.value ?? "", 10) || 1 : null);
+        if (merge?.choices && merge.choices.length > 0) setMergeChoices(merge.choices);
+      })
+      .catch((e) => setErr(failureStatus("读取主动开口设置", e)))
+      .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
-    load().catch(() => setReachoutOn(null));
+    // 从前是 `.catch(() => setReachoutOn(null))`：读失败被画成"未设置"，
+    // 而 `toggle` 里 `if (reachoutOn === null) return` 于是点了没反应 —— 用户看到
+    // 一个空开关、点它什么都不发生、也没有任何一句话解释为什么（2026-12-27 实测）。
+    // "读不到"和"没设置"是两件完全不同的事：前者要说出来并给重试，后者才是空态。
+    void load();
   }, [load]);
 
   async function toggle() {
@@ -68,18 +82,29 @@ export function ReachoutMasterCard() {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-surface/60 px-3 py-2 text-xs">
       <span className="text-slate-600">主动开口</span>
-      <button
-        onClick={() => void toggle()}
-        disabled={reachoutOn === null}
-        aria-pressed={reachoutOn === null ? undefined : reachoutOn}
-        className={`rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-          reachoutOn
-            ? "bg-blue-600 text-white"
-            : "bg-slate-200 text-slate-500"
-        }`}
-      >
-        {reachoutOn === null ? "…" : reachoutOn ? "总闸已开启" : "总闸已关闭"}
-      </button>
+      {loading ? (
+        <span className="text-11 text-slate-400">读取中…</span>
+      ) : reachoutOn === null ? (
+        // 读失败（原因由下面那行 `err` 说）：不给一个点了没反应的死开关，直接给重试。
+        <button
+          onClick={() => void load()}
+          className="rounded-full bg-slate-200 px-3 py-1 text-xs font-medium text-slate-500 hover:bg-slate-300"
+        >
+          重试
+        </button>
+      ) : (
+        <button
+          onClick={() => void toggle()}
+          aria-pressed={reachoutOn}
+          className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+            reachoutOn
+              ? "bg-blue-600 text-white"
+              : "bg-slate-200 text-slate-500"
+          }`}
+        >
+          {reachoutOn ? "总闸已开启" : "总闸已关闭"}
+        </button>
+      )}
       <span className="min-w-0 flex-1 text-11 text-slate-400">
         关了之后谁都不会来找你；开了之后也只有角色卡里勾了「会主动找你」的角色会开口。
       </span>
@@ -87,7 +112,7 @@ export function ReachoutMasterCard() {
         收件箱
         <select
           value={String(mergeDays ?? 1)}
-          disabled={mergeDays === null}
+          disabled={loading || mergeDays === null}
           onChange={(e) => void changeMergeDays(e.target.value)}
           className="rounded border border-slate-200 bg-surface px-1.5 py-0.5 text-11"
         >
