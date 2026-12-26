@@ -21,9 +21,19 @@ export default function DataPage({ initialBlock }: { initialBlock?: MaterialsBlo
   // 一次只看一个域，页面短一半；堆叠时两个域的表格上下相隔一屏，要滚很远才看得到第二个。
   const [activeDomain, setActiveDomain] = useState<string>("");
 
-  useEffect(() => {
+  // `initialBlock` 是外部推过来的"这次该显示哪个板块"（别处跳转带过来的）。从前用
+  // `useEffect` 同步 —— 那是**渲染后**再改 state，等于白跑一轮渲染，而且中间那一帧
+  // 显示的是上一个板块（切过去会看见旧表格闪一下）。
+  //
+  // 现在用 React 官方那条"渲染期间按 props 变化调整 state"的写法：只在**它真的变了**
+  // 的那一次渲染里同步，不会多跑一轮 effect。不能用 `key` 重挂载替代 —— 这一页是
+  // **常驻挂载**的（切走只隐藏不卸载），重挂载会把追加报告的草稿、指标修正的 draft、
+  // 分页位置全丢光（App.tsx 那段注释写的就是这件事）。
+  const [seenInitialBlock, setSeenInitialBlock] = useState(initialBlock);
+  if (initialBlock !== seenInitialBlock) {
+    setSeenInitialBlock(initialBlock);
     if (initialBlock) setBlock(initialBlock);
-  }, [initialBlock]);
+  }
 
   // 领域列表的失败要有出口：从前静默吞掉，"正在加载领域…"成了永久文案——失败与"没数据"
   // 不可区分（2026-10-30 交互审计）。

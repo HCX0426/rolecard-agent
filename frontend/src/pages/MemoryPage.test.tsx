@@ -25,6 +25,7 @@ vi.mock("../api", async (importOriginal) => {
   return { ...actual, api: apiMock };
 });
 
+import { ApiError } from "../api";
 import MemoryPage from "./MemoryPage";
 
 beforeEach(() => {
@@ -834,6 +835,21 @@ describe("记忆页加载/切换保护（2026-12-26 界面优化批）", () => {
     expect(tier.closest("label")?.className ?? "").not.toMatch(/opacity-0/);
     fireEvent.change(memScopeSelect(), { target: { value: "r1" } });
     expect(await screen.findByText(/注入开关是全局设置/)).toBeTruthy();
+  });
+  it("注入层读取失败要说出来，不许静默停在出厂默认上", async () => {
+    // 从前这里是 `.catch(() => undefined)`：读失败时勾选框停在出厂默认，而页面看起来
+    // 一切正常 —— 用户以为自己看到的是"真在跑的那几层"，其实一个都没读到。
+    // 代价不对称：说一句"没读到"只是多一行提示，不说则用户可能按错的那份勾选改设置。
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/roles") return [{ role_id: "r1", role_name: "角色1" }];
+      if (url === "/api/settings/memory") return basePayload;
+      if (url === "/api/settings/runtime") throw new ApiError(503, "运行环境暂时读不到");
+      return {};
+    });
+    render(<MemoryPage />);
+    expect(await screen.findByText(/读取注入层失败：运行环境暂时读不到/)).toBeTruthy();
+    // 提示里要说明"你看到的勾选不是生效值"，否则那句话只是噪音。
+    expect(screen.getByText(/勾选显示的是出厂默认/)).toBeTruthy();
   });
 });
 

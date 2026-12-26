@@ -438,10 +438,25 @@ export default function MemoryPage() {
 
   // 预填那两句的拼接结果（= 后端 `merged_text` 那个兜底写法）。它是**起点不是结果**：
   // 用户在这个框里把句子改顺，改完点「合并」才发请求。
-  useEffect(() => {
-    if (picked.length !== 2) return;
+  //
+  // 从前用 `useEffect` + `[mergePick, mem]` + 一条 `exhaustive-deps` 豁免，两个毛病：
+  // ① 渲染后再改 state，白跑一轮渲染（用户会看见草稿框先空着再填上）；
+  // ② 豁免是假的 —— 判据读的是 `picked`，而依赖里没有它。把 `picked` 写进依赖又不行：
+  //    它是每次渲染新建的数组，永远不等，于是 effect 每次都跑，用户在框里改的字被
+  //    一遍遍冲回原句。
+  //
+  // 现在按"选择变了才重置"来判：记下上次用于预填的那一对 id，只有它变了才重写草稿。
+  // 于是用户改了字、再点一下同一条勾选，草稿不会被悄悄冲掉。
+  const pickKey = mergePick.join(",");
+  const [seededPickKey, setSeededPickKey] = useState("");
+  if (picked.length === 2 && pickKey !== seededPickKey) {
+    setSeededPickKey(pickKey);
     setMergeDraft(`${picked[0].text}；${picked[1].text}`.slice(0, MAX_FACT));
-  }, [mergePick, mem]); // eslint-disable-line react-hooks/exhaustive-deps
+  } else if (picked.length !== 2 && seededPickKey) {
+    // 取消勾选 = 这轮预填作废：记下的 key 清掉，下次再选满两条时才会重新预填
+    // （否则"取消再选同一对"会被当成"没变过"，草稿停在旧句子上）。
+    setSeededPickKey("");
+  }
 
   const doMerge = () => {
     const [keep, drop] = picked;
@@ -474,7 +489,13 @@ export default function MemoryPage() {
   }, []);
 
   useEffect(() => {
-    loadInjectLayers().catch(() => undefined);
+    // 从前是 `.catch(() => undefined)` —— 读失败时勾选框**停在出厂默认**上，而页面
+    // 看起来一切正常：用户以为自己看到的是"真在跑的那几层"，其实一个都没读到。
+    // 这条静默吞掉的代价不对称：说一句"没读到"只是多一行黄字，不说则用户可能按着
+    // 错的那份勾选去改设置。
+    loadInjectLayers().catch((e) =>
+      setMemMsg(failureStatus("读取注入层", e, "（勾选显示的是出厂默认）")),
+    );
   }, [loadInjectLayers]);
 
   /**
