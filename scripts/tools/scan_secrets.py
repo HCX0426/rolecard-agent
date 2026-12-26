@@ -205,7 +205,38 @@ def _tracked_files(repo: Path) -> list[str]:
     # 路径按字节切、再解码：git 输出的就是文件系统那一份名字。`errors="replace"` 只在路径
     # 本身是坏字节时产生 U+FFFD —— 那种名字 `is_file()` 也会假，而少文件这件事现在会**抛**
     # （见 `_shadow_tree`），不会再被当成"绿"。
-    return [name.decode("utf-8", "replace") for name in proc.stdout.split(b"\x00") if name.strip()]
+    names = [name.decode("utf-8", "replace") for name in proc.stdout.split(b"\x00") if name.strip()]
+    # **gitlink 不进范围**（2026-12-26）：`dev-skills` 是 submodule，`ls-files` 把它的挂载点
+    # 当成一条路径吐出来（mode 160000），而盘上那是个目录 ⇒ 影子树 `is_file()` 必然假 ⇒
+    # 整步按"范围定不下来"退 2，**每次都红**。它不是文件，本来也不该有内容可扫：submodule
+    # 里的内容属于另一个仓库、另一个仓的密钥扫描该管。
+    # 只剔 gitlink，别的缺失照旧红：这条放宽只针对"git 自己说它不是文件"，与路径转义、
+    # 真竞态那一族无关，判据的锋利度不受影响。
+    links = _gitlink_paths(repo)
+    return [name for name in names if name not in links]
+
+
+def _gitlink_paths(repo: Path) -> set[str]:
+    """`git ls-tree -r` 里 mode `160000` 的路径（submodule 挂载点）。读不出就回空集。
+
+    读不出（老 git / 仓坏了）时不放宽：那时名单里留着 gitlink，`_shadow_tree` 照旧抛
+    `ScopeMismatch` —— "扫不成"必须显形，不许悄悄变成"干净"。
+    """
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", "-r", "-z", "--full-tree", "HEAD"],
+        capture_output=True,
+        timeout=60,
+    )
+    if proc.returncode != 0:
+        return set()
+    found: set[str] = set()
+    for entry in proc.stdout.split(b"\x00"):
+        if not entry:
+            continue
+        meta, _, raw = entry.partition(b"\t")
+        if meta.split(b" ")[0] == b"160000" and raw:
+            found.add(raw.decode("utf-8", "replace"))
+    return found
 
 
 class ScopeMismatch(RuntimeError):

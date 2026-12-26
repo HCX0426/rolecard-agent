@@ -200,13 +200,41 @@ def test_名单由_git_现答而不是抄一份规则(tmp_path: Path, monkeypatc
 
     def fake_run(cmd: list[str], **_k: object) -> RawProc:
         seen.append(list(cmd))
+        if "ls-tree" in cmd:  # gitlink 那一发（本用例只关心 ls-files 的形状）
+            return RawProc(b"")
         return RawProc(b"a.py\x00pkg/b.py\x00")
 
     monkeypatch.setattr(scan.subprocess, "run", fake_run)
     assert scan._tracked_files(tmp_path) == ["a.py", "pkg/b.py"]
-    joined = " ".join(seen[0])
+    joined = " ".join(next(cmd for cmd in seen if "ls-files" in cmd))
     for flag in ("ls-files", "--cached", "--others", "--exclude-standard", "-z"):
         assert flag in joined, f"范围的定义少了 {flag}：{joined}"
+
+
+def test_submodule_挂载点不进扫描范围(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """gitlink（submodule 挂载点）要剔掉，**别的缺失照旧让整步红**。
+
+    2026-12-26 实测：`dev-skills` 是 submodule，`ls-files` 把它当一条路径吐出来，而盘上那是
+    目录 ⇒ 影子树 `is_file()` 必然假 ⇒ 密钥扫描每次都按"范围定不下来"退 2。它没有内容可扫
+    （内容属于另一个仓，那边的扫描管那边），所以剔掉；但这条放宽**只认 git 自己标的 mode**，
+    不能变成"目录一律放过"—— 那正是从前 37 个文件被静默免检的形状。
+    """
+    scan = _load()
+
+    def fake_run(cmd: list[str], **_k: object) -> RawProc:
+        if "ls-tree" in cmd:
+            return RawProc(b"160000 commit dea7c6ed\tdev-skills\x00")
+        return RawProc(b"dev-skills\x00a.py\x00")
+
+    monkeypatch.setattr(scan.subprocess, "run", fake_run)
+    assert scan._tracked_files(tmp_path) == ["a.py"], "gitlink 必须剔出范围"
+
+    # 反向：git 没说它是 gitlink 时，那条路径照旧留在名单里（由影子树判红）。
+    def no_gitlink(cmd: list[str], **_k: object) -> RawProc:
+        return RawProc(b"" if "ls-tree" in cmd else b"dev-skills\x00a.py\x00")
+
+    monkeypatch.setattr(scan.subprocess, "run", no_gitlink)
+    assert scan._tracked_files(tmp_path) == ["dev-skills", "a.py"]
 
 
 def test_定不出范围按扫不成而不是当成干净(
