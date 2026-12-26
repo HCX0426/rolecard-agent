@@ -14,6 +14,7 @@ import {
 } from "../api";
 import { useConfirm } from "../hooks/useConfirm";
 import { accentFor } from "../lib/accent";
+import { scopeError } from "../lib/roleScope";
 import { describeError } from '../lib/errors';
 
 const EMPTY_FORM = {
@@ -34,8 +35,6 @@ const EMPTY_FORM = {
   reachout_keep: 0,
   pet_pack: "",
 };
-
-const SCOPE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** 一组工具的复选框：工具名 + 一句话说明（title 悬浮给全文） */
 function ToolGroup({
@@ -266,11 +265,10 @@ export default function RolesPage({
   function addScope() {
     const name = newScope.trim();
     if (!name) return;
-    if (!SCOPE_PATTERN.test(name)) {
-      setStatus({
-        ok: false,
-        msg: "作用域名不合法：小写字母开头，只含小写字母/数字/下划线（如 notes）。",
-      });
+    // 正则与提示语同住 `lib/roleScope.ts`，页面只显示它给的那句话。
+    const bad = scopeError(name);
+    if (bad) {
+      setStatus({ ok: false, msg: bad });
       return;
     }
     setStatus(null);
