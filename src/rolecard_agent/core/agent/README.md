@@ -10,6 +10,8 @@
 - 一轮对话：`turn.py` 的 `run_turn(graph, *, graph_input, config, role_summary, ...) -> Iterator[TurnEvent]`
   —— 被 `api/chat.py:32`、`features/channels/qq.py:51` 调用。
 - 节点函数由 LangGraph 按名字调：`nodes.py` 的 `call_model` / `execute_tools` / `route_after_model`。
+- 历史序列逻辑（纯函数）：`history.py` 的 `trim_history` / `depth_insert_at` —— 按字符预算裁剪、
+  并把深度注入落在不拆散工具消息组的位置。`nodes.py` 仍 re-export 旧名字，旧导入面不变。
 - 模型构造：`graph.py` 的 `build_model(settings, backend_name=None, temperature=None)`，被 `core/bootstrap.py:39` 调用。
 
 ## 职责
