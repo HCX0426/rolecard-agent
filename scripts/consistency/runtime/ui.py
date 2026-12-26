@@ -109,13 +109,20 @@ def check_pet_reload_state_replay() -> None:
       1. 壳侧 `did-finish-load` 复位块在场，且两条复位**逐字连续**（只复位一条 = 只修半边）；
       2. 页面挂载仍 pull 三个首值 —— 这半边是既有实现，index.ts 注释许过「页面 pull 首值、
          push 收变更」的愿，从此由尺子盯，不靠记性。
+
+    第 2 半为什么扫**两个文件**（2026-12-27）：这三处 pull 的样板已收进
+    `frontend/src/hooks/useShellFlag.ts`（形状完全相同的三份合并，`pick` 回调里逐字调那三个
+    方法）。只认 `PetPage.tsx` 的话，收进 hook 就等于判据把实现弄丢了 —— 尺子该跟着机制走，
+    不该反过来钉死实现放在哪个文件。但**放宽必须有边界**：三个方法必须真在
+    `useShellFlag` 里被调用，否则把调用删了、只在别处留一句注释也能骗过它。
     """
     win_rel = "shell/main/windows.ts"
     pet_rel = "frontend/src/pages/PetPage.tsx"
+    flag_rel = "frontend/src/hooks/useShellFlag.ts"
 
     texts: dict[str, str] = {}
     offenders: list[str] = []
-    for rel in (win_rel, pet_rel):
+    for rel in (win_rel, pet_rel, flag_rel):
         p = ROOT / rel
         if not p.exists():
             offenders.append(f"{rel} 不存在（尺子的输入丢了）")
@@ -134,13 +141,18 @@ def check_pet_reload_state_replay() -> None:
 
     if pet_rel in texts:
         page = texts[pet_rel]
-        for call, why in (
-            (".petContentVisible()", "内容旗子首值不再 pull"),
-            (".petVoiceEnabled()", "语音旗子首值不再 pull"),
-            (".petPanelAutoHideMs()", "自动收起秒数首值不再 pull"),
+        flag = texts.get(flag_rel, "")
+        for method, why in (
+            ("petContentVisible", "内容旗子首值不再 pull"),
+            ("petVoiceEnabled", "语音旗子首值不再 pull"),
+            ("petPanelAutoHideMs", "自动收起秒数首值不再 pull"),
         ):
-            if call not in page:
-                offenders.append(f"{pet_rel}：{why}（{call}）")
+            # 样板在页面上就地写，或在 hook 里写 —— 两处都算，但都必须真是一次调用。
+            # 两种写法都认：`bridge.x()` 与 `bridge.x!()`（后者是收进 `pick` 回调后为了消掉
+            # "可能是 undefined"的断言；判据认的是**调用**，不是写法）。
+            calls = (f".{method}()", f".{method}!()")
+            if not any(c in page or c in flag for c in calls):
+                offenders.append(f"{pet_rel}：{why}（.{method}()）")
 
     out(
         "pet reload state replay",

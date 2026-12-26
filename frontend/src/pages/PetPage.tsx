@@ -28,6 +28,7 @@ import QuietLine from "../components/QuietLine";
 import { api, streamChat, streamEdit, UNREAD_POLL_MS, type MessagePage, type MessageRow, type QuietStatus, type ReachoutRow, type RoleCard } from "../api";
 import { useAutoScroll } from "../hooks/useAutoScroll";
 import { usePoll } from "../hooks/usePoll";
+import { useShellFlag } from "../hooks/useShellFlag";
 import { useChatStream } from "../hooks/useChatStream";
 import { shellBridge } from "../lib/shell";
 import { PANEL_TICK_MS, panelCountdown, panelHeld, panelTimerArmed } from "../lib/petPanel";
@@ -109,9 +110,23 @@ export default function PetPage() {
   // 托盘「显示消息内容」的旗子。**默认显示**：拿不到旗子（浏览器里开这页、或界面跑在还没
   // 有这面旗子的旧壳里）时不该把功能藏起来，那等于用一个用户找不到的开关把他锁在门外。
   const [showContent, setShowContent] = useState(true);
-  // 同一个值的"读时不重订阅"版本：`load` 是轮询回调，依赖里加旗子会让每次改开关都
-  // 把 UNREAD_POLL_MS 那个节拍重置一遍（而它只是想知道这次要不要拍原文）。
-  const showContentRef = useRef(true);
+  // 旗子的首值要 pull（push 早于监听就是丢消息），之后托盘每改一次收一次通知。
+  // 注销放在清理里：React 严格模式下挂载两次，留着旧的会把上一次的 `setShowContent` 也带上。
+  // 四件套（pull 首值 / 问不到保持默认 / 卸载后不写 / 注销传 null）在 `hooks/useShellFlag`。
+  const showContentRef = useShellFlag<boolean>(
+    (bridge) =>
+      bridge.petContentVisible && bridge.onPetContentVisible
+        ? {
+            read: () => bridge.petContentVisible!(),
+            subscribe: (h) => bridge.onPetContentVisible!(h),
+          }
+        : null,
+    (value) => value,
+    true, // 问不到就保持"显示"：这是调试入口和旧壳共同的默认，不是故障
+    setShowContent,
+  );
+  // 同一个值的"读时不重订阅"版本由 `useShellFlag` 返回的 ref 承担：`load` 是轮询回调，
+  // 依赖里加旗子会让每次改开关都把 UNREAD_POLL_MS 那个节拍重置一遍。
   const retuckRef = useRef<number | null>(null);
   /** 最近一次"壳真的发起滑窗"的时刻（reveal 的滑出、retuck 的趴回、拖完的吸边）。见 `onPet`。 */
   const slideAtRef = useRef(0);
@@ -220,6 +235,9 @@ export default function PetPage() {
     if (shape === historyShapeRef.current) return;
     historyShapeRef.current = shape;
     handoff(page);
+    // `showContentRef` 是 `useShellFlag` 返回的稳定 ref（对象本身永不变，只有 `.current` 变），
+    // 写进依赖只会让 lint 满意、让这个回调每拍重建 —— 与下面 `expand` 同一条理由。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [handoff, setMirrorOf]);
 
   const load = useCallback(async () => {
@@ -257,6 +275,8 @@ export default function PetPage() {
       // 语音与通知同源同时刻（都是"这次真的新到"那条）：开关与内容旗子都在 `speak` 里判。
       speak(arrived.text ?? "");
     }
+    // 同上：`showContentRef` / `speak` 都不该进依赖（前者是稳定 ref，后者每次都新）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshHistory]);
 
   // 轮询走唯一样板 usePoll（`R102-61`）：卸载后不再打拍 —— 从前这两处是同形状里
@@ -680,82 +700,39 @@ export default function PetPage() {
     return () => bridge.onPetPanelShift?.(null);
   }, []);
 
-  // 旗子的首值要 pull（push 早于监听就是丢消息），之后托盘每改一次收一次通知。
-  // 注销放在清理里：React 严格模式下挂载两次，留着旧的会把上一次的 `setShowContent` 也带上。
-  useEffect(() => {
-    const bridge = shellBridge();
-    if (!bridge?.petContentVisible) return;
-    let alive = true;
-    void bridge
-      .petContentVisible()
-      .then((value) => {
-        if (!alive) return;
-        showContentRef.current = value;
-        setShowContent(value);
-      })
-      .catch(() => undefined); // 问不到就保持"显示"：这是调试入口和旧壳共同的默认，不是故障
-    bridge.onPetContentVisible?.((value) => {
-      if (!alive) return;
-      showContentRef.current = value;
-      setShowContent(value);
-    });
-    return () => {
-      alive = false;
-      bridge.onPetContentVisible?.(null);
-    };
-  }, []);
 
   // 语音（系统 TTS）。托盘「朗读消息」是唯一的写入口，页面只读 —— 与内容旗子同一个形状。
   // 为什么用 `window.speechSynthesis` 而不是引一个 TTS 库：这是**系统自带**的能力
   // （Chromium 走 Windows SAPI / 各平台原生引擎），零依赖、零许可问题、离线可用 ——
   // 与"复用设施"同一条纪律；要换更好的音色（Edge-TTS 等）时，换的是这一处实现。
-  const voiceRef = useRef(false);
-  useEffect(() => {
-    const bridge = shellBridge();
-    if (!bridge?.petVoiceEnabled) return;
-    let alive = true;
-    void bridge
-      .petVoiceEnabled()
-      .then((value) => {
-        if (alive) voiceRef.current = value;
-      })
-      .catch(() => undefined); // 问不到就保持"不朗读"：安静比误读好
-    bridge.onPetVoice?.((value) => {
-      voiceRef.current = value;
-    });
-    return () => {
-      alive = false;
-      bridge.onPetVoice?.(null);
-    };
-  }, []);
+  const voiceRef = useShellFlag<boolean>(
+    (bridge) =>
+      bridge.petVoiceEnabled && bridge.onPetVoice
+        ? { read: () => bridge.petVoiceEnabled!(), subscribe: (h) => bridge.onPetVoice!(h) }
+        : null,
+    (value) => value,
+    false, // 问不到就保持"不朗读"：安静比误读好
+  );
 
   // ---- 面板自动收起（托盘第六项，用户 10-03 报的"点开之后不收，得再点一下"）----
   // 秒数只有托盘能写；**旧壳没这条通道 ⇒ 默认 0 = 不收**，新界面跑在旧壳里不该多出
   // 一种"自己会收"的行为（与语音旗子同一套可选处理）。
-  const autoHideRef = useRef(0);
   const pointerInRef = useRef(false);
   const focusInRef = useRef(false);
   const speakingRef = useRef(false);
   const remainingRef = useRef(0);
   const panelRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    const bridge = shellBridge();
-    if (!bridge?.petPanelAutoHideMs) return;
-    let alive = true;
-    const accept = (ms: unknown) => {
-      autoHideRef.current = typeof ms === "number" && Number.isFinite(ms) && ms >= 0 ? ms : 0;
-    };
-    void bridge.petPanelAutoHideMs().then(accept).catch(() => undefined); // 问不到 = 不收
-    bridge.onPetPanelAutoHide?.((ms) => {
-      accept(ms);
-    });
-    return () => {
-      alive = false;
-      void alive; // 只留个引用，避免"注销了却没人说为什么还留着它"
-      bridge.onPetPanelAutoHide?.(null);
-    };
-  }, []);
+  // 秒数只有托盘能写；**旧壳没这条通道 ⇒ 默认 0 = 不收**，新界面跑在旧壳里不该多出
+  // 一种"自己会收"的行为。非法值（负、NaN）也按 0 处理 —— 一个坏数不该把面板锁在常开。
+  const autoHideRef = useShellFlag<number>(
+    (bridge) =>
+      bridge.petPanelAutoHideMs && bridge.onPetPanelAutoHide
+        ? { read: () => bridge.petPanelAutoHideMs!(), subscribe: (h) => bridge.onPetPanelAutoHide!(h) }
+        : null,
+    (ms) => (typeof ms === "number" && Number.isFinite(ms) && ms >= 0 ? ms : 0),
+    0, // 问不到 = 不收
+  );
 
   // "她正在说话"由已有的 `petStatus` 推导，不另开通道（与形象那条同源）。
   useEffect(() => {
@@ -780,6 +757,8 @@ export default function PetPage() {
     return () => window.clearInterval(timer);
     // 依赖只有 `expanded`：`expand` 每拍都是新函数，把它写进来会让计时器每渲染一次
     // 就重建一次 —— 那等于"页面一动，倒数就重来"，正是要避免的那件事。
+    // `autoHideRef` 同理：稳定 ref，只有 `.current` 变。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expanded]);
 
   /** 读出这一句。**两道闸**：托盘语音开关 **且**「显示消息内容」开着 —— 声音和文字一样
