@@ -14,6 +14,11 @@ import { Notice } from "../components/ui";
 import { useConfirm } from "../hooks/useConfirm";
 import { useToast, type Tone } from "../components/Toast";
 import { answeredByHint, describeTrim, STOP_HINT, type StreamMeta } from "../lib/stream";
+import {
+  modelNoticeFor,
+  type ModelsPayload,
+  type ServicesPayload,
+} from "../lib/modelNotice";
 import { buildTurns, type BuiltTurn } from "../lib/turns";
 import { useAutoScroll } from "../hooks/useAutoScroll";
 import { useChatStream } from "../hooks/useChatStream";
@@ -212,32 +217,13 @@ export default function ChatPage({
     if (!active && noticeLoadedRef.current) return;
     noticeLoadedRef.current = true;
     let cancelled = false;
-    type ModelsPayload = { default?: string | null };
-    type ServicesPayload = {
-      services?: { key: string; candidates?: { kind: string; available: boolean; label: string }[] }[];
-    };
     (async () => {
-      // 绝对无默认（2026-10-31 用户拍板）两形态：
-      //  ① 压根没设置（对话池空）→ "还没设置对话模型"，告诉去哪里设置；
-      //  ② 设置的是本机模型但它不在线 → 说清先启动本机服务或去服务页换一个模型。
-      // 从前①是一具幽灵：发送失败只弹通用的"请稍后重试"，没人知道该去哪儿。
+      // 两种形态与文案都在 `lib/modelNotice.ts`（那里能直接喂假数据测），这里只管取数。
       const models = await api.get<ModelsPayload>("/api/settings/models");
       if (cancelled) return;
-      if (!models.default) {
-        setModelNotice(
-          "还没设置对话模型：到「设置 → 服务」用「＋ 加入对话」排一个模型（第 1 位生效）。",
-        );
-        return;
-      }
-      const d = await api.get<ServicesPayload>("/api/services");
+      const services = models.default ? await api.get<ServicesPayload>("/api/services") : null;
       if (cancelled) return;
-      const modelsCat = (d.services ?? []).find((c) => c.key === "models");
-      const top = modelsCat?.candidates?.[0];
-      setModelNotice(
-        top && top.kind === "local" && top.available === false
-          ? `对话默认指向本机模型「${String(top.label)}」，但它现在不在线 —— 先把该本机服务启动起来，或到「设置 → 服务」换一个模型排到第 1 位。`
-          : null,
-      );
+      setModelNotice(modelNoticeFor(models, services));
     })().catch(() => {
       if (!cancelled) setModelNotice(null);
     });
