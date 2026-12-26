@@ -146,6 +146,75 @@ def test_unknown_role_yields_no_tools(registry: ToolRegistry, roles: RoleCardSer
         turn_context(state, _ctx(registry, roles))
 
 
+def _ctx_for_backend(
+    registry: ToolRegistry,
+    roles: RoleCardService,
+    *,
+    supports_tools: bool,
+    enabled_domains: Sequence[str] = (),
+) -> KernelContext:
+    """`_ctx` + 一台声明了工具能力位的后端（能力位只从本轮后端取）。"""
+    ctx = _ctx(registry, roles, enabled_domains=enabled_domains)
+    ctx.settings = Settings(
+        model_default="probe",
+        model_backends={
+            "probe": ModelBackend(model="m", provider="ollama", supports_tools=supports_tools)
+        },
+    )
+    return ctx
+
+
+def test_turn_context_drops_tools_when_backend_lacks_tool_support(
+    registry: ToolRegistry, roles: RoleCardService
+) -> None:
+    """后端 `supports_tools=false` → 本轮工具集清空。
+
+    直接钉 `turn_context` 的筛选那一行，不靠 `call_model` 间接跑到：这条判据是 bind 与
+    permitted 的**共同来源**，它错了两侧会一起错（模型看不见工具、执行侧也不认）。
+    """
+    rid = _role(roles)
+    ctx = _ctx_for_backend(registry, roles, supports_tools=False)
+    tools, _domains = turn_context({"current_role_id": rid, "model_name": "probe"}, ctx)
+    assert tools == []
+
+
+def test_turn_context_keeps_tools_when_backend_supports_them(
+    registry: ToolRegistry, roles: RoleCardService
+) -> None:
+    """对照组：`supports_tools=true` → 照常按域与白名单筛出工具。"""
+    rid = _role(roles)
+    ctx = _ctx_for_backend(registry, roles, supports_tools=True, enabled_domains=["dom"])
+    tools, _domains = turn_context({"current_role_id": rid, "model_name": "probe"}, ctx)
+    # 顺序由 registry 决定，不是本判据的一部分：只钉「两个都在」。
+    assert {t.name for t in tools} == {"kernel_tool", "domain_tool"}
+
+
+def test_turn_context_yields_nothing_when_whitelist_is_empty(
+    registry: ToolRegistry, roles: RoleCardService
+) -> None:
+    """白名单是空列表 ≠ 未声明：空列表 = 一个都不授权，返回空集。"""
+    cards(roles).create(
+        RoleCardCreate(role_id="none", role_name="空", system_prompt="x", tool_whitelist=[])
+    )
+    ctx = _ctx_for_backend(registry, roles, supports_tools=True, enabled_domains=["dom"])
+    tools, _domains = turn_context({"current_role_id": "none", "model_name": "probe"}, ctx)
+    assert tools == []
+
+
+def test_turn_context_whitelist_intersects_with_enabled_domains(
+    registry: ToolRegistry, roles: RoleCardService
+) -> None:
+    """白名单点了域工具、但该域没启用 → 交集为空（白名单不放宽插件开关）。"""
+    cards(roles).create(
+        RoleCardCreate(
+            role_id="want_dom", role_name="要域", system_prompt="x", tool_whitelist=["domain_tool"]
+        )
+    )
+    ctx = _ctx_for_backend(registry, roles, supports_tools=True, enabled_domains=[])
+    tools, _domains = turn_context({"current_role_id": "want_dom", "model_name": "probe"}, ctx)
+    assert tools == []
+
+
 def test_plugin_switched_off_mid_turn_is_reported_offline_not_denied(
     registry: ToolRegistry, roles: RoleCardService, wide_role: str
 ) -> None:
