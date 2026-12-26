@@ -182,7 +182,7 @@ export default function ChatToolbar({
               data-testid="role-menu"
               className="absolute bottom-full left-0 z-20 mb-2 flex max-h-[min(60vh,420px)] w-64 flex-col overflow-hidden rounded-xl border border-slate-200 bg-surface shadow-lg"
             >
-              <p className="shrink-0 bg-slate-50 px-3 py-1.5 text-11 font-medium text-slate-400">
+              <p className="shrink-0 bg-slate-50 px-3 py-1.5 text-11 font-medium text-slate-400 dark:bg-white/5">
                 选角色 = 进那个角色自己的那条对话（原来那条留在左侧）
               </p>
               {roles.length > ROLE_SEARCH_FROM && (
@@ -217,7 +217,7 @@ export default function ChatToolbar({
                           </span>
                         )}
                         {r.is_builtin && (
-                          <span className="rounded bg-slate-100 px-1 text-10 text-slate-400">
+                          <span className="rounded bg-slate-100 px-1 text-10 text-slate-400 dark:bg-white/10">
                             内置
                           </span>
                         )}
@@ -289,7 +289,7 @@ export default function ChatToolbar({
             </button>
             {grouped.map(([provider, list]) => (
               <div key={provider}>
-                <p className="bg-slate-50 px-3 py-1 text-11 font-medium text-slate-400">
+                <p className="bg-slate-50 px-3 py-1 text-11 font-medium text-slate-400 dark:bg-white/5">
                   {providerLabels[provider] ?? provider}
                 </p>
                 {list.map((b) => (
@@ -327,7 +327,7 @@ export default function ChatToolbar({
                         <button
                           onClick={() => setCtxOpen((c) => (c === b.name ? null : b.name))}
                           title="设置该模型的上下文窗口（num_ctx）"
-                          className="mr-2 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-10 text-slate-500 hover:bg-slate-200"
+                          className="mr-2 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-10 text-slate-500 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-300 dark:hover:bg-white/15"
                         >
                           {b.num_ctx ? `${Math.round(b.num_ctx / 1024)}k ▾` : "上下文 ▾"}
                         </button>
@@ -338,7 +338,7 @@ export default function ChatToolbar({
                       <button
                         onClick={() => setSampOpen((s) => (s === b.name ? null : b.name))}
                         title="采样惩罚（重复 / 频率 / 存在）：保存即热重建，下一轮生效"
-                        className="mr-2 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-10 text-slate-500 hover:bg-slate-200"
+                        className="mr-2 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-10 text-slate-500 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-300 dark:hover:bg-white/15"
                       >
                         {b.repeat_penalty != null ||
                         b.frequency_penalty != null ||
@@ -369,7 +369,7 @@ export default function ChatToolbar({
                               className={`rounded px-2 py-1 text-11 ${
                                 (b.num_ctx ?? null) === opt.value
                                   ? "bg-blue-600 text-white"
-                                  : "text-slate-600 hover:bg-slate-100"
+                                  : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10"
                               }`}
                             >
                               {opt.label}
@@ -400,7 +400,7 @@ export default function ChatToolbar({
                                   className={`rounded px-2 py-0.5 text-11 ${
                                     (b[f.key] ?? null) === opt.value
                                       ? "bg-blue-600 text-white"
-                                      : "text-slate-600 hover:bg-slate-100"
+                                      : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10"
                                   }`}
                                 >
                                   {opt.label}

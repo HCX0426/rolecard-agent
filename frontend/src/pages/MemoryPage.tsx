@@ -654,7 +654,7 @@ export default function MemoryPage() {
             className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
               memLayer === ""
                 ? "bg-slate-700 text-white"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-300 dark:hover:bg-white/15"
             }`}
           >
             全部 {mem ? mem.active_count : "…"}
@@ -670,7 +670,7 @@ export default function MemoryPage() {
                 className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
                   on
                     ? "bg-slate-700 text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-white/10 dark:text-slate-300 dark:hover:bg-white/15"
                 }`}
               >
                 {c.label} {mem ? n : "…"}
@@ -880,7 +880,7 @@ export default function MemoryPage() {
                     onClick={() => startEdit(item)}
                     disabled={itemBusy}
                     title="改这条的文字（事实对、话说错了就用它，不用删了重记）"
-                    className="shrink-0 rounded px-1.5 py-0.5 text-11 text-slate-500 hover:bg-slate-100"
+                    className="shrink-0 rounded px-1.5 py-0.5 text-11 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
                   >
                     改
                   </button>
@@ -888,7 +888,7 @@ export default function MemoryPage() {
                     onClick={() => void togglePin(item)}
                     disabled={itemBusy}
                     title={item.pinned ? "取消钉住（允许被淘汰/整理）" : "钉住（不参与淘汰与整理）"}
-                    className="shrink-0 rounded px-1.5 py-0.5 text-11 text-slate-500 hover:bg-slate-100"
+                    className="shrink-0 rounded px-1.5 py-0.5 text-11 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
                   >
                     {item.pinned ? "取消钉住" : "钉住"}
                   </button>

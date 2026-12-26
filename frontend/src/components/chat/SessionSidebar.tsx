@@ -163,7 +163,7 @@ export default function SessionSidebar({
                 className={`group mb-1 flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-sm ${
                   row?.thread_id === sessionId
                     ? "bg-blue-50 dark:bg-blue-900/30 text-blue-800"
-                    : "hover:bg-slate-50"
+                    : "hover:bg-slate-50 dark:hover:bg-white/5"
                 }`}
               >
                 <div className="min-w-0 flex-1">
@@ -190,7 +190,7 @@ export default function SessionSidebar({
                       e.stopPropagation();
                       onClearLane(row.thread_id, role.role_name);
                     }}
-                    className="shrink-0 rounded px-1 py-0.5 text-11 text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
+                    className="shrink-0 rounded px-1 py-0.5 text-11 text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10"
                     title={`清空与${role.role_name}的对话（角色卡、记忆与收件箱记录都不动）`}
                     aria-label={`清空与${role.role_name}的对话`}
                   >
@@ -208,7 +208,7 @@ export default function SessionSidebar({
               tabIndex={0}
               onKeyDown={rowActivate(() => onSelectSession(s.thread_id))}
               onClick={() => onSelectSession(s.thread_id)}
-              className="group mb-1 flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-slate-50"
+              className="group mb-1 flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-slate-50 dark:hover:bg-white/5"
               title="这个角色已经删掉了，而那段对话还在 —— 要清掉就删这一条"
             >
               <div className="min-w-0 flex-1">
@@ -224,7 +224,7 @@ export default function SessionSidebar({
                   e.stopPropagation();
                   if (await confirm({ title: "删除这条对话？", body: "对话及其全部消息将被永久删除，不可恢复。", confirmText: "删除", danger: true })) onDeleteOne(s.thread_id);
                 }}
-                className="shrink-0 rounded px-1 py-0.5 text-xs text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
+                className="shrink-0 rounded px-1 py-0.5 text-xs text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10"
                 title="删除对话"
                 aria-label="删除这条对话"
               >
@@ -284,7 +284,7 @@ export default function SessionSidebar({
                     tempPick === null ? onSelectSession(s.thread_id) : togglePick(s.thread_id),
                   )}
                   className={`group mb-1 flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-sm ${
-                    s.thread_id === sessionId ? "bg-blue-50 dark:bg-blue-900/30 text-blue-800" : "hover:bg-slate-50"
+                    s.thread_id === sessionId ? "bg-blue-50 dark:bg-blue-900/30 text-blue-800 dark:text-blue-200" : "hover:bg-slate-50 dark:hover:bg-white/5"
                   }`}
                   onClick={() => (tempPick === null ? onSelectSession(s.thread_id) : togglePick(s.thread_id))}
                 >
@@ -310,7 +310,7 @@ export default function SessionSidebar({
                       e.stopPropagation();
                       if (await confirm({ title: "删除这个对话？", body: "对话及其全部消息将被永久删除，不可恢复。", confirmText: "删除", danger: true })) onDeleteOne(s.thread_id);
                     }}
-                    className="shrink-0 rounded px-1 py-0.5 text-xs text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
+                    className="shrink-0 rounded px-1 py-0.5 text-xs text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10"
                     title="删除对话"
                     aria-label="删除这条对话"
                   >
