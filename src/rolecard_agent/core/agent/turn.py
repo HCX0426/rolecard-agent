@@ -32,7 +32,7 @@ from typing import Any, ClassVar
 from langchain_core.messages import AIMessageChunk, RemoveMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 
-from rolecard_agent.base.observability import TraceEvent, Tracer, scrub_endpoints
+from rolecard_agent.base.observability import TraceEvent, Tracer, logline, scrub_endpoints
 from rolecard_agent.base.text import text_of
 from rolecard_agent.config import ChatModelNotSet
 from rolecard_agent.core.agent.graph import MODEL_NODE, TOOLS_NODE
@@ -436,7 +436,16 @@ def run_turn(
             # 正是连接泄漏的根，2026-10-04 审查快照的连接泄漏条目）。
             # 实参 = 本轮追加进检查点的消息数（含输入那条用户消息）；断线/失败轮次
             # 数的是**实际已提交**的部分 —— 计数永远贴着检查点的真相。
-            after_turn(appended[0])
+            # 钩子**不许**把已经交付的一轮变成失败：这里是 `finally`，检查点此刻已提交，
+            # 用户那边回复已经到齐 —— 让异常从这里冒出去，`run_turn` 外层的 except 会把它
+            # 翻成一条 error 帧，于是"回复在历史里、界面却说这轮出错"，用户会以为要重发。
+            # 真实触发面：`_schedule_distill` 往 `DISTILL_POOL` 提交时，池已 shutdown
+            # （停机窗口）会抛 `RuntimeError: cannot schedule new futures after shutdown`。
+            try:
+                after_turn(appended[0])
+            except Exception as exc:  # noqa: BLE001 - 收尾钩子失败不是这一轮的失败
+                # 留痕而不是静默：提取没排上队是真该被看见的事，只是不该用"这轮失败"来讲。
+                logline("warning", "after-turn-failed", f"轮后钩子失败（本轮已提交）：{exc}")
 
 
 #: 一轮等锁的上限（秒）：短等待。拿不到就明确拒绝（error 帧，409 的 SSE 形态），

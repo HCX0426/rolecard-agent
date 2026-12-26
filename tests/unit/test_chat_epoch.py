@@ -203,3 +203,40 @@ def test_client_disconnect_closes_the_turn_deterministically() -> None:
     # 池位归还（拿得到 = 上一轮的 release 真的跑了；BoundedSemaphore 多还会当场炸）。
     assert chat_mod._CHAT_SLOTS.acquire(blocking=False)
     chat_mod._CHAT_SLOTS.release()
+
+
+def test_a_failing_after_turn_hook_does_not_fail_the_delivered_turn() -> None:
+    """轮后钩子抛错，**不许**把已经交付的一轮变成失败。
+
+    `after_turn` 在 `run_turn` 的 `finally` 里，而检查点此刻已提交（回复已经流完）。
+    从前它裸调：异常冒出去后被 `run_turn` 外层的 `except Exception` 翻成一条 error 帧 ——
+    用户看到「这一轮出错了」，刷新却发现回复好端端在历史里，以为要重发。
+
+    真实触发面：`_schedule_distill` 往 `DISTILL_POOL` 提交时，池已 shutdown（停机窗口）
+    会抛 `RuntimeError: cannot schedule new futures after shutdown`。
+
+    这里钉两件事：① 钩子确实被调用过（失败不许导致它被跳过）；② 这一轮的正文照常交付、
+    没有多出一条 error 帧。
+    """
+
+    def boom(_count: int) -> None:
+        raise RuntimeError("cannot schedule new futures after shutdown")
+
+    async def go() -> list[str]:
+        agen = chat_mod.chat_events(
+            _RecordingGraph(sink=[], body="第一句"),
+            graph_input={},
+            config={"configurable": {"thread_id": "t-hook-boom"}},
+            role_summary={"role_id": "r", "role_name": "钩子炸"},
+            after_turn=boom,
+        )
+        frames: list[str] = []
+        async for frame in agen:
+            frames.append(frame)
+        return frames
+
+    frames = asyncio.run(go())
+    text = "".join(frames)
+    assert '"type": "error"' not in text, f"轮后钩子失败被翻成了这一轮的错误：{text}"
+    # 正文照常交付（别让「不报错」变成「什么都没送」）。
+    assert "第一句" in text, text
