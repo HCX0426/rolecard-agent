@@ -687,5 +687,155 @@ describe("记忆卡「清空」的二次确认（2026-10-30 交互审计的回�
   });
 });
 
+describe("记忆页加载/切换保护（2026-12-26 界面优化批）", () => {
+  const basePayload = {
+    enabled: true,
+    role_id: null,
+    content: "原始记忆",
+    items: [
+      { id: 7, text: "原始记忆", source: "chat", pinned: false, hit_count: 2, last_hit_at: null, created_at: null },
+    ],
+    active_count: 1,
+    limit: 200,
+    over_limit: false,
+  };
+
+  it("切分层有未保存修改要确认：取消不切，确认才切并读新层", async () => {
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/roles") return [{ role_id: "r1", role_name: "角色1" }];
+      if (url === "/api/settings/memory") return basePayload;
+      if (url === "/api/settings/memory?category=project")
+        return { ...basePayload, category: "project", content: "项目层内容", items: [], active_count: 0 };
+      if (url === "/api/settings/runtime") return { groups: [] };
+      return {};
+    });
+    render(<MemoryPage />);
+    const ta = (await screen.findByDisplayValue("原始记忆")) as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "改了" } });
+    fireEvent.click(screen.getByRole("button", { name: /项目记忆 0/ }));
+    expect(await screen.findByText("切换分层将丢弃未保存的修改")).toBeTruthy();
+    fireEvent.click(screen.getByText("取消"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByDisplayValue("改了")).toBeTruthy();
+    expect(apiMock.get).not.toHaveBeenCalledWith("/api/settings/memory?category=project");
+
+    fireEvent.click(screen.getByRole("button", { name: /项目记忆 0/ }));
+    fireEvent.click(await screen.findByText("确认"));
+    await waitFor(() =>
+      expect(apiMock.get).toHaveBeenCalledWith("/api/settings/memory?category=project"),
+    );
+    expect(await screen.findByDisplayValue("项目层内容")).toBeTruthy();
+  });
+
+  it("切作用域后旧桶内容立即清掉、加载中保存禁用，不许把旧内容写进新桶", async () => {
+    let resolveR1!: (value: unknown) => void;
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/roles") return [{ role_id: "r1", role_name: "角色1" }];
+      if (url === "/api/settings/memory") return basePayload;
+      if (url === "/api/settings/memory?role_id=r1")
+        return new Promise((res) => {
+          resolveR1 = res;
+        });
+      if (url === "/api/settings/runtime") return { groups: [] };
+      return {};
+    });
+    render(<MemoryPage />);
+    await screen.findByDisplayValue("原始记忆");
+    fireEvent.change(memScopeSelect(), { target: { value: "r1" } });
+    expect(await screen.findByText("正在加载记忆…")).toBeTruthy();
+    expect(screen.queryByDisplayValue("原始记忆")).toBeNull();
+    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "清空" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => {
+      resolveR1({ ...basePayload, role_id: "r1", content: "角色1的记忆" });
+    });
+    expect(await screen.findByDisplayValue("角色1的记忆")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByDisplayValue("原始记忆")).toBeNull();
+  });
+
+  it("加载失败给顶部错误+重试，不显示「0 条」空态；重试成功恢复正常", async () => {
+    let fail = true;
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/roles") return [{ role_id: "r1", role_name: "角色1" }];
+      if (url === "/api/settings/memory") {
+        if (fail) {
+          fail = false;
+          throw new Error("boom");
+        }
+        return basePayload;
+      }
+      if (url === "/api/settings/runtime") return { groups: [] };
+      return {};
+    });
+    render(<MemoryPage />);
+    expect(await screen.findByText(/加载失败：/)).toBeTruthy();
+    expect(screen.queryByText(/全部 0/)).toBeNull();
+    expect(screen.getByPlaceholderText(/加载失败，重试后再编辑/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByDisplayValue("原始记忆")).toBeTruthy();
+    expect(screen.queryByText(/加载失败：/)).toBeNull();
+  });
+
+  it("新增/编辑/合并失败时保留草稿、编辑态与合并选择", async () => {
+    const twoItems = {
+      ...basePayload,
+      content: "第一条\n第二条",
+      items: [
+        { id: 7, text: "第一条", source: "chat", pinned: false, hit_count: 1, last_hit_at: null, created_at: null },
+        { id: 8, text: "第二条", source: "chat", pinned: false, hit_count: 1, last_hit_at: null, created_at: null },
+      ],
+      active_count: 2,
+    };
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/roles") return [{ role_id: "r1", role_name: "角色1" }];
+      if (url.startsWith("/api/settings/memory")) return twoItems;
+      if (url === "/api/settings/runtime") return { groups: [] };
+      return {};
+    });
+    apiMock.post.mockRejectedValue(new Error("boom"));
+    apiMock.patch.mockRejectedValue(new Error("boom"));
+    render(<MemoryPage />);
+    await screen.findByText("第一条");
+
+    // 新增失败：输入框里的内容不能被清掉
+    const newInput = (await screen.findByPlaceholderText(/手动记一条事实/)) as HTMLInputElement;
+    fireEvent.change(newInput, { target: { value: "新事实" } });
+    fireEvent.click(await enabledButton("记住"));
+    expect(await screen.findByText(/操作失败/)).toBeTruthy();
+    expect(newInput.value).toBe("新事实");
+
+    // 编辑失败：行内编辑框与草稿都还在
+    fireEvent.click(screen.getAllByRole("button", { name: "改" })[0]);
+    const editBox = (await screen.findByLabelText("改这条记忆")) as HTMLInputElement;
+    fireEvent.change(editBox, { target: { value: "改过的第一条" } });
+    const row = editBox.closest("li") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(apiMock.patch).toHaveBeenCalled());
+    expect((await screen.findByLabelText("改这条记忆") as HTMLInputElement).value).toBe("改过的第一条");
+
+    // 合并失败：仍保持已选 2 条与合并草稿
+    fireEvent.click(within(row).getByRole("button", { name: "取消" }));
+    const picks = await screen.findAllByLabelText("选择这条记忆用于合并");
+    fireEvent.click(picks[0]);
+    fireEvent.click(picks[1]);
+    const merge = (await screen.findByLabelText("合并后的句子")) as HTMLTextAreaElement;
+    fireEvent.change(merge, { target: { value: "合并后的句子" } });
+    fireEvent.click(screen.getByRole("button", { name: /合并（留 1 条）/ }));
+    await waitFor(() => expect(apiMock.post).toHaveBeenCalled());
+    expect(await screen.findByText(/已选 2 条/)).toBeTruthy();
+    expect((screen.getByLabelText("合并后的句子") as HTMLTextAreaElement).value).toBe("合并后的句子");
+  });
+
+  it("要紧程度常显可操作；角色作用域下给出可见的开关禁用说明（不只靠 title）", async () => {
+    render(<MemoryPage />);
+    const tier = await screen.findByLabelText(/要紧程度/);
+    expect(tier.closest("label")?.className ?? "").not.toMatch(/opacity-0/);
+    fireEvent.change(memScopeSelect(), { target: { value: "r1" } });
+    expect(await screen.findByText(/注入开关是全局设置/)).toBeTruthy();
+  });
+});
+
 // 主动开口总闸条的用例随组件**整体迁走**（2026-10-30 搬去角色卡页托管）：
 // 现在住在 components/ReachoutMasterCard.test.tsx —— 这一页不再管主动开口。

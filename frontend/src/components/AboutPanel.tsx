@@ -9,15 +9,19 @@ import { ShellReleaseCard } from "./ShellReleaseCard";
 import { UpdateCheckCard } from "./UpdateCheckCard";
 import { UpdatePrefsCard } from "./UpdatePrefsCard";
 import { describeError } from "../lib/errors";
-import { useAppearance } from "../lib/appearance";
+import { useAppearance, type ThemeMode } from "../lib/appearance";
 
 // ---------------------------------------------------------------- 关于与系统状态
 
 export function AboutPanel({
   theme,
+  themeMode,
+  onSelectThemeMode,
   onToggleTheme,
 }: {
   theme?: string;
+  themeMode?: ThemeMode;
+  onSelectThemeMode?: (mode: ThemeMode) => void;
   onToggleTheme?: () => void;
 }) {
   const [info, setInfo] = useState<{
@@ -27,7 +31,10 @@ export function AboutPanel({
     sessions: number;
   }>({ defaultBackend: "…", plugins: "…", roles: 0, sessions: 0 });
   const [refreshed, setRefreshed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [bgMsg, setBgMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const refreshedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadInfo = useCallback(async () => {
     const [ms, domains, roles, sessions] = await Promise.all([
@@ -47,6 +54,28 @@ export function AboutPanel({
   useEffect(() => {
     loadInfo().catch((e) => setLoadError(`加载失败：${describeError(e)}`));
   }, [loadInfo]);
+
+  useEffect(
+    () => () => {
+      if (refreshedTimer.current) clearTimeout(refreshedTimer.current);
+    },
+    [],
+  );
+
+  async function refreshInfo() {
+    setRefreshing(true);
+    try {
+      await loadInfo();
+      setLoadError("");
+      setRefreshed(true);
+      if (refreshedTimer.current) clearTimeout(refreshedTimer.current);
+      refreshedTimer.current = setTimeout(() => setRefreshed(false), 2000);
+    } catch (e) {
+      setLoadError(`刷新失败：${describeError(e)}`);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   const bgInputRef = useRef<HTMLInputElement>(null);
   const {
@@ -71,9 +100,9 @@ export function AboutPanel({
       form.append("file", file);
       const body = await api.post<{ url: string }>("/api/appearance/background", form);
       setBgImage(body.url);
-      setLoadError("背景图已设置");
+      setBgMsg({ ok: true, text: "背景图已设置" });
     } catch (e) {
-      setLoadError(`背景图上传失败：${describeError(e)}`);
+      setBgMsg({ ok: false, text: `背景图上传失败：${describeError(e)}` });
     }
   }
 
@@ -147,18 +176,54 @@ export function AboutPanel({
               aria-label="界面透明度滑杆"
             />
           </label>
-          {onToggleTheme && (
+          {(onToggleTheme || onSelectThemeMode) && (
             <span className="flex items-center gap-2 text-xs text-slate-500">
               明暗
               <span className="rounded-lg bg-slate-100 px-2 py-1">
-                {theme === "dark" ? "深色" : "浅色"}
+                {theme === "dark" ? "暗色" : "亮色"}
               </span>
-              <button
-                onClick={onToggleTheme}
-                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:border-blue-300 dark:hover:border-blue-700"
-              >
-                切换为{theme === "dark" ? "浅色" : "深色"}
-              </button>
+              {onSelectThemeMode ? (
+                <span
+                  role="group"
+                  aria-label="明暗模式"
+                  className="inline-flex overflow-hidden rounded-lg border border-slate-200"
+                >
+                  {(
+                    [
+                      ["light", "亮色"],
+                      ["dark", "暗色"],
+                      ["system", "跟随系统"],
+                    ] as const
+                  ).map(([value, label]) => {
+                    const active = (themeMode ?? "system") === value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onSelectThemeMode(value)}
+                        className={`px-2.5 py-1 text-xs ${
+                          active
+                            ? "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
+                            : "text-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </span>
+              ) : (
+                onToggleTheme && (
+                  <button
+                    type="button"
+                    onClick={onToggleTheme}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:border-blue-300 dark:hover:border-blue-700"
+                  >
+                    切换为{theme === "dark" ? "亮色" : "暗色"}
+                  </button>
+                )
+              )}
             </span>
           )}
         </div>
@@ -196,6 +261,15 @@ export function AboutPanel({
                 移除
               </Button>
             </>
+          )}
+          {bgMsg && (
+            <span
+              className={`text-11 ${
+                bgMsg.ok ? "text-emerald-600 dark:text-emerald-400" : "text-red-600 dark:text-red-400"
+              }`}
+            >
+              {bgMsg.text}
+            </span>
           )}
           <label className="flex items-center gap-1.5 text-xs text-slate-500">
             模糊
@@ -239,16 +313,9 @@ export function AboutPanel({
           <h3 className="text-sm font-medium text-slate-900">系统状态</h3>
           {/* 「刷新状态」原来长在演示数据卡上（用户 2026-11-09：那卡"点了没啥反应"）——
               它刷的其实就是这四个计数，收进本卡标题行，动机和效果对得上。 */}
-          <button
-            onClick={async () => {
-              await loadInfo();
-              setRefreshed(true);
-              setTimeout(() => setRefreshed(false), 2000);
-            }}
-            className="rounded-lg border border-slate-200 bg-surface px-3 py-1.5 text-xs text-slate-600 hover:border-blue-300 dark:hover:border-blue-700"
-          >
-            {refreshed ? "已刷新 ✓" : "刷新状态"}
-          </button>
+          <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refreshInfo()}>
+            {refreshing ? "刷新中…" : refreshed ? "已刷新 ✓" : "刷新状态"}
+          </Button>
         </div>
         {loadError && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{loadError}</p>}
         <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
@@ -257,7 +324,7 @@ export function AboutPanel({
             <dd className="font-mono">{info.defaultBackend}</dd>
           </div>
           <div className="flex justify-between border-b border-slate-50 py-1">
-            <dt className="text-slate-400">领域插件（启用/注册）</dt>
+            <dt className="text-slate-400">领域数量</dt>
             <dd className="font-mono">{info.plugins}</dd>
           </div>
           <div className="flex justify-between border-b border-slate-50 py-1">
@@ -271,7 +338,7 @@ export function AboutPanel({
         </dl>
         <p className="mt-2 text-11 text-slate-400">
           对话默认谁算、失败时依次回退给谁 → 在「服务」里改；模型的增删与它的密钥 → 在「模型」里改。
-          插件的启停在左侧「插件」页（停用立即生效）。
+          领域常开，某个角色能用哪些工具 → 在角色卡的工具白名单里改。
         </p>
       </Card>
 

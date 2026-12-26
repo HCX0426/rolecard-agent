@@ -188,6 +188,9 @@ body,
 }
 
 :root {
+  /* 明暗轴交给样式表：原生控件/滚动条跟随 .dark（data-theme 与它同步写入，见 appearance.ts）。
+     颜色本身全部由下面的 CSS 变量切换，JS 不写任何具体颜色。 */
+  color-scheme: light;
   /* 角色强调色（JS 按当前角色改写 --accent）。它只参与"糖衣"那几处，不决定底色。
      —— 从前这里还有一条 `--accent-ink`（accent 的深墨档，本意是抬升压在其上的白字对比度），
      但全仓**没有任何 var() 读它**（src 与构建产物两侧都数过：声明 2 / 消费 0），主按钮
@@ -241,6 +244,7 @@ body,
   --surface-under: transparent;
 }
 .dark {
+  color-scheme: dark;
   --bg-base: #171412;
   --bg-ink: #f4efe7;
   --bg-ink-soft: #b6a894;

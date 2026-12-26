@@ -134,7 +134,8 @@ describe("服务页真实探测（配额纪律：真请求只在首载与『重�
     await screen.findByText("后端1");
     fireEvent.click(screen.getByText("重新检测"));
     await waitFor(() => expect(probes()).toBe(2));
-    fireEvent.click(screen.getByText("重新检测"));
+    const again = await screen.findByRole("button", { name: "重新检测" });
+    fireEvent.click(again);
     await waitFor(() => expect(probes()).toBe(3));
   });
 
@@ -142,6 +143,76 @@ describe("服务页真实探测（配额纪律：真请求只在首载与『重�
     apiMock.post.mockRejectedValueOnce(new Error("探测炸了"));
     render(<ServicesPanel />);
     expect(await screen.findByText("后端1")).toBeTruthy();
+  });
+
+  it("重新检测在途：按钮禁用显示检测中，连点不重复发探测", async () => {
+    const { act, fireEvent } = await import("@testing-library/react");
+    let release: (v: unknown) => void = () => {};
+    const pending = new Promise((resolve) => {
+      release = resolve;
+    });
+    render(<ServicesPanel />);
+    await waitFor(() => expect(probes()).toBe(1));
+    await screen.findByText("后端1");
+    apiMock.post.mockReturnValueOnce(pending);
+    fireEvent.click(screen.getByText("重新检测"));
+    const busyBtn = (await screen.findByRole("button", { name: "检测中…" })) as HTMLButtonElement;
+    expect(busyBtn.disabled).toBe(true);
+    fireEvent.click(busyBtn);
+    expect(probes()).toBe(2);
+    await act(async () => {
+      release({ probed: 0, results: [] });
+    });
+    expect(await screen.findByRole("button", { name: "重新检测" })).toBeTruthy();
+    expect(probes()).toBe(2);
+  });
+
+  it("重新检测失败如实提示，不显示已重新检测", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    render(<ServicesPanel />);
+    await waitFor(() => expect(probes()).toBe(1));
+    await screen.findByText("后端1");
+    apiMock.post.mockRejectedValueOnce(new Error("探测炸了"));
+    fireEvent.click(screen.getByText("重新检测"));
+    expect(await screen.findByText(/重新检测失败：.*探测炸了/)).toBeTruthy();
+    expect(screen.queryByText(/已重新检测/)).toBeNull();
+  });
+
+  it("首载读台账失败：给错误与重试，重试成功恢复面板", async () => {
+    let fail = true;
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/services") {
+        if (fail) {
+          fail = false;
+          throw new Error("读台账炸了");
+        }
+        return VIEW;
+      }
+      if (url === "/api/settings/models") return { providers: [], fallbacks: [], default: "" };
+      return {};
+    });
+    const { fireEvent } = await import("@testing-library/react");
+    render(<ServicesPanel />);
+    expect(await screen.findByText(/加载失败：.*读台账炸了/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText("后端1")).toBeTruthy();
+  });
+
+  it("不可用原因直接显示在行内（不仅 title）", async () => {
+    const candidate = {
+      ...VIEW.services[0].candidates[0],
+      available: false,
+      reason: "实测不可用：402 额度不足",
+    };
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/services") {
+        return { services: [{ ...VIEW.services[0], candidates: [candidate] }] };
+      }
+      if (url === "/api/settings/models") return { providers: [], fallbacks: [], default: "" };
+      return {};
+    });
+    render(<ServicesPanel />);
+    expect(await screen.findByText("实测不可用：402 额度不足")).toBeTruthy();
   });
 });
 
@@ -151,11 +222,16 @@ describe("页签重新激活时重取台账（模型页刚删的模型，切回�
   const probes = () =>
     apiMock.post.mock.calls.filter((c: unknown[]) => c[0] === "/api/services/probe").length;
 
-  it("隐藏→显示触发一次 /api/services 重取；探测仍是首载那一次", async () => {
+  it("隐藏期间零请求：首次显示才发一次探测并取台账，之后再切回只重取", async () => {
     const { rerender } = render(<ServicesPanel visible={false} />);
-    await waitFor(() => expect(probes(), "常驻挂载的首载探测照发").toBe(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(probes(), "隐藏的页签不该发真实探测").toBe(0);
+    expect(reads(), "隐藏的页签也不该读台账").toBe(0);
+    rerender(<ServicesPanel visible={true} />);
     await screen.findByText("后端1");
+    await waitFor(() => expect(probes()).toBe(1));
     const before = reads();
+    rerender(<ServicesPanel visible={false} />);
     rerender(<ServicesPanel visible={true} />);
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     expect(probes(), "激活只重取本地台账，不许重发探测").toBe(1);

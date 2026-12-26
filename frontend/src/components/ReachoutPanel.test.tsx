@@ -282,3 +282,58 @@ describe("抽屉那一格「她此刻为什么静默」", () => {
     expect(onClose).toHaveBeenCalled();
   });
 });
+
+describe("ReachoutPanel 角色筛选与加载态", () => {
+  const twoRoles = [
+    row(),
+    row({
+      id: 2,
+      role_id: "archivist",
+      role_name: "医学档案管理员",
+      text: "管理员的那条",
+      thread_id: "s_proactive_archivist",
+    }),
+  ];
+
+  it("筛了某个角色之后，其他角色仍留在下拉里可以直接切回去", async () => {
+    apiMock.getReachouts.mockImplementation((roleId?: string) =>
+      Promise.resolve(
+        roleId
+          ? page({ items: twoRoles.filter((r) => r.role_id === roleId), unread: 1 })
+          : page({ items: twoRoles, unread: 2 }),
+      ),
+    );
+    renderPanel();
+    await screen.findByText("今天腰还酸吗？");
+    const select = document.querySelector("select") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual([
+      "全部角色",
+      "通用助手",
+      "医学档案管理员",
+    ]);
+    fireEvent.change(select, { target: { value: "archivist" } });
+    await waitFor(() => expect(apiMock.getReachouts).toHaveBeenCalledWith("archivist"));
+    const after = document.querySelector("select") as HTMLSelectElement;
+    expect(after).toBeTruthy();
+    expect([...after.options].map((o) => o.textContent)).toEqual([
+      "全部角色",
+      "通用助手",
+      "医学档案管理员",
+    ]);
+    fireEvent.change(after, { target: { value: "" } });
+    await waitFor(() => expect(screen.getByText("今天腰还酸吗？")).toBeTruthy());
+  });
+
+  it("首载有加载占位；失败给原因与重试", async () => {
+    let rejectFirst!: (e: Error) => void;
+    apiMock.getReachouts
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectFirst = reject; }))
+      .mockResolvedValueOnce(page());
+    renderPanel();
+    expect(screen.getByText("加载中…")).toBeTruthy();
+    rejectFirst(new Error("boom"));
+    expect(await screen.findByText(/加载失败：boom/)).toBeTruthy();
+    fireEvent.click(screen.getByText("重试"));
+    expect(await screen.findByText("今天腰还酸吗？")).toBeTruthy();
+  });
+});

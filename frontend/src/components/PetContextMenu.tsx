@@ -27,13 +27,39 @@ export default function PetContextMenu({
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    // 打开即把焦点交给第一个可用项：键盘用户（Enter / Shift+F10 / 菜单键打开）可直接走
+    // Tab/方向键，不用再猜焦点还在原来那行上。
+    ref.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')?.focus();
     // 点外面 / Esc / 窗口失焦都收。用捕获阶段：面板里那些 handler 先看到事件也无所谓，
     // 这一层只负责"落在菜单外就关"，不拦任何默认行为。
     const away = (event: PointerEvent) => {
       if (!ref.current?.contains(event.target as Node)) onClose();
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      const items = [
+        ...(ref.current?.querySelectorAll<HTMLButtonElement>(
+          'button[role="menuitem"]:not(:disabled)',
+        ) ?? []),
+      ];
+      if (items.length === 0) return;
+      const current = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        items[(current + 1) % items.length].focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        items[(current - 1 + items.length) % items.length].focus();
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        items[0].focus();
+      } else if (event.key === "End") {
+        event.preventDefault();
+        items[items.length - 1].focus();
+      }
     };
     window.addEventListener("pointerdown", away, true);
     window.addEventListener("keydown", key);

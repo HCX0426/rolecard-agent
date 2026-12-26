@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, EllipsisText, Notice, PageHeader, Tag } from "../components/ui";
+import { Button, EllipsisText, Modal, Notice, PageHeader, Tag } from "../components/ui";
 import TimelineDrawer from "../components/TimelineDrawer";
 import { WorkspacePanel } from "../components/WorkspacePanel";
 import { ReachoutMasterCard } from "../components/ReachoutMasterCard";
@@ -92,6 +92,9 @@ export default function RolesPage({
   const [timelineFor, setTimelineFor] = useState<{ role_id: string; role_name: string } | null>(
     null,
   );
+  // 导出是三选一（带记忆 / 仅卡本体 / 取消）。以前借用 useConfirm 的布尔确认，把
+  // 取消/Esc/点遮罩都压成了「只导卡本体」并真的开始下载（三态动作被压成二态）。
+  const [exportFor, setExportFor] = useState<RoleCard | null>(null);
   // null=全部工具（后端语义），custom=按勾选的白名单
   const [wlMode, setWlMode] = useState<"all" | "custom">("all");
   const [catalog, setCatalog] = useState<ToolCatalog | null>(null);
@@ -343,6 +346,28 @@ export default function RolesPage({
       await load();
     } catch (e) {
       setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
+    }
+  }
+
+  async function doExport(role: RoleCard, withMemory: boolean) {
+    setExportFor(null);
+    try {
+      const { blob, filename } = await api.exportRoleCard(
+        role.role_id,
+        withMemory ? "pinned_active" : undefined,
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatus({
+        ok: true,
+        msg: `已导出 ${role.role_id}${withMemory ? "（含置顶记忆）" : ""}`,
+      });
+    } catch (e) {
+      setStatus({ ok: false, msg: `导出失败：${describeError(e)}` });
     }
   }
 
@@ -854,34 +879,7 @@ export default function RolesPage({
                     size="sm"
                     type="button"
                     className="text-xs"
-                    onClick={async () => {
-                      // 导出（R1031-13）：记忆**永不默认随卡走**。这一问就是设计稿 §3
-                      // 的"显式勾选"—— 确定 = 只带置顶且未失效的那几行；取消 = 卡本体。
-                      const withMemory = await confirm({
-                        title: `导出「${r.role_name}」为角色卡文件？`,
-                        body: "「带记忆导出」只带置顶且未失效的记忆行；其余记忆永不出门。",
-                        confirmText: "带记忆导出",
-                        cancelText: "只导卡本体",
-                      });
-                      try {
-                        const { blob, filename } = await api.exportRoleCard(
-                          r.role_id,
-                          withMemory ? "pinned_active" : undefined,
-                        );
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = filename;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                        setStatus({
-                          ok: true,
-                          msg: `已导出 ${r.role_id}${withMemory ? "（含置顶记忆）" : ""}`,
-                        });
-                      } catch (e) {
-                        setStatus({ ok: false, msg: `导出失败：${describeError(e)}` });
-                      }
-                    }}
+                    onClick={() => setExportFor(r)}
                   >
                     导出
                   </Button>
@@ -913,6 +911,33 @@ export default function RolesPage({
         onClose={() => setTimelineFor(null)}
         onOpenThread={onOpenThread}
       />
+      <Modal
+        open={exportFor !== null}
+        onClose={() => setExportFor(null)}
+        title={exportFor ? `导出「${exportFor.role_name}」为角色卡文件？` : ""}
+        footer={
+          <>
+            <Button variant="outline" type="button" onClick={() => setExportFor(null)}>
+              取消
+            </Button>
+            <Button
+              variant="outline"
+              type="button"
+              onClick={() => exportFor && void doExport(exportFor, false)}
+            >
+              只导卡本体
+            </Button>
+            <Button type="button" onClick={() => exportFor && void doExport(exportFor, true)}>
+              带记忆导出
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs leading-relaxed text-slate-500">
+          导出（R1031-13）：记忆永不默认随卡走。「带记忆导出」只带置顶且未失效的记忆行；
+          其余记忆永不出门。取消（含 Esc / 点遮罩）不会下载任何文件。
+        </p>
+      </Modal>
     </div>
   );
 }

@@ -237,6 +237,9 @@ function GenericDomainData({
   displayName: string;
 }) {
   const [records, setRecords] = useState<GenericRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadErr, setLoadErr] = useState("");
+  const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [draft, setDraft] = useState({
@@ -258,17 +261,25 @@ function GenericDomainData({
 
   const load = useCallback(async () => {
     const req = ++reqRef.current;
-    const rows = await api.listDomainRecords(domain, {
-      limit: PAGE_SIZE + 1,
-      offset: page * PAGE_SIZE,
-    });
-    if (req !== reqRef.current) return; // 已切到别的域/页：这份旧表整包作废
-    setHasMore(rows.length > PAGE_SIZE);
-    setRecords(rows.slice(0, PAGE_SIZE));
+    setLoading(true);
+    setLoadErr("");
+    try {
+      const rows = await api.listDomainRecords(domain, {
+        limit: PAGE_SIZE + 1,
+        offset: page * PAGE_SIZE,
+      });
+      if (req !== reqRef.current) return; // 已切到别的域/页：这份旧表整包作废
+      setHasMore(rows.length > PAGE_SIZE);
+      setRecords(rows.slice(0, PAGE_SIZE));
+    } catch (e) {
+      if (req === reqRef.current) setLoadErr(`加载失败：${describeError(e)}`);
+    } finally {
+      if (req === reqRef.current) setLoading(false);
+    }
   }, [domain, page]);
 
   useEffect(() => {
-    load().catch((e) => setStatus({ ok: false, msg: `加载失败：${describeError(e)}` }));
+    void load();
   }, [load]);
 
   function fmt(r: GenericRecord): string {
@@ -289,12 +300,48 @@ function GenericDomainData({
     });
   }
 
+  /** 新建/修正共用的校验：标签必填；数值必须是有限数字（不能静默 NaN→null）；
+   *  数值与文本至少一个。返回 null 表示不合法（原因写进 status）。 */
+  function validatedDraft(): {
+    label: string;
+    value_text: string | null;
+    value_num: number | null;
+    unit: string | null;
+    note: string | null;
+  } | null {
+    const label = draft.label.trim();
+    if (!label) {
+      setStatus({ ok: false, msg: "标签必填" });
+      return null;
+    }
+    const rawNum = draft.value_num.trim();
+    let valueNum: number | null = null;
+    if (rawNum !== "") {
+      const parsed = Number(rawNum);
+      if (!Number.isFinite(parsed)) {
+        setStatus({ ok: false, msg: "数值必须是有效数字" });
+        return null;
+      }
+      valueNum = parsed;
+    }
+    const text = draft.value_text.trim();
+    if (valueNum === null && !text) {
+      setStatus({ ok: false, msg: "数值与文本至少填一个" });
+      return null;
+    }
+    return {
+      label,
+      value_text: text || null,
+      value_num: valueNum,
+      unit: draft.unit.trim() || null,
+      note: draft.note.trim() || null,
+    };
+  }
+
   async function saveEdit(id: string) {
-    const changes: Record<string, unknown> = { label: draft.label.trim() };
-    changes.value_text = draft.value_text.trim() || null;
-    changes.value_num = draft.value_num.trim() === "" ? null : Number(draft.value_num);
-    changes.unit = draft.unit.trim() || null;
-    changes.note = draft.note.trim() || null;
+    const changes = validatedDraft();
+    if (!changes || busy) return;
+    setBusy(true);
     try {
       await api.patchDomainRecord(domain, id, changes);
       setEditId(null);
@@ -302,42 +349,40 @@ function GenericDomainData({
       await load();
     } catch (e) {
       setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
+    } finally {
+      setBusy(false);
     }
   }
 
   async function remove(id: string) {
+    if (busy) return;
+    setBusy(true);
     try {
       await api.deleteDomainRecord(domain, id);
       setStatus({ ok: true, msg: "已删除" });
-      await load();
+      if (records.length <= 1 && page > 0) setPage((p) => p - 1);
+      else await load();
     } catch (e) {
       setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
+    } finally {
+      setBusy(false);
     }
   }
 
   async function submit() {
-    if (!draft.label.trim()) {
-      setStatus({ ok: false, msg: "标签必填" });
-      return;
-    }
-    if (!draft.value_text.trim() && draft.value_num.trim() === "") {
-      setStatus({ ok: false, msg: "数值与文本至少填一个" });
-      return;
-    }
+    const payload = validatedDraft();
+    if (!payload || busy) return;
+    setBusy(true);
     try {
-      await api.addDomainRecord(domain, {
-        label: draft.label.trim(),
-        value_text: draft.value_text.trim() || null,
-        value_num: draft.value_num.trim() === "" ? null : Number(draft.value_num),
-        unit: draft.unit.trim() || null,
-        note: draft.note.trim() || null,
-      });
+      await api.addDomainRecord(domain, payload);
       setAdding(false);
       setDraft({ label: "", value_text: "", value_num: "", unit: "", note: "" });
       setStatus({ ok: true, msg: "已新增" });
       await load();
     } catch (e) {
       setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -371,13 +416,24 @@ function GenericDomainData({
             <input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} placeholder="备注（可选）" className={`${cls} w-32`} />
           </div>
           <div className="mt-2 flex items-center gap-2">
-            <Button variant="primary" onClick={submit}
-              className="rounded px-3 py-1 text-xs hover:bg-blue-700">保存</Button>
-            <button onClick={() => setAdding(false)} className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100">取消</button>
+            <Button variant="primary" onClick={submit} disabled={busy}
+              className="rounded px-3 py-1 text-xs hover:bg-blue-700">{busy ? "保存中…" : "保存"}</Button>
+            <button type="button" onClick={() => setAdding(false)} disabled={busy} className="rounded px-2 py-1 text-xs text-slate-500 hover:bg-slate-100">取消</button>
           </div>
         </div>
       )}
-      {records.length === 0 ? (
+      {loadErr ? (
+        <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50/50 p-3 text-xs dark:border-red-900/40 dark:bg-red-900/10">
+          <span className="text-red-600 dark:text-red-400">{loadErr}</span>
+          <Button variant="outline" size="sm" onClick={() => void load()}>
+            重试
+          </Button>
+        </div>
+      ) : loading ? (
+        <p className="rounded-lg border border-slate-200 bg-surface p-6 text-center text-xs text-slate-400">
+          正在加载记录…
+        </p>
+      ) : records.length === 0 ? (
         <div className="rounded-lg border border-dashed border-slate-200 bg-surface text-center text-xs text-slate-400 p-8">
           该域还没有数据：点上方「＋ 新增记录」补录。
         </div>
@@ -406,9 +462,9 @@ function GenericDomainData({
                           <input value={draft.value_text} onChange={(e) => setDraft({ ...draft, value_text: e.target.value })} placeholder="文本值" className={`${cls} w-32`} />
                           <input value={draft.unit} onChange={(e) => setDraft({ ...draft, unit: e.target.value })} placeholder="单位（可选）" className={`${cls} w-20`} />
                           <input value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} placeholder="备注" className={`${cls} w-28`} />
-                          <Button variant="primary" onClick={() => saveEdit(r.id)}
-                            className="rounded px-2.5 py-1 hover:bg-blue-700">保存</Button>
-                          <button onClick={() => setEditId(null)} className="rounded px-2 py-1 text-slate-500 hover:bg-slate-100">取消</button>
+                          <Button variant="primary" onClick={() => void saveEdit(r.id)} disabled={busy}
+                            className="rounded px-2.5 py-1 hover:bg-blue-700">{busy ? "保存中…" : "保存"}</Button>
+                          <button type="button" onClick={() => setEditId(null)} disabled={busy} className="rounded px-2 py-1 text-slate-500 hover:bg-slate-100">取消</button>
                         </div>
                       </td>
                     </>
@@ -423,6 +479,7 @@ function GenericDomainData({
                           variant="ghost"
                           size="sm"
                           type="button"
+                          disabled={busy}
                           className="px-2 py-1 text-red-600 hover:bg-red-50 dark:text-red-400 dark:bg-red-900/30 dark:hover:bg-red-900/30"
                           onClick={async () => {
                             if (await confirm({ title: "删除这条记录？", body: "将删除该条领域数据，不可恢复。", confirmText: "确认删除", danger: true })) remove(r.id);

@@ -4,7 +4,7 @@
 // 对齐主流 AI-IDE 的 MCP 界面惯例：每 server 一行 + 交通灯状态 + 可展开看工具 + 表单/粘贴 JSON
 // 两种接入。安全红线：这是 operator 动作，绝不暴露成 LLM 自助安装；URL 过 SSRF 边界（后端校验）；
 // headers 只写不回读（后端掩码，编辑留空=保留）。
-import { Button } from "../components/ui";
+import { Button, Notice } from "../components/ui";
 import { useCallback, useEffect, useState } from "react";
 import {
   api,
@@ -51,7 +51,14 @@ function StatusDot({ test }: { test: RowTest }) {
       ? `已连接 · ${test.result.tool_count} 个工具`
       : `失败：${test.result.error ?? "未知错误"}`;
   }
-  return <span title={title} className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${cls}`} />;
+  return (
+    <span
+      role="img"
+      aria-label={title}
+      title={title}
+      className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${cls}`}
+    />
+  );
 }
 
 export function ExtensionPanel() {
@@ -61,6 +68,7 @@ export function ExtensionPanel() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loadErr, setLoadErr] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [form, setForm] = useState<Draft | null>(null); // null=收起；编辑时 form.id 锁定
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -79,8 +87,13 @@ export function ExtensionPanel() {
   }, []);
 
   useEffect(() => {
-    load().catch((e) => setStatus({ ok: false, msg: `加载失败：${describeError(e)}` }));
+    load().catch((e) => setLoadErr(`加载失败：${describeError(e)}`));
   }, [load]);
+
+  function retryLoad() {
+    setLoadErr("");
+    load().catch((e) => setLoadErr(`加载失败：${describeError(e)}`));
+  }
 
   function openAdd() {
     setEditingId(null);
@@ -188,25 +201,39 @@ export function ExtensionPanel() {
     }
     setBusy("paste");
     const errs: string[] = [];
+    const failed: [string, (typeof entries)[number][1]][] = [];
     let n = 0;
-    for (const [id, cfg] of entries) {
-      try {
-        await api.post("/api/mcp/servers", {
-          id,
-          display_name: cfg.name || id,
-          url: cfg.url as string,
-          headers: cfg.headers || {},
-          enabled: true,
-        });
-        n += 1;
-      } catch (e) {
-        errs.push(`${id}: ${describeError(e)}`);
+    try {
+      for (const [id, cfg] of entries) {
+        try {
+          await api.post("/api/mcp/servers", {
+            id,
+            display_name: cfg.name || id,
+            url: cfg.url as string,
+            headers: cfg.headers || {},
+            enabled: true,
+          });
+          n += 1;
+        } catch (e) {
+          errs.push(`${id}: ${describeError(e)}`);
+          failed.push([id, cfg]);
+        }
       }
+      await load();
+    } catch (e) {
+      setStatus({ ok: false, msg: `批量接入中断：${describeError(e)}` });
+      return;
+    } finally {
+      setBusy(null);
     }
-    await load();
-    setBusy(null);
-    setPasteOpen(false);
-    setPasteText("");
+    if (failed.length > 0) {
+      // 失败条目留在文本框里可重试；成功的已经从列表消失，不重复提交。
+      setPasteOpen(true);
+      setPasteText(JSON.stringify({ mcpServers: Object.fromEntries(failed) }, null, 2));
+    } else {
+      setPasteOpen(false);
+      setPasteText("");
+    }
     setStatus(
       errs.length
         ? { ok: n > 0, msg: `接入 ${n} 个，${errs.length} 个失败 —— ${errs.join("; ")}` }
@@ -226,7 +253,19 @@ export function ExtensionPanel() {
     }
   }
 
-  if (!loaded) return <p className="text-sm text-slate-500">加载中…</p>;
+  if (!loaded) {
+    if (loadErr) {
+      return (
+        <div className="mt-6 space-y-3">
+          <Notice tone="error">{loadErr}</Notice>
+          <Button variant="outline" size="sm" onClick={retryLoad}>
+            重试
+          </Button>
+        </div>
+      );
+    }
+    return <p className="text-sm text-slate-500">加载中…</p>;
+  }
 
   return (
     <div className="mt-6 flex flex-col gap-6">
@@ -270,6 +309,7 @@ export function ExtensionPanel() {
             <textarea
               value={pasteText}
               onChange={(e) => setPasteText(e.target.value)}
+              aria-label="粘贴 MCP server JSON"
               placeholder={'{\n  "mcpServers": {\n    "my-tools": { "url": "https://example.com/mcp", "headers": { "Authorization": "***" } }\n  }\n}'}
               className="h-28 w-full rounded border border-slate-200 bg-surface p-2 font-mono text-xs"
             />

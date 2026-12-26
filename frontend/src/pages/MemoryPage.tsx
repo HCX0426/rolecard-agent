@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type RoleCard, type RuntimePayload, type MemoryPayload, type MemoryItem } from "../api";
 import { useConfirm } from "../hooks/useConfirm";
-import { Button, Card } from "../components/ui";
+import { Button, Card, Notice } from "../components/ui";
 import { describeError } from "../lib/errors";
 
 // 响应契约（R1031-30）：GET/PUT `/api/settings/memory` 的精确手模在 `api/memory.ts`
@@ -102,6 +102,11 @@ export default function MemoryPage() {
   const [memDraft, setMemDraft] = useState("");
   const [memMsg, setMemMsg] = useState("");
   const [memErr, setMemErr] = useState("");
+  /** 读桶在途：期间旧桶内容必须先清空、所有可写控件锁定 —— 否则切到新作用域/分层后
+   *  旧内容仍能保存，写进的是新桶（数据损坏，不只是显示错位）。 */
+  const [memLoading, setMemLoading] = useState(true);
+  /** 读桶失败（与操作失败 `memErr` 分开：它要顶部 Notice + 重试，而不是底部一行小字）。 */
+  const [loadErr, setLoadErr] = useState("");
   // 记忆作用域："" = 全局用户记忆；否则 = 该角色的专属记忆（回忆触发用的那个桶）。
   // 注入开关是全局的，角色作用域只读/改条目、不能改开关。
   const [memScope, setMemScope] = useState("");
@@ -157,16 +162,46 @@ export default function MemoryPage() {
 
   const loadMemory = useCallback(async (scope: string, layer: string) => {
     const seq = ++loadSeqRef.current;
-    const m = await api.get<MemoryPayload>(memoryUrl(scope, layer));
-    if (seq !== loadSeqRef.current) return; // 已切到别的桶：这份旧响应整包作废
-    setMem(m);
-    setMemDraft(m.content);
+    setMemLoading(true);
+    setLoadErr("");
+    try {
+      const m = await api.get<MemoryPayload>(memoryUrl(scope, layer));
+      if (seq !== loadSeqRef.current) return; // 已切到别的桶：这份旧响应整包作废
+      setMem(m);
+      setMemDraft(m.content);
+    } catch (e) {
+      if (seq !== loadSeqRef.current) return;
+      setMem(null);
+      setMemDraft("");
+      setLoadErr(`加载失败：${describeError(e)}`);
+    } finally {
+      if (seq === loadSeqRef.current) setMemLoading(false);
+    }
   }, []);
 
   useEffect(() => {
     loadRoles().catch((e) => setMemErr(`角色列表加载失败：${describeError(e)}`));
-    loadMemory(memScope, memLayer).catch((e) => setMemErr(`加载失败：${describeError(e)}`));
+    void loadMemory(memScope, memLayer);
   }, [loadRoles, loadMemory, memScope, memLayer]);
+
+  /** 切桶/切层前把旧桶的视图、草稿与选择清干净：旧内容不许挂在新作用域下被保存。 */
+  function resetBucketView() {
+    setMem(null);
+    setMemDraft("");
+    setEditingId(null);
+    setEditDraft("");
+    setMergePick([]);
+    setMergeDraft("");
+    setMemMsg("");
+    setMemErr("");
+    setLoadErr("");
+    setMemLoading(true);
+  }
+
+  function retryLoad() {
+    resetBucketView();
+    void loadMemory(memScope, memLayer);
+  }
 
   async function changeMemScope(next: string) {
     if (next === memScope) return;
@@ -178,13 +213,26 @@ export default function MemoryPage() {
       });
       if (!ok) return;
     }
+    resetBucketView();
     setMemScope(next);
-    setMemMsg("");
-    setMemErr("");
+  }
+
+  async function changeMemLayer(next: string) {
+    if (next === memLayer) return;
+    // 分层切换与作用域切换同一套未保存确认：旧层草稿不许被静默丢弃。
+    if (mem && memDraft !== mem.content) {
+      const ok = await confirm({
+        title: "切换分层将丢弃未保存的修改",
+        body: "当前分层有未保存的修改，切换会丢弃。是否继续？",
+      });
+      if (!ok) return;
+    }
+    resetBucketView();
+    setMemLayer(next);
   }
 
   async function toggleMemory() {
-    if (!mem || memScope) return; // 注入开关是全局的，角色作用域不可改
+    if (!mem || memLoading || memScope) return; // 注入开关是全局的，角色作用域不可改
     setMemErr("");
     setMemMsg("");
     try {
@@ -200,6 +248,7 @@ export default function MemoryPage() {
   }
 
   async function saveMemory() {
+    if (!mem || memLoading) return;
     setMemErr("");
     setMemMsg("");
     try {
@@ -218,6 +267,7 @@ export default function MemoryPage() {
   }
 
   async function clearMemory() {
+    if (!mem || memLoading) return;
     // 破坏性大过"删除一条"：一键抹掉整桶，必须有二次确认 —— 单条删除有、整桶清空反而
     // 裸奔是交互审计抓出来的不一致（收件箱/知识库的清空全都有确认）。
     const what = memLayer
@@ -296,6 +346,7 @@ export default function MemoryPage() {
    * 事实 —— 什么时候花这个钱由用户决定。响应里带整理后的同一份视图，所以列表当场刷新。
    */
   async function consolidateNow() {
+    if (!mem || memLoading) return;
     setMemErr("");
     setMemMsg("");
     setConsolidating(true);
@@ -322,8 +373,9 @@ export default function MemoryPage() {
     }
   }
 
-  /** 逐条操作都直接采用响应里的 payload —— 面板显示的就是后端算完的那份，不在前端猜顺序。 */
-  async function withItems(run: () => Promise<MemoryPayload>, ok: string) {
+  /** 逐条操作都直接采用响应里的 payload —— 面板显示的就是后端算完的那份，不在前端猜顺序。
+   *  返回是否成功：调用方只在成功后清草稿/关编辑/清合并选择 —— 失败时把用户的输入留住。 */
+  async function withItems(run: () => Promise<MemoryPayload>, ok: string): Promise<boolean> {
     setMemErr("");
     setMemMsg("");
     setItemBusy(true);
@@ -332,8 +384,10 @@ export default function MemoryPage() {
       setMem(m);
       setMemDraft(m.content);
       setMemMsg(ok);
+      return true;
     } catch (e) {
       setMemErr(`操作失败：${describeError(e)}`);
+      return false;
     } finally {
       setItemBusy(false);
     }
@@ -341,7 +395,7 @@ export default function MemoryPage() {
 
   const addFact = () => {
     const text = newFact.trim();
-    if (!text) return;
+    if (!text || !mem || memLoading) return;
     void withItems(
       () =>
         api.post<MemoryPayload>(`/api/settings/memory/item${scopeQs()}`, {
@@ -352,7 +406,9 @@ export default function MemoryPage() {
           category: memLayer || "longterm",
         }),
       "已记住",
-    ).then(() => setNewFact(""));
+    ).then((ok) => {
+      if (ok) setNewFact("");
+    });
   };
 
   const togglePin = (item: MemoryItem) =>
@@ -411,12 +467,14 @@ export default function MemoryPage() {
    *  所以这里在清空时把「保存」置灰而不是发一个空句子过去。 */
   const saveEdit = (item: MemoryItem) => {
     const text = editDraft.trim();
-    if (!text) return;
+    if (!text || memLoading) return;
     if (text === item.text) return cancelEdit(); // 一个字没改：不发没必要的写
     void withItems(
       () => api.patch<MemoryPayload>(`/api/settings/memory/item/${item.id}${scopeQs()}`, { text }),
       "已更新这条记忆",
-    ).then(cancelEdit);
+    ).then((ok) => {
+      if (ok) cancelEdit();
+    });
   };
 
   const togglePick = (id: number) =>
@@ -436,14 +494,16 @@ export default function MemoryPage() {
 
   const doMerge = () => {
     const [keep, drop] = picked;
-    if (!keep || !drop) return;
+    if (!keep || !drop || memLoading) return;
     void withItems(
       () =>
         api.post<MemoryPayload>(`/api/settings/memory/item/${keep.id}/merge/${drop.id}${scopeQs()}`, {
           text: mergeDraft.trim() || null,
         }),
       "已合并成一条（原来那条没有删，只是不再被引用）",
-    ).then(() => setMergePick([]));
+    ).then((ok) => {
+      if (ok) setMergePick([]);
+    });
   };
 
   /** 读"哪几层每轮注入"的**生效值**（runtime 覆盖；"未设置" = 出厂默认 longterm+self）。 */
@@ -514,7 +574,7 @@ export default function MemoryPage() {
           <h2 className="text-base font-semibold text-slate-900">记忆</h2>
           <button
             onClick={toggleMemory}
-            disabled={!mem || !!memScope}
+            disabled={!mem || memLoading || !!memScope}
             title={memScope ? "注入开关是全局设置，切到「全局记忆」才能改" : undefined}
             className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
               mem?.enabled
@@ -528,6 +588,21 @@ export default function MemoryPage() {
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
           每轮对话都带上这里的事实 —— 对话、主动开口、桌宠共用这一份。
         </p>
+        {!memLoading && memScope && (
+          <p className="mt-0.5 text-11 text-slate-400">
+            注入开关是全局设置 —— 切到「全局记忆」才能改。
+          </p>
+        )}
+        {loadErr && (
+          <Notice tone="error" className="mt-2">
+            <span className="flex flex-wrap items-center gap-2">
+              {loadErr}
+              <Button variant="outline" size="sm" onClick={retryLoad} disabled={memLoading}>
+                重试
+              </Button>
+            </span>
+          </Notice>
+        )}
       <Card className="mt-4 p-5">
         <h3 className="text-sm font-medium text-slate-900">跨会话记忆</h3>
         <div className="mt-2 flex items-center gap-2">
@@ -554,7 +629,7 @@ export default function MemoryPage() {
               variant="outline"
               size="sm"
               onClick={consolidateNow}
-              disabled={!mem || consolidating || (mem?.active_count ?? 0) < 2}
+              disabled={!mem || memLoading || consolidating || (mem?.active_count ?? 0) < 2}
               disabledHint={
                 (mem?.active_count ?? 0) < 2 ? "至少两条活跃记忆才有可整理的" : undefined
               }
@@ -575,14 +650,14 @@ export default function MemoryPage() {
             藏进了抽屉，用户不知道哪一层是空的。 */}
         <div className="mt-3 flex flex-wrap items-center gap-1.5">
           <button
-            onClick={() => setMemLayer("")}
+            onClick={() => void changeMemLayer("")}
             className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
               memLayer === ""
                 ? "bg-slate-700 text-white"
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200"
             }`}
           >
-            全部 {mem?.active_count ?? 0}
+            全部 {mem ? mem.active_count : "…"}
           </button>
           {CATEGORY_META.map((c) => {
             const n = mem?.counts?.[c.key] ?? 0;
@@ -590,7 +665,7 @@ export default function MemoryPage() {
             return (
               <button
                 key={c.key}
-                onClick={() => setMemLayer(on ? "" : c.key)}
+                onClick={() => void changeMemLayer(on ? "" : c.key)}
                 title={c.hint}
                 className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
                   on
@@ -598,7 +673,7 @@ export default function MemoryPage() {
                     : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                 }`}
               >
-                {c.label} {n}
+                {c.label} {mem ? n : "…"}
               </button>
             );
           })}
@@ -614,6 +689,7 @@ export default function MemoryPage() {
               <input
                 type="checkbox"
                 checked={injectLayers.includes(memLayer)}
+                disabled={memLoading}
                 onChange={(e) => void toggleInjectLayer(memLayer, e.target.checked)}
               />
               每轮注入
@@ -630,7 +706,7 @@ export default function MemoryPage() {
           <span className="shrink-0">每 N 轮模型调用完成后自动提取一次</span>
           <select
             value={cadence}
-            disabled={!mem || extractBusy}
+            disabled={!mem || memLoading || extractBusy}
             onChange={(e) => void changeExtractCadence(e.target.value)}
             className="rounded-lg border border-slate-200 bg-surface px-2 py-1 text-xs text-slate-700"
           >
@@ -644,6 +720,13 @@ export default function MemoryPage() {
         </div>
         {/* 逐条列表 = 事实面（后端按 近因×频次 排，钉住的在前）；下面的 textarea 只是同一批
             条目的"原文视图 + 整段覆写"，不是第二份记忆。 */}
+        {memLoading && (
+          <div className="mt-3 space-y-2" role="status" aria-live="polite">
+            <p className="text-xs text-slate-500">正在加载记忆…</p>
+            <div className="h-8 animate-pulse rounded-lg bg-slate-100" />
+            <div className="h-8 animate-pulse rounded-lg bg-slate-100" />
+          </div>
+        )}
         <div className="mt-2.5 flex gap-2">
           <input
             value={newFact}
@@ -651,11 +734,11 @@ export default function MemoryPage() {
             onKeyDown={(e) => {
               if (e.key === "Enter") addFact();
             }}
-            disabled={!mem || itemBusy}
+            disabled={!mem || memLoading || itemBusy}
             placeholder="手动记一条事实（一句话）"
             className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-surface px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-400 focus:outline-none"
           />
-          <Button variant="primary" onClick={addFact} disabled={!mem || itemBusy || !newFact.trim()}
+          <Button variant="primary" onClick={addFact} disabled={!mem || memLoading || itemBusy || !newFact.trim()}
             className="rounded-lg px-3 py-1.5 text-xs">
             记住
           </Button>
@@ -764,15 +847,15 @@ export default function MemoryPage() {
                   <span className="min-w-0 flex-1 break-words text-slate-700">
                     {item.text}
                     {/* 元信息收干净（2026-10-31，dsh 生态共识：界面呈现"记忆是什么、归哪一轨"，
-                        来源与命中次数是内部统计 → 收进 title 悬停）。要紧程度是真实生效的档位
-                        （注入带【要紧】标记），保留但悬停行才出现——平时每行只留归属。 */}
+                    来源与命中次数是内部统计 → 收进 title 悬停）。要紧程度是真实生效的档位
+                    （注入带【要紧】标记），保留常显——键盘/触屏也能改，不再 hover 才出现。 */}
                     <span
                       className="mt-0.5 block text-10 text-slate-400"
                       title={`来源：${SOURCE_LABEL[item.source] ?? item.source} · 注入过 ${item.hit_count} 次`}
                     >
                       {CATEGORY_LABEL[item.category ?? "longterm"] ?? "长期记忆"}
                       {item.pinned ? " · 已钉住" : ""}
-                      <label className="ml-1.5 inline-flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                      <label className="ml-1.5 inline-flex items-center gap-1">
                         <select
                           value={String(item.importance ?? 1)}
                           disabled={itemBusy}
@@ -842,18 +925,28 @@ export default function MemoryPage() {
           onChange={(e) => setMemDraft(e.target.value)}
           rows={5}
           disabled={!mem}
-          placeholder={mem ? (mem.content ? "" : memScope ? "该角色还没有专属记忆。" : "暂无全局记忆。") : "加载中…"}
+          placeholder={
+            mem
+              ? mem.content
+                ? ""
+                : memScope
+                  ? "该角色还没有专属记忆。"
+                  : "暂无全局记忆。"
+              : memLoading
+                ? "正在加载…"
+                : "加载失败，重试后再编辑"
+          }
           className="mt-2.5 w-full resize-y rounded-lg border border-slate-200 bg-surface p-2.5 font-mono text-xs text-slate-700 focus:border-blue-400 focus:outline-none"
         />
         </details>
         <div className="mt-2 flex items-center gap-2">
-          <Button variant="primary" onClick={saveMemory} disabled={!mem}
+          <Button variant="primary" onClick={saveMemory} disabled={!mem || memLoading}
             className="rounded-lg px-3 py-1.5 text-xs disabled:opacity-50">
             保存
           </Button>
           <button
             onClick={clearMemory}
-            disabled={!mem}
+            disabled={!mem || memLoading}
             className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:border-red-300 hover:text-red-600 disabled:opacity-50"
           >
             清空

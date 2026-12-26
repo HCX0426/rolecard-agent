@@ -62,6 +62,10 @@ export function AddModelDrawer({
   const [wantVision, setWantVision] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // POST 已成功、但能力标记 PATCH 失败：模型已经在库里，不能报"加入失败"骗用户再点
+  // （会撞重名）。保留抽屉、标成已加入并展示这半截失败；之后可在模型卡片上补测。
+  const [addedName, setAddedName] = useState("");
+  const [addedWarning, setAddedWarning] = useState("");
   // 用户有没有亲手改过 key。预填只在没改过时发生：改过之后再换供应商，
   // 输入框归空而不是被目录的 hint 顶掉他刚打的东西。
   const [keyTouched, setKeyTouched] = useState(false);
@@ -87,6 +91,9 @@ export function AddModelDrawer({
       setWantTools(false);
       setWantVision(false);
       setError("");
+      setBusy(false);
+      setAddedName("");
+      setAddedWarning("");
       setKeyTouched(false);
     }
   }, [open, groups, catalog]);
@@ -163,6 +170,7 @@ export function AddModelDrawer({
   async function add() {
     setBusy(true);
     setError("");
+    setAddedWarning("");
     try {
       const res = await api.post<{ added: { name: string } }>(
         "/api/settings/models",
@@ -170,15 +178,25 @@ export function AddModelDrawer({
       );
       const name = res.added.name;
       if (probe && (probe.tools !== null || probe.vision !== null)) {
-        await api.patch(`/api/settings/models/${name}/capabilities`, {
-          supports_tools: probe.tools,
-          supports_vision: probe.vision,
-        });
+        try {
+          await api.patch(`/api/settings/models/${name}/capabilities`, {
+            supports_tools: probe.tools,
+            supports_vision: probe.vision,
+          });
+        } catch (e) {
+          setAddedName(name);
+          setAddedWarning(
+            `模型 ${name} 已加入，但能力标记没写上：${describeError(e)}。可先关闭本抽屉，之后在模型卡片上点「探测」补测。`,
+          );
+          onAdded(name);
+          return;
+        }
       }
       onAdded(name);
       onClose();
     } catch (e) {
       setError(`加入失败：${describeError(e)}`);
+    } finally {
       setBusy(false);
     }
   }
@@ -197,16 +215,18 @@ export function AddModelDrawer({
           </Button>
           <Button
             onClick={add}
-            disabled={!tested || !model.trim() || busy}
+            disabled={!tested || !model.trim() || busy || !!addedName}
             disabledHint={
-              !model.trim()
-                ? "先选或填一个模型名"
-                : tested
-                  ? ""
-                  : "先测试通过才能加入（点左边的「测试连接」）"
+              addedName
+                ? "这个模型已经加入 —— 关闭抽屉即可，能力标记可在卡片上补测"
+                : !model.trim()
+                  ? "先选或填一个模型名"
+                  : tested
+                    ? ""
+                    : "先测试通过才能加入（点左边的「测试连接」）"
             }
           >
-            {busy ? "加入中…" : "加入"}
+            {addedName ? "已加入" : busy ? "加入中…" : "加入"}
           </Button>
         </>
       }
@@ -400,6 +420,11 @@ export function AddModelDrawer({
         {error && (
           <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/30 dark:text-red-400">
             {error}
+          </p>
+        )}
+        {addedWarning && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+            {addedWarning}
           </p>
         )}
       </div>

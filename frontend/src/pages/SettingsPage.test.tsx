@@ -4,7 +4,7 @@
 // （模型 / 服务 / 关于 / 运行环境 / 审计）：记忆族用例随「记忆」页签迁往
 // MemoryPage.test.tsx，主动开口可写卡的用例同去 —— 这里保留运行环境那侧的
 // "只读并指向写点"断言（单写点纪律的两半，各自住在写点所在页与只读展示页）。
-// （设置页子页签常驻挂载 + hidden —— jsdom 查询不看 CSS，各面板同屏可查。）
+// （设置页子页签 2026-12-26 起「首次激活才挂载、之后保持挂载 + hidden」—— 断言前先点开对应页签。）
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -116,15 +116,38 @@ describe("SettingsPage 页签结构（Batch 5 拆帖；2026-10-30 记忆三卡�
 
   it("主动开口两行在运行环境里只读并指向「记忆」页签（单写点在那边）", async () => {
     renderPage();
-    // 只读指针跟写点走：2026-10-30 起写点是顶层「记忆」页签的主动开口卡
-    expect((await screen.findAllByText("在「记忆」页签修改")).length).toBe(2);
+    fireEvent.click(screen.getByRole("button", { name: "运行环境" }));
+    // 只读指针跟写点走：2026-12-26 起写点在角色卡页的主动开口卡
+    expect((await screen.findAllByText("在「角色卡」页的主动开口卡修改")).length).toBe(2);
   });
 
   it("关于与系统状态页含 外观 / 关于 / 系统状态 三块", async () => {
     renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "关于与系统状态" }));
     expect(await screen.findByText("外观")).toBeTruthy();
     expect(screen.getByText("关于")).toBeTruthy();
     expect(screen.getByText("系统状态")).toBeTruthy();
+  });
+
+  it("外观的明暗模式是 亮色 / 暗色 / 跟随系统 三选一", async () => {
+    const onSelect = vi.fn();
+    render(
+      <SettingsPage
+        theme="light"
+        themeMode="light"
+        onSelectThemeMode={onSelect}
+        onToggleTheme={() => {}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "关于与系统状态" }));
+    const group = await screen.findByRole("group", { name: "明暗模式" });
+    expect(within(group).getByRole("button", { name: "亮色" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    fireEvent.click(within(group).getByRole("button", { name: "暗色" }));
+    expect(onSelect).toHaveBeenCalledWith("dark");
+    fireEvent.click(within(group).getByRole("button", { name: "跟随系统" }));
+    expect(onSelect).toHaveBeenCalledWith("system");
   });
 });
 
@@ -145,6 +168,7 @@ describe("审计面板：展开键是后端下发的唯一 id（R102-17）", () 
       return base(url);
     });
     render(<SettingsPage theme="light" onToggleTheme={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "审计" }));
     const btnA = (await screen.findByText('{"who": "甲的详情"}')).closest("button");
     const btnB = screen.getByText('{"who": "乙的详情"}').closest("button");
     fireEvent.click(btnA!);
@@ -208,6 +232,7 @@ describe("运行环境页的「她此刻为什么静默」", () => {
     render(
       <SettingsPage theme="light" onToggleTheme={() => {}} />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "运行环境" }));
     const box = await screen.findByTestId("quiet-status");
     expect(box.textContent).toContain("爱莉希雅 静默中");
     expect(box.textContent).toContain("距上次说话不足 66 分钟");
@@ -221,6 +246,7 @@ describe("运行环境页的「她此刻为什么静默」", () => {
     render(
       <SettingsPage theme="light" onToggleTheme={() => {}} />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "运行环境" }));
     expect((await screen.findAllByText("主动开口")).length).toBeGreaterThan(0);
     expect(screen.queryByTestId("quiet-status")).toBeNull();
   });
@@ -230,6 +256,7 @@ describe("运行环境页的「她此刻为什么静默」", () => {
     render(
       <SettingsPage theme="light" onToggleTheme={() => {}} />,
     );
+    fireEvent.click(screen.getByRole("button", { name: "运行环境" }));
     await screen.findByTestId("quiet-status");
     const input = screen.getByDisplayValue("60");
     fireEvent.change(input, { target: { value: "90" } });
@@ -252,11 +279,11 @@ describe("运行环境页的「她此刻为什么静默」", () => {
 describe("演示数据卡退场（用户 2026-11-09：「有啥用，感觉没啥用」）", () => {
   it("「关于」页签不再有演示数据卡，刷新状态收进系统状态卡", async () => {
     render(<SettingsPage theme="light" onToggleTheme={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "关于与系统状态" }));
     // 演示数据那张卡整体删除：一句与按钮都对不上活的话，不该占着页签。
     expect(screen.queryByText("演示数据")).toBeNull();
     expect(screen.queryByText(/虚构档案可由脚本重建/)).toBeNull();
     // 「刷新状态」保留，但挪进系统状态卡标题行 —— 它刷的就是那四个计数。
-    fireEvent.click(screen.getByRole("button", { name: "关于与系统状态" }));
     const stateCard = screen.getByText("系统状态").closest("div");
     expect(within(stateCard as HTMLElement).getByRole("button", { name: /刷新状态/ })).toBeTruthy();
   });
@@ -268,11 +295,16 @@ describe("设置页服务签的激活重取（接线：模型页删行后切回�
   const reads = () =>
     apiMock.get.mock.calls.filter((c) => c[0] === "/api/services").length;
 
-  it("切到『服务』页签多一次台账 GET；探测不跟着重发（配额只在首载与重新检测）", async () => {
+  it("首次切到『服务』页签才发一次探测；来回切换只多本地 GET（探测不重发）", async () => {
     render(<SettingsPage theme="light" onToggleTheme={() => {}} />);
-    // 面板常驻挂载：页面一打开首载探测就已发出（与页签是否点开无关）
+    // 懒挂载：停在模型页时服务页还没挂，零探测、零台账读取。
+    expect(probes()).toBe(0);
+    expect(reads()).toBe(0);
+    fireEvent.click(screen.getByRole("button", { name: "服务" }));
     await waitFor(() => expect(probes()).toBe(1));
+    await waitFor(() => expect(reads()).toBeGreaterThan(0));
     const before = reads();
+    fireEvent.click(screen.getByRole("button", { name: "模型" }));
     fireEvent.click(screen.getByRole("button", { name: "服务" }));
     await waitFor(() => expect(reads()).toBeGreaterThan(before));
     expect(probes(), "切页签只许本地 GET 重取").toBe(1);

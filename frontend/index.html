@@ -18,13 +18,14 @@
         var p = localStorage.getItem("rolecard.palette");
         de.setAttribute("data-material", m === "panel" ? "panel" : "glass");
         de.setAttribute("data-palette", p === "cool" ? "cool" : "warm");
-        // 明暗：**键不存在时才读系统偏好** —— 这是 React 侧 useTheme 的 initial()，从前
-        // 这份首帧脚本压根不管明暗，于是深色用户每次启动都先闪一帧浅色再翻。实测这帧
-        // 闪在首绘之前（.dark 挂在 t=35ms，first-paint 在 t=704ms），用户看不到，但
-        // 壳的着陆页与它之间确实有两种配色。现在两处同判据、同一时刻落地。
+        // 明暗：键只记用户明确选过的 light/dark，**缺键/脏值 = 跟随系统** —— 与 React 侧
+        // readThemeMode/resolveTheme 同一判据。先挂 .dark（Tailwind dark 变体与 CSS 变量），
+        // 再写 data-theme（语义标记）；原生控件的 color-scheme 由 index.css 的 :root/.dark 承担。
+        // 从前这份首帧脚本压根不管明暗，深色用户每次启动先闪一帧浅色；现在两处同一时刻落地。
         var t = localStorage.getItem("theme");
         var dark = t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
         de.classList.toggle("dark", dark);
+        de.setAttribute("data-theme", dark ? "dark" : "light");
         // 透明度滑块 → 实心度：CSS 那一路是被 color-mix(色 X%, transparent) 消费的，
         // X 是"留多少色"，与滑块的"透多少"方向相反 —— 必须做一次 100 - a。
         var raw = localStorage.getItem("rolecard.alpha");

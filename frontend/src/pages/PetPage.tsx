@@ -934,6 +934,11 @@ export default function PetPage() {
   async function send() {
     const text = draft.trim();
     if (!text || busy || sendingRef.current || !activeRole) return;
+    if (offline) {
+      // 发送按钮已经置灰；Enter 走的是同一条 send()，这里必须拦住（否则键盘比按钮多一条路）。
+      setStreamError("连不上本机程序 —— 先等连接恢复再发送");
+      return;
+    }
     sendingRef.current = true;
     setDraft("");
     setPendingUser(text);
@@ -1022,10 +1027,8 @@ export default function PetPage() {
     }
   }
 
-  /** 右键落在哪一行：`.closest("p")`（行上有 `aria-label`，历史行还有 `data-mid`）。 */
-  function openMenu(event: React.MouseEvent<HTMLDivElement>) {
-    event.preventDefault(); // 不给浏览器/壳留默认菜单的机会
-    const row = (event.target as HTMLElement).closest("p");
+  /** 一行（或滚动区）的操作菜单：右键与键盘共用同一份条目构造。 */
+  function openMenuFor(row: HTMLElement | null, x: number, y: number) {
     const selected = window.getSelection()?.toString().trim() ?? "";
     const rowText = row?.textContent?.trim() ?? "";
     const copy = (text: string) => {
@@ -1043,7 +1046,25 @@ export default function PetPage() {
     }
     if (busy) entries.push({ label: "停止这一轮生成", run: stop });
     if (entries.every((entry) => entry.disabled)) return; // 全灰的菜单不如不弹
-    setMenu({ x: event.clientX, y: event.clientY, entries });
+    setMenu({ x, y, entries });
+  }
+
+  /** 右键落在哪一行：`.closest("p")`（行上有 `aria-label`，历史行还有 `data-mid`）。 */
+  function openMenu(event: React.MouseEvent<HTMLDivElement>) {
+    event.preventDefault(); // 不给浏览器/壳留默认菜单的机会
+    const row = (event.target as HTMLElement).closest("p");
+    openMenuFor(row, event.clientX, event.clientY);
+  }
+
+  /** 键盘打开同一张菜单：历史消息行可聚焦，Enter / Shift+F10 / 菜单键都能开。 */
+  function openMenuForRow(event: React.KeyboardEvent<HTMLElement>) {
+    const isMenuKey =
+      event.key === "ContextMenu" || (event.shiftKey && event.key === "F10") || event.key === "Enter";
+    if (!isMenuKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    openMenuFor(event.currentTarget, rect.left + 8, rect.bottom + 4);
   }
 
   async function acknowledge() {
@@ -1229,7 +1250,13 @@ export default function PetPage() {
                   // `data-mid` 是给「重新生成这一轮」定位用的：编辑走的是消息 id，而这一行
                   // 在屏幕上的位置不是 id（回放顺序会变）。只有历史行有 id，乐观那条与正在流
                   // 的那一条没有 ⇒ 它们的菜单项自然置灰。
-                  <p key={m.id ?? i} data-mid={m.id} {...rowOf(m.role === "user")}>
+                  <p
+                    key={m.id ?? i}
+                    data-mid={m.id}
+                    tabIndex={0}
+                    onKeyDown={openMenuForRow}
+                    {...rowOf(m.role === "user")}
+                  >
                     {m.content}
                   </p>
                 ))}

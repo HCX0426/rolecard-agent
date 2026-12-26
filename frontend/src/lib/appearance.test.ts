@@ -18,8 +18,11 @@ import {
   BG_DIM_DEFAULT,
   SOLID_DEFAULT,
   bgSolidity,
+  applyTheme,
   initAppearance,
+  readThemeMode,
   readTheme,
+  resolveTheme,
 } from "./appearance";
 
 /** 当前 <html> 上**由 JS 写上去的**自定义属性名（不含 CSS 计算值）。 */
@@ -159,6 +162,34 @@ describe("明暗的判据", () => {
   it("认不得的值不当作用户的选择（脏值回落到跟随系统）", () => {
     localStorage.setItem("theme", "auto");
     expect(readTheme()).toBe("light");
+    expect(readThemeMode()).toBe("system");
+  });
+
+  it("三模式：缺键/脏值 = 跟随系统；light/dark 是用户显式选择", () => {
+    expect(readThemeMode()).toBe("system");
+    localStorage.setItem("theme", "light");
+    expect(readThemeMode()).toBe("light");
+    localStorage.setItem("theme", "dark");
+    expect(readThemeMode()).toBe("dark");
+    localStorage.setItem("theme", "auto");
+    expect(readThemeMode()).toBe("system");
+  });
+
+  it("resolveTheme 只在跟随系统时读 prefers-color-scheme", () => {
+    expect(resolveTheme("light")).toBe("light");
+    expect(resolveTheme("dark")).toBe("dark");
+    expect(resolveTheme("system")).toBe("light"); // jsdom 桩给 light
+  });
+
+  it("applyTheme 只写 <html> 的 .dark 与 data-theme（具体颜色归 CSS）", () => {
+    document.documentElement.removeAttribute("style");
+    applyTheme("dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(jsVars()).toEqual([]);
+    applyTheme("light");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
   });
 });
 

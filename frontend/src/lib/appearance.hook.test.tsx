@@ -33,6 +33,7 @@ beforeEach(() => {
   document.documentElement.removeAttribute("data-has-bg");
   document.documentElement.removeAttribute("data-material");
   document.documentElement.removeAttribute("data-palette");
+  document.documentElement.removeAttribute("data-theme");
   document.documentElement.className = "";
 });
 
@@ -144,6 +145,58 @@ describe("useTheme 的用户动作", () => {
     expect(result.current.theme).toBe("light");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
     expect(localStorage.getItem("theme")).toBe("light");
+  });
+
+  it("三模式：setMode 显式亮色/暗色落盘并只改 <html> 类与属性", () => {
+    const { result } = renderHook(() => useTheme());
+    expect(result.current.mode).toBe("system");
+    act(() => result.current.setMode("dark"));
+    expect(result.current.mode).toBe("dark");
+    expect(result.current.theme).toBe("dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(localStorage.getItem("theme")).toBe("dark");
+    act(() => result.current.setMode("light"));
+    expect(result.current.theme).toBe("light");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(localStorage.getItem("theme")).toBe("light");
+  });
+
+  it("选回跟随系统会清掉盘上的键，并实时跟随系统偏好变化", () => {
+    const original = window.matchMedia;
+    let listener: (() => void) | null = null;
+    const media = {
+      matches: false,
+      media: "(prefers-color-scheme: dark)",
+      onchange: null,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      addEventListener: (_type: string, cb: () => void) => {
+        listener = cb;
+      },
+      removeEventListener: () => {
+        listener = null;
+      },
+      dispatchEvent: () => false,
+    };
+    window.matchMedia = (() => media) as unknown as typeof window.matchMedia;
+    try {
+      localStorage.setItem("theme", "light");
+      const { result } = renderHook(() => useTheme());
+      expect(result.current.mode).toBe("light");
+      act(() => result.current.setMode("system"));
+      expect(result.current.mode).toBe("system");
+      expect(localStorage.getItem("theme")).toBeNull();
+      expect(result.current.theme).toBe("light");
+      media.matches = true;
+      act(() => listener?.());
+      expect(result.current.theme).toBe("dark");
+      expect(document.documentElement.classList.contains("dark")).toBe(true);
+      expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    } finally {
+      window.matchMedia = original;
+    }
   });
 
   it("环境没有 matchMedia ⇒ 落浅色（那条兜底分支必须真有人走）", () => {

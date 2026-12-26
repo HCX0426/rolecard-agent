@@ -7,6 +7,7 @@
 // 非 magpie 档的响应里没有 catalog / online，下拉与提示必须与从前逐字一致（第三条）。
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { apiMock } = vi.hoisted(() => ({
@@ -141,5 +142,90 @@ describe("magpie 档：目录副标题与探活提示", () => {
     const id = await screen.findByText("deepseek-ai/DeepSeek-V4-Flash");
     await waitFor(() => expect(id.closest("button")?.querySelectorAll("span").length).toBe(1));
     expect(screen.queryByText(/上下文/)).toBeNull();
+  });
+});
+
+function DrawerHarness({ onAdded }: { onAdded: (name: string) => void }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        重开
+      </button>
+      <AddModelDrawer
+        open={open}
+        onClose={() => setOpen(false)}
+        groups={[]}
+        catalog={PROVIDERS}
+        onAdded={onAdded}
+      />
+    </>
+  );
+}
+
+function mockAddFlow() {
+  apiMock.post.mockImplementation(async (url: string, body?: Record<string, unknown>) => {
+    if (url === "/api/settings/models/probe") {
+      const capability = Boolean(body && ("test_tools" in body || "test_vision" in body));
+      return {
+        reachable: true,
+        detail: "",
+        model_listed: true,
+        tools: capability ? true : null,
+        vision: null,
+        vision_source: "not-tested",
+        calls_used: 1,
+        models: [],
+      };
+    }
+    if (url === "/api/settings/models") return { added: { name: "magpie-gpt-5" } };
+    return {};
+  });
+}
+
+describe("加入后的状态复位与部分成功", () => {
+  it("加入成功后关闭再打开，抽屉仍可用（busy 必须复位）", async () => {
+    const onAdded = vi.fn();
+    mockAddFlow();
+    render(<DrawerHarness onAdded={onAdded} />);
+    fireEvent.change(screen.getByPlaceholderText(/qwen3-vl:8b/), {
+      target: { value: "gpt-5" },
+    });
+    fireEvent.click(screen.getByText("测试连接"));
+    await screen.findByText(/连接通过/);
+    fireEvent.click(screen.getByText("加入"));
+    await waitFor(() => expect(onAdded).toHaveBeenCalledWith("magpie-gpt-5"));
+
+    fireEvent.click(screen.getByText("重开"));
+    expect(screen.queryByText("加入中…")).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "拉取模型列表" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it("模型已加入但能力标记 PATCH 失败：提示部分成功，不报整笔加入失败", async () => {
+    const onAdded = vi.fn();
+    mockAddFlow();
+    apiMock.patch.mockRejectedValue(new Error("PATCH 炸了"));
+    render(<DrawerHarness onAdded={onAdded} />);
+    fireEvent.change(screen.getByPlaceholderText(/qwen3-vl:8b/), {
+      target: { value: "gpt-5" },
+    });
+    fireEvent.click(screen.getByText("测试连接"));
+    await screen.findByText(/连接通过/);
+    const [toolsBox] = screen.getAllByRole("checkbox");
+    fireEvent.click(toolsBox);
+    fireEvent.click(screen.getByText("开始探测"));
+    await screen.findByText(/工具：✓/);
+
+    fireEvent.click(screen.getByText("加入"));
+    expect(await screen.findByText(/已加入，但能力标记没写上.*PATCH 炸了/)).toBeTruthy();
+    expect(onAdded).toHaveBeenCalledWith("magpie-gpt-5");
+    expect(screen.queryByText(/加入失败/)).toBeNull();
+    const applied = screen.getByRole("button", { name: "已加入" }) as HTMLButtonElement;
+    expect(applied.disabled).toBe(true);
+    expect(
+      apiMock.post.mock.calls.filter((c: unknown[]) => c[0] === "/api/settings/models").length,
+    ).toBe(1);
   });
 });

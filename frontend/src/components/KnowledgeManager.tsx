@@ -36,6 +36,8 @@ function fmtMs(v: number | null | undefined): string {
 
 export function KnowledgeManager() {
   const [scopes, setScopes] = useState<KnowledgeScope[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadErr, setLoadErr] = useState("");
   const [metrics, setMetrics] = useState<RagMetrics | null>(null);
   // 状态条带 tone：从前是裸串 + Notice 默认 error —— "已创建/已导入"这些成功文案
   // 全被渲染成红条，每次成功看起来都像失败（2026-10-30 交互审计）。
@@ -53,7 +55,20 @@ export function KnowledgeManager() {
   const [importingScopes, setImportingScopes] = useState<string[]>([]);
 
   const load = useCallback(async () => {
-    setScopes(await api.get<KnowledgeScope[]>("/api/knowledge"));
+    setLoadErr("");
+    try {
+      const list = await api.get<KnowledgeScope[]>("/api/knowledge");
+      setScopes(list);
+      // 默认选中第一个库：以前未选库时「导入文档」可点但选完文件静默无反应。
+      setImportScope((cur) => {
+        if (cur && list.some((s) => s.scope === cur)) return cur;
+        return list[0]?.scope ?? null;
+      });
+    } catch (e) {
+      setLoadErr(`加载失败：${describeError(e)}`);
+    } finally {
+      setLoading(false);
+    }
     // 延迟指标是增强信息：失败静默（不打扰知识库主视图）。
     api
       .get<RagMetrics>("/api/rag/metrics")
@@ -62,7 +77,7 @@ export function KnowledgeManager() {
   }, []);
 
   useEffect(() => {
-    load().catch((e) => say("error", `加载失败：${describeError(e)}`));
+    void load();
   }, [load]);
 
   /** 新建一个空作用域（POST /api/knowledge/scopes，幂等）。 */
@@ -97,28 +112,38 @@ export function KnowledgeManager() {
         );
         if (body.queued) tasks.push(body.task_id);
       }
-      // 轮询到全部任务收尾（台账 failed 也算收尾——进度端点会带回错误）
-      const deadline = Date.now() + 180_000;
-      while (Date.now() < deadline) {
-        const states = await Promise.all(
-          tasks.map((id) => api.get<{ running: boolean; status: string; error: string | null }>(
-            `/api/uploads/tasks/${id}`,
-          )),
-        );
-        if (states.every((s) => !s.running)) {
-          const failed = states.filter((s) => s.status === "failed");
-          say(
-            failed.length ? "warn" : "ok",
-            failed.length
-              // 「详情见进度条目」从前是一句谎话：进度条上没有条目可看，error 读到了就丢。
-              // 现在把原因直接带出来（按原因去重、最多两条，长文本截断）—— 用户不必
-              // 再去翻后端日志才知道为什么失败。
-              ? `导入完成，但有 ${failed.length} 个文件失败：${summarizeFailures(failed.map((s) => s.error))}`
-              : `已导入 ${tasks.length} 个文档到 ${scope}`,
+      if (tasks.length === 0) {
+        say("ok", `已提交 ${importing.length} 个文档到 ${scope}`);
+      } else {
+        // 轮询到全部任务收尾（台账 failed 也算收尾——进度端点会带回错误）；间隔放慢到
+        // 600ms，超时不静默：任务可能仍在后台跑，提示稍后刷新而不是假装导入失败。
+        const deadline = Date.now() + 180_000;
+        let done = false;
+        while (Date.now() < deadline) {
+          const states = await Promise.all(
+            tasks.map((id) => api.get<{ running: boolean; status: string; error: string | null }>(
+              `/api/uploads/tasks/${id}`,
+            )),
           );
-          break;
+          if (states.every((s) => !s.running)) {
+            const failed = states.filter((s) => s.status === "failed");
+            say(
+              failed.length ? "warn" : "ok",
+              failed.length
+                // 「详情见进度条目」从前是一句谎话：进度条上没有条目可看，error 读到了就丢。
+                // 现在把原因直接带出来（按原因去重、最多两条，长文本截断）—— 用户不必
+                // 再去翻后端日志才知道为什么失败。
+                ? `导入完成，但有 ${failed.length} 个文件失败：${summarizeFailures(failed.map((s) => s.error))}`
+                : `已导入 ${tasks.length} 个文档到 ${scope}`,
+            );
+            done = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 600));
         }
-        await new Promise((r) => setTimeout(r, 300));
+        if (!done) {
+          say("warn", `导入仍在后台处理，稍后刷新查看（已提交 ${tasks.length} 个文档到 ${scope}）`);
+        }
       }
       await load();
     } catch (e) {
@@ -219,7 +244,8 @@ export function KnowledgeManager() {
             variant="outline"
             size="sm"
             type="button"
-            disabled={importingScopes.length > 0}
+            disabled={importingScopes.length > 0 || !importScope}
+            disabledHint={!importScope ? "先在下面点选一个知识库" : undefined}
             onClick={() => fileRef.current?.click()}
           >
             导入文档到选中库 →
@@ -282,57 +308,72 @@ export function KnowledgeManager() {
       )}
 
       <div className="mt-3 space-y-3">
-        {scopes.length === 0 && (
+        {loadErr ? (
+          <Card className="flex items-center gap-2 p-4 text-xs">
+            <span className="text-red-600 dark:text-red-400">{loadErr}</span>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              重试
+            </Button>
+          </Card>
+        ) : loading ? (
+          <Card className="border-dashed p-8 text-center text-sm text-slate-400">
+            正在加载知识库…
+          </Card>
+        ) : scopes.length === 0 ? (
           <Card className="border-dashed p-8 text-center text-sm text-slate-400">
             还没有知识库：上面新建一个，或在对话页上传 .txt/.md/.pdf 等文档自动建库。
           </Card>
-        )}
+        ) : null}
         {scopes.map((s) => {
           const selected = importScope === s.scope;
           return (
             <div
               key={s.scope}
-              role="button"
-              tabIndex={0}
-              onClick={() => setImportScope(s.scope)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  setImportScope(s.scope);
-                }
-              }}
-              title="点击选中：「导入文档 →」作用于选中的库"
-              className={`rounded-xl border bg-surface p-4 cursor-pointer transition-colors outline-none focus-visible:border-blue-500 ${
+              className={`rounded-xl border bg-surface p-4 transition-colors ${
                 selected
                   ? "border-blue-400 dark:border-blue-600"
                   : "border-slate-200 hover:border-slate-300"
               }`}
             >
-              <div className="flex items-center justify-between">
-                <div>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  aria-pressed={selected}
+                  title="选中这个知识库：「导入文档 →」作用于选中的库"
+                  onClick={() => setImportScope(s.scope)}
+                  className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                >
                   <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
                     {s.scope}
                   </code>
-                  <span className="ml-2 text-xs text-slate-500">{s.chunks} 段</span>
+                  <span className="text-xs text-slate-500">{s.chunks} 段</span>
                   {/* R1031-33：每作用域吃盘字节（量的是 HNSW 落盘目录，不是文本大小）。
                       null = 没量到（账读不出）—— 如实显示"体积未知"，不拿 0 冒充。 */}
-                  <span className="ml-2 text-xs text-slate-500">
+                  <span className="text-xs text-slate-500">
                     {s.bytes === null || s.bytes === undefined ? "体积未知" : formatBytes(s.bytes)}
                   </span>
-                  <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-11 text-slate-500">
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-11 text-slate-500">
                     嵌入：{s.embedder}
                   </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-11 ${
+                      selected
+                        ? "bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
+                        : "bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    {selected ? "已选中" : "选择"}
+                  </span>
                   {importingScopes.includes(s.scope ?? "") && (
-                    <span className="ml-2 text-11 text-blue-600 dark:text-blue-400">导入中…</span>
+                    <span className="text-11 text-blue-600 dark:text-blue-400">导入中…</span>
                   )}
-                </div>
+                </button>
                 <Button
                   variant="outline"
                   size="sm"
                   type="button"
                   className="text-xs hover:border-red-300 hover:text-red-600 dark:hover:border-red-700 dark:hover:text-red-400"
-                  onClick={async (e) => {
-                    e.stopPropagation();
+                  onClick={async () => {
                     if (await confirm({ title: "清空知识库作用域？", body: `将清空作用域 ${s.scope} 的 ${s.chunks} 段内容，此操作不可恢复，且写入审计。`, confirmText: "确认清空", danger: true })) void resetScope(s.scope ?? "");
                   }}
                   title="删除该作用域的集合 —— 换嵌入模型后维度不兼容时用它重建（写审计）"
@@ -341,8 +382,7 @@ export function KnowledgeManager() {
                 </Button>
               </div>
               {/* 来源文件 chips：每份都带一个删除钮（此前只列名、删不掉单个，只能整库清空）。
-                  钮在卡片这个 role=button 的选中区里，必须 stopPropagation，否则点删除
-                  顺带把库选中了。二次确认才下刀（后端按名解析身份、写审计）。 */}
+                  二次确认才下刀（后端按名解析身份、写审计）。 */}
               <ul className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">
                 {(s.sources ?? []).map((src) => (
                   <li
@@ -355,8 +395,7 @@ export function KnowledgeManager() {
                       type="button"
                       className="shrink-0 rounded px-1 text-11 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/30"
                       title="删除这一份文档（含它的全部检索分块，不可恢复）"
-                      onClick={async (e) => {
-                        e.stopPropagation();
+                      onClick={async () => {
                         if (
                           await confirm({
                             title: "删除这一份文档？",

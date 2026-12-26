@@ -11,7 +11,8 @@
  *              （--glass-alpha / --glass-alpha-soft 是 calc 出来的，见 index.css :root），
  *              JS 不再写它们 —— 从前写，于是把 .dark 里那组深色档位永远盖死；
  *   背景图   → --bg-image（url）+ --bg-blur / --bg-dim（可读性保障）+ data-has-bg；
- *   明暗     → .dark 类。全部持久化在 localStorage。
+ *   明暗     → <html> 的 .dark 类 + data-theme 属性（颜色由 index.css 的变量切换，
+ *              并声明 color-scheme 让原生控件/滚动条跟着走）。全部持久化在 localStorage。
  */
 import { useCallback, useState } from "react";
 
@@ -81,35 +82,62 @@ export function bgSolidity(alpha: number): number {
   return ALPHA_MAX - clampAlpha(alpha);
 }
 
-/** 明暗（2026-11-03 收进这一份实现）：键存在时以它为准，**只有缺键才**读系统偏好。
- *  从前这条判据住在 components/useTheme.ts，而 index.html 的首帧脚本完全不管明暗 ——
- *  于是深色用户每次启动都是"先按 CSS 默认画一帧浅底，React 起来再翻"。实测那一帧落在
- *  首绘之前（.dark 挂上 t=35ms，first-paint t=704ms），用户看不见；但判据确实只有一份
- *  住得着，另一份（首帧脚本）按同样规则抄。 */
+/** 明暗模式（2026-12-26 三态化）：**跟随系统 / 亮色 / 暗色**。
+ *
+ *  盘上的 `theme` 键只记用户明确选过的 `"light" | "dark"`；**缺键 = 跟随系统**
+ *  （脏值也回落到跟随系统）。这样「跟随系统」不需要另造一个存储值，也不会在用户没选时
+ *  把系统偏好钉死。`readTheme()` 仍返回当前生效的明暗，旧调用方不用改。
+ *
+ *  视觉落地只写 `<html>`：`.dark` 类（Tailwind dark 变体与 index.css 的深色变量）+
+ *  `data-theme` 属性（语义标记/样式钩子）+ stylesheet 里的 `color-scheme`。JS 不碰具体颜色。 */
 const THEME_KEY = "theme";
 
 export type Theme = "light" | "dark";
+export type ThemeMode = "system" | "light" | "dark";
 
-export function readTheme(): Theme {
+/** 用户选定的模式：显式 light/dark，其余一律「跟随系统」。 */
+export function readThemeMode(): ThemeMode {
   if (typeof localStorage !== "undefined") {
     const saved = localStorage.getItem(THEME_KEY);
     if (saved === "light" || saved === "dark") return saved;
   }
-  if (typeof window !== "undefined" && window.matchMedia) {
+  return "system";
+}
+
+function systemTheme(): Theme {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
     return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
   return "light";
 }
 
+/** 模式 → 当前实际生效的明暗（只有 system 才读系统偏好）。 */
+export function resolveTheme(mode: ThemeMode): Theme {
+  return mode === "system" ? systemTheme() : mode;
+}
+
+export function readTheme(): Theme {
+  return resolveTheme(readThemeMode());
+}
+
 export function applyTheme(t: Theme) {
-  document.documentElement.classList.toggle("dark", t === "dark");
+  const root = document.documentElement;
+  root.classList.toggle("dark", t === "dark");
+  root.setAttribute("data-theme", t);
 }
 
 /** 只在**用户明确选过**时落盘。从前是"useEffect 一挂载就写"，于是系统深色偏好第一次
  *  启动就被钉死成 `theme=dark` —— 之后系统改回浅色，应用再也不跟（用户从没做过这个选择）。
- *  缺键 = 跟随系统，这个状态必须能一直保持，所以"应用"与"记住"分成两个动作。 */
+ *  缺键 = 跟随系统，这个状态必须能一直保持，所以"应用"与"记住"分成两个动作。
+ *  选「跟随系统」时把键删掉 —— 盘上继续保持"用户没表态"的形状。 */
+export function saveThemeMode(mode: ThemeMode) {
+  if (mode === "system") localStorage.removeItem(THEME_KEY);
+  else localStorage.setItem(THEME_KEY, mode);
+}
+
+/** 兼容旧调用：显式选 light/dark 落盘（语义与 saveThemeMode 一致）。 */
 export function saveTheme(t: Theme) {
-  localStorage.setItem(THEME_KEY, t);
+  saveThemeMode(t);
 }
 
 /** 材质/配色同 theme 一路：DOM 随时可挂（那是无副作用的显示），落盘只在用户切换时。

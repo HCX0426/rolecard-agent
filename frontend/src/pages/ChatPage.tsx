@@ -184,20 +184,32 @@ export default function ChatPage({
 
   useEffect(() => {
     refreshSessions().catch((e) => setStatus(`加载对话失败：${describeError(e)}`, "warn"));
+  }, [refreshSessions, setStatus]);
+
+  // 角色表：挂载读一次，之后**每次切回对话页**再读（App 把常驻页签的可见性 `active` 递进来）。
+  // 只在挂载时读一次的话，去设置页改完模型/角色再回来，这里还挂着旧读数（空模型横幅、
+  // 角色菜单都会骗人）。首次挂载无论是否 active 都要读 —— 页面是常驻挂载的。
+  const rolesLoadedRef = useRef(false);
+  useEffect(() => {
+    if (!active && rolesLoadedRef.current) return;
+    rolesLoadedRef.current = true;
     api
       .get<RoleCard[]>("/api/roles")
       .then(setRoles)
       // 失败要出声：静默的话"没角色"与"没读到"不可区分，用户只会觉得角色菜单坏了。
       .catch((e) => setStatus(`角色列表加载失败：${describeError(e)}（先用兜底开场白）`, "warn"));
-    // 模型行由 ChatToolbar 自己拉（hooks/useModelBackends）：这一页除了生效模型的名字不碰它。
-  }, [refreshSessions, setStatus]);
+  }, [active, setStatus]);
 
   /* 对话默认（服务页第 1 位）若是**本地模型且不在线** → 常驻横幅（2026-10-31 用户：
      "不该有默认设置，如果我没设置模型……你该通知我"）。出厂默认指向本机 Ollama；没装/没开
      的机器上它是一具幽灵 —— 从前发送失败只弹一句通用的"请稍后重试"，没人知道该去哪儿。
      只探第 1 位：云端后端的 available 有别的语义（深度检测才填），别误报。 */
   const [modelNotice, setModelNotice] = useState<string | null>(null);
+  const noticeLoadedRef = useRef(false);
   useEffect(() => {
+    if (!active && noticeLoadedRef.current) return;
+    noticeLoadedRef.current = true;
+    let cancelled = false;
     type ModelsPayload = { default?: string | null };
     type ServicesPayload = {
       services?: { key: string; candidates?: { kind: string; available: boolean; label: string }[] }[];
@@ -205,25 +217,32 @@ export default function ChatPage({
     (async () => {
       // 绝对无默认（2026-10-31 用户拍板）两形态：
       //  ① 压根没设置（对话池空）→ "还没设置对话模型"，告诉去哪里设置；
-      //  ② 设置的是本机模型但它不在线 → "启动 Ollama 或换一个"。
+      //  ② 设置的是本机模型但它不在线 → 说清先启动本机服务或去服务页换一个模型。
       // 从前①是一具幽灵：发送失败只弹通用的"请稍后重试"，没人知道该去哪儿。
       const models = await api.get<ModelsPayload>("/api/settings/models");
+      if (cancelled) return;
       if (!models.default) {
         setModelNotice(
-          "还没设置对话模型：到「设置 → 服务」把一个模型拖进对话序列（第 1 位生效），或在「模型」页把它的用途勾上对话。",
+          "还没设置对话模型：到「设置 → 服务」用「＋ 加入对话」排一个模型（第 1 位生效）。",
         );
         return;
       }
       const d = await api.get<ServicesPayload>("/api/services");
+      if (cancelled) return;
       const modelsCat = (d.services ?? []).find((c) => c.key === "models");
       const top = modelsCat?.candidates?.[0];
       setModelNotice(
         top && top.kind === "local" && top.available === false
-          ? `对话默认指向本机模型「${String(top.label)}」，但它现在不在线 —— 启动 Ollama，或到「设置 → 服务」把一个云端模型排到第 1 位。`
+          ? `对话默认指向本机模型「${String(top.label)}」，但它现在不在线 —— 先把该本机服务启动起来，或到「设置 → 服务」换一个模型排到第 1 位。`
           : null,
       );
-    })().catch(() => setModelNotice(null));
-  }, []);
+    })().catch(() => {
+      if (!cancelled) setModelNotice(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [active]);
 
   // 进入对话界面 = 那些主动消息都看过了。口径不是今天定的：`api/index.ts` 的
   // `markAllReachoutsRead` 与后端
@@ -847,13 +866,26 @@ export default function ChatPage({
         sessions={sessions}
         unreadByRole={unreadByRole}
         sessionId={sessionId}
+        busy={busy}
         sessionsOpen={sessionsOpen}
         onCloseDrawer={() => setSessionsOpen(false)}
         tempPick={tempPick}
         setTempPick={setTempPick}
-        onNewSession={() => void newSession()}
+        onNewSession={() => {
+          if (sendingRef.current) {
+            setStatus("这一轮还没生成完 —— 先按「停止」或等它说完再开新话题", "warn");
+            return;
+          }
+          void newSession();
+        }}
         onOpenLane={(roleId) => void openLane(roleId)}
-        onSelectSession={(threadId) => void selectSession(threadId)}
+        onSelectSession={(threadId) => {
+          if (sendingRef.current) {
+            setStatus("这一轮还没生成完 —— 先按「停止」或等它说完再切会话", "warn");
+            return;
+          }
+          void selectSession(threadId);
+        }}
         onClearLane={(threadId, name) => void clearLane(threadId, name)}
         onDeleteOne={(threadId) => void doDelete(threadId)}
         onDeleteMany={(ids) => void deleteTemporaries(ids)}
@@ -906,12 +938,14 @@ export default function ChatPage({
               </h2>
               {current && (
                 <button
+                  type="button"
                   onClick={() => {
                     setTitleDraft(current.title || "");
                     setEditingTitle(true);
                   }}
-                  className="rounded px-1.5 py-0.5 text-xs text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-slate-600 group-hover/title:opacity-100"
+                  className="rounded px-1.5 py-0.5 text-xs text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-slate-600 focus-visible:opacity-100 group-hover/title:opacity-100"
                   title="重命名对话"
+                  aria-label="重命名对话"
                 >
                   ✎
                 </button>
@@ -932,7 +966,7 @@ export default function ChatPage({
                           ? "正在提取（本地模型可能要几十秒）"
                           : "等这轮回答完再提取"
                     }
-                    title={`把这段对话里关于你的事实抽进「${roleLabel}」的记忆（一次模型调用；逐条核对在 设置 → 跨会话记忆）`}
+                    title={`把这段对话里关于你的事实抽进「${roleLabel}」的记忆（一次模型调用；逐条核对在「记忆」页签）`}
                   >
                     {distilling ? "提取中…" : "提取精华"}
                   </Button>
@@ -942,7 +976,7 @@ export default function ChatPage({
           )}
           <p className="mt-0.5 text-xs text-slate-400">
             {current
-              ? `当前角色：${currentRole ? roles.find((r) => r.role_id === currentRole)?.role_name || currentRole : "默认"} · 切换角色后下一轮生效`
+              ? `当前角色：${currentRole ? roles.find((r) => r.role_id === currentRole)?.role_name || currentRole : "默认"} · 切换角色会打开该角色自己的对话`
               : "新建或从左侧选择一个对话开始"}
           </p>
         </header>

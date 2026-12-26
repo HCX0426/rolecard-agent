@@ -13,7 +13,7 @@
 // 默认展开的规则偏向"别藏东西"：只有一条、或这一摞里有未读 → 直接摊开；
 // 只有**整摞都已读**才折起来 —— 折叠要解决的是旧消息糊成流水账，不是藏新消息。
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalBehavior } from "../hooks/useModalBehavior";
 import { api, type ReachoutsPage, type ReachoutRow } from "../api";
 import { formatUtcNaive } from "../lib/quiet";
@@ -121,21 +121,48 @@ export default function ReachoutPanel({
 }) {
   const [data, setData] = useState<ReachoutsPage | null>(null);
   const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(false);
   const [roleFilter, setRoleFilter] = useState<string | null>(null);
+  // 筛选用「见过的角色」累积表：下拉选项不能从被过滤后的 items 派生 —— 选了 A 之后
+  // 响应里只剩 A，下拉就只剩「全部 + A」，想直接切到 B 都做不到（2026-12-26 真机审计）。
+  const [roleNames, setRoleNames] = useState<Map<string, string>>(() => new Map());
+  const reqSeqRef = useRef(0);
   // 手动展开/折起的组（key → 是否展开）。没记的组走默认规则，见 `isOpen`。
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const confirm = useConfirm();
 
   /** 重读列表并把未读报回给铃铛。删完之后必须走它，否则红点与列表会各说一套。 */
   function reload() {
+    const seq = ++reqSeqRef.current;
     setErr("");
+    setLoading(true);
     return api
       .getReachouts(roleFilter ?? undefined)
       .then((p) => {
+        if (seq !== reqSeqRef.current) return;
         setData(p);
         onUnreadChange(p.unread);
+        setRoleNames((prev) => {
+          const next = new Map(prev);
+          for (const r of p.items ?? []) {
+            if (r.role_id) next.set(r.role_id, r.role_name || r.role_id);
+          }
+          for (const q of p.quiet ?? []) {
+            if (q.role_id) next.set(q.role_id, q.role_name || q.role_id);
+          }
+          for (const id of Object.keys(p.unread_by_role ?? {})) {
+            if (id && !next.has(id)) next.set(id, id);
+          }
+          if (roleFilter) next.set(roleFilter, next.get(roleFilter) || roleFilter);
+          return next;
+        });
       })
-      .catch((e) => setErr(`加载失败：${describeError(e)}`));
+      .catch((e) => {
+        if (seq === reqSeqRef.current) setErr(`加载失败：${describeError(e)}`);
+      })
+      .finally(() => {
+        if (seq === reqSeqRef.current) setLoading(false);
+      });
   }
 
   useEffect(() => {
@@ -186,14 +213,12 @@ export default function ReachoutPanel({
     }
   }
 
-  // 从当前列表里聚合出现过的角色，供筛选下拉（按角色卡隔离查看历史）。
-  const roles = useMemo(() => {
-    const seen = new Map<string, string>();
-    for (const r of data?.items ?? []) {
-      if (r.role_id) seen.set(r.role_id, r.role_name || r.role_id);
-    }
-    return [...seen.entries()].map(([id, name]) => ({ id, name }));
-  }, [data]);
+  // 从见过的角色聚合出筛选下拉（按角色卡隔离查看历史）。累积而非只用当前响应：
+  // 过滤后的响应只剩被选中的那位，用它当选项集等于把其他角色从下拉里删掉。
+  const roles = useMemo(
+    () => [...roleNames.entries()].map(([id, name]) => ({ id, name })),
+    [roleNames],
+  );
 
   const stacks = useMemo(
     () => buildStacks(data?.items ?? [], data?.merge_days ?? 1),
@@ -248,8 +273,17 @@ export default function ReachoutPanel({
             角色主动找你
           </span>
           <span className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void reload()}
+              disabled={loading}
+              className="text-xs text-slate-400 hover:text-slate-600 disabled:opacity-50"
+            >
+              {loading ? "刷新中…" : "刷新"}
+            </button>
             {!!data?.items.length && (
               <button
+                type="button"
                 onClick={() => void clearAll()}
                 title="清空投递记录（对话里说过的话不动）"
                 className="text-xs text-slate-400 hover:text-red-500 dark:hover:text-red-400"
@@ -258,6 +292,7 @@ export default function ReachoutPanel({
               </button>
             )}
             <button
+              type="button"
               onClick={onClose}
               className="text-xs text-slate-400 hover:text-slate-600"
             >
@@ -302,8 +337,24 @@ export default function ReachoutPanel({
           </div>
         )}
         <div className="flex-1 overflow-y-auto p-2">
-          {err && <p className="px-2 py-1 text-xs text-red-600 dark:text-red-400">{err}</p>}
-          {data && data.items.length === 0 && (
+          {err && (
+            <p className="px-2 py-1 text-xs text-red-600 dark:text-red-400">
+              {err}
+              {data === null && (
+                <button
+                  type="button"
+                  onClick={() => void reload()}
+                  className="ml-2 underline hover:text-red-700 dark:hover:text-red-300"
+                >
+                  重试
+                </button>
+              )}
+            </p>
+          )}
+          {loading && data === null && !err && (
+            <p className="px-2 py-6 text-center text-xs text-slate-400">加载中…</p>
+          )}
+          {data && data.items.length === 0 && !loading && !err && (
             <p className="px-2 py-6 text-center text-xs text-slate-400">
               还没有角色主动找过你
             </p>
@@ -410,10 +461,11 @@ function MessageRow({
       </span>
       </button>
       <button
+        type="button"
         onClick={onDelete}
         aria-label="从抽屉里删掉这条记录"
         title="从抽屉里删掉这条记录（那句话仍留在对话里）"
-        className="absolute right-1 top-1 hidden h-5 w-5 place-items-center rounded text-xs text-slate-400 hover:bg-red-50 hover:text-red-500 group-hover:grid dark:hover:bg-red-900/30"
+        className="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded text-xs text-slate-400 opacity-0 hover:bg-red-50 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-red-900/30"
       >
         ✕
       </button>

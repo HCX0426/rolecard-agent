@@ -30,6 +30,7 @@ export default function SessionSidebar({
   sessions,
   unreadByRole,
   sessionId,
+  busy = false,
   sessionsOpen,
   onCloseDrawer,
   tempPick,
@@ -46,6 +47,8 @@ export default function SessionSidebar({
   /** 每个角色还有几条没读的主动开口（与桌宠红点同源的那份读数）。 */
   unreadByRole: Record<string, number>;
   sessionId: string | null;
+  /** 这一轮正在生成：新话题暂时不可用（旧实现静默 return，点了像卡死，见 ChatPage）。 */
+  busy?: boolean;
   /** 移动端抽屉开合。state 在页面级：头部的「对话」按钮也要能开它。 */
   sessionsOpen: boolean;
   onCloseDrawer: () => void;
@@ -103,6 +106,8 @@ export default function SessionSidebar({
         <div className="border-b border-slate-100 p-3">
           <Button
             onClick={onNewSession}
+            disabled={busy}
+            disabledHint={busy ? "这一轮还没生成完 —— 先按「停止」或等它说完" : undefined}
             title="开一条不带角色的临时话题（试个东西、测张图用）。每个角色那条固定对话不受影响。"
             className="w-full px-3 py-2 text-sm"
           >
@@ -160,8 +165,9 @@ export default function SessionSidebar({
                       e.stopPropagation();
                       onClearLane(row.thread_id, role.role_name);
                     }}
-                    className="shrink-0 rounded px-1 py-0.5 text-11 text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 group-hover:opacity-100"
+                    className="shrink-0 rounded px-1 py-0.5 text-11 text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
                     title={`清空与${role.role_name}的对话（角色卡、记忆与收件箱记录都不动）`}
+                    aria-label={`清空与${role.role_name}的对话`}
                   >
                     清空
                   </button>
@@ -191,8 +197,9 @@ export default function SessionSidebar({
                   e.stopPropagation();
                   if (await confirm({ title: "删除这条对话？", body: "对话及其全部消息将被永久删除，不可恢复。", confirmText: "删除", danger: true })) onDeleteOne(s.thread_id);
                 }}
-                className="shrink-0 rounded px-1 py-0.5 text-xs text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 group-hover:opacity-100"
+                className="shrink-0 rounded px-1 py-0.5 text-xs text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
                 title="删除对话"
+                aria-label="删除这条对话"
               >
                 ✕
               </button>
@@ -274,8 +281,9 @@ export default function SessionSidebar({
                       e.stopPropagation();
                       if (await confirm({ title: "删除这个对话？", body: "对话及其全部消息将被永久删除，不可恢复。", confirmText: "删除", danger: true })) onDeleteOne(s.thread_id);
                     }}
-                    className="shrink-0 rounded px-1 py-0.5 text-xs text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 group-hover:opacity-100"
+                    className="shrink-0 rounded px-1 py-0.5 text-xs text-slate-300 opacity-0 transition-opacity hover:bg-slate-100 hover:text-red-500 focus-visible:opacity-100 group-hover:opacity-100"
                     title="删除对话"
+                    aria-label="删除这条对话"
                   >
                     ✕
                   </button>

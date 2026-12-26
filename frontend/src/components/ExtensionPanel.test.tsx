@@ -61,6 +61,7 @@ describe("ExtensionPanel", () => {
     fireEvent.click(screen.getByText("测试连接"));
     await waitFor(() => expect(screen.getByText("geocode")).toBeTruthy());
     expect(screen.getByText("route")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "已连接 · 2 个工具" })).toBeTruthy();
   });
 
   it("粘贴 JSON 片段逐条接入（POST 每条带 url）", async () => {
@@ -86,6 +87,46 @@ describe("ExtensionPanel", () => {
     apiMock.get.mockResolvedValue({ servers: [], effective_count: 0 });
     render(<ExtensionPanel />);
     expect(await screen.findByText(/还没有接入任何 MCP server/)).toBeTruthy();
+  });
+
+  it("首载失败给出错误与重试，不再永远停在加载中", async () => {
+    let fail = true;
+    apiMock.get.mockImplementation(async () => {
+      if (fail) {
+        fail = false;
+        throw new Error("boom");
+      }
+      return { servers: [SRV], effective_count: 1 };
+    });
+    render(<ExtensionPanel />);
+    expect(await screen.findByText(/加载失败：/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText("地图服务")).toBeTruthy();
+  });
+
+  it("粘贴批量接入部分失败：失败条目留在文本框里可重试，成功的关闭不再重复提交", async () => {
+    apiMock.post.mockImplementation(async (_url: string, body: unknown) => {
+      if ((body as { id?: string }).id === "bad") throw new Error("连不上");
+      return {};
+    });
+    render(<ExtensionPanel />);
+    await screen.findByText("地图服务");
+    fireEvent.click(screen.getByText("粘贴 JSON"));
+    fireEvent.change(screen.getByLabelText("粘贴 MCP server JSON"), {
+      target: {
+        value: JSON.stringify({
+          mcpServers: {
+            good: { url: "https://good.example/mcp" },
+            bad: { url: "https://bad.example/mcp" },
+          },
+        }),
+      },
+    });
+    fireEvent.click(screen.getByText("从 JSON 接入"));
+    expect(await screen.findByText(/接入 1 个，1 个失败/)).toBeTruthy();
+    const box = screen.getByLabelText("粘贴 MCP server JSON") as HTMLTextAreaElement;
+    expect(box.value).toContain("bad");
+    expect(box.value).not.toContain("good");
   });
 });
 

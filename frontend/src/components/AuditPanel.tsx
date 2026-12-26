@@ -117,6 +117,7 @@ export function AuditPanel() {
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           placeholder="筛选：动作名 / 对象 / 详情…"
+          aria-label="筛选审计记录"
           className="w-64 rounded-lg border border-slate-200 bg-surface px-3 py-1.5 text-xs outline-none focus:border-blue-400"
         />
         <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
@@ -130,6 +131,8 @@ export function AuditPanel() {
       {/* 分组 pill（带条数）：审计的第一问是"最近谁动过 X"，按族点一下就是答案。 */}
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
         <button
+          type="button"
+          aria-pressed={group === ""}
           onClick={() => setGroup("")}
           className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
             group === ""
@@ -146,6 +149,8 @@ export function AuditPanel() {
           return (
             <button
               key={g.key}
+              type="button"
+              aria-pressed={on}
               onClick={() => setGroup(on ? "" : g.key)}
               className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
                 on
@@ -180,7 +185,11 @@ export function AuditPanel() {
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
-                  {loading ? "加载中…" : "暂无符合条件的审计记录"}
+                  {loading
+                    ? "加载中…"
+                    : status && rows.length === 0
+                      ? "加载失败，未获取到审计记录"
+                      : "暂无符合条件的审计记录"}
                 </td>
               </tr>
             )}
@@ -209,11 +218,23 @@ export function AuditPanel() {
                   {/* 详情可点开：截断摘要 + title 悬浮不够看全 JSON（审计走查反馈）；
                       展开态给 pretty-print（压缩存储的一坨没人读得懂）。 */}
                   {a.detail_json && expanded === String(a.id) ? (
-                    <pre className="max-w-96 whitespace-pre-wrap break-all rounded bg-slate-50 p-1.5 font-mono text-11 text-slate-600">
-                      {prettyDetail(a.detail_json)}
-                    </pre>
+                    <div className="max-w-96">
+                      <button
+                        type="button"
+                        aria-expanded
+                        onClick={() => setExpanded(null)}
+                        className="mb-1 text-11 text-slate-500 hover:text-slate-700"
+                      >
+                        收起详情
+                      </button>
+                      <pre className="whitespace-pre-wrap break-all rounded bg-slate-50 p-1.5 font-mono text-11 text-slate-600">
+                        {prettyDetail(a.detail_json)}
+                      </pre>
+                    </div>
                   ) : (
                     <button
+                      type="button"
+                      aria-expanded={false}
                       onClick={() => setExpanded(a.detail_json ? String(a.id) : null)}
                       className="max-w-56 cursor-pointer truncate text-left hover:text-slate-600"
                       title="点击展开完整详情"
@@ -228,7 +249,7 @@ export function AuditPanel() {
         </table>
       </Card>
       <p className="mt-2 text-11 text-slate-400">
-        审计由程序在角色切换、插件启停、对话创建、数据修正/删除时写入；本页只读，最多显示最近 200 条。
+        审计由程序在角色切换、工具启停、对话创建、数据修正/删除时写入；本页只读，最多显示最近 100 条。
       </p>
     </div>
   );

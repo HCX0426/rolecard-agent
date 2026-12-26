@@ -15,6 +15,8 @@ const { apiMock } = vi.hoisted(() => ({
     del: vi.fn(),
     listDomainRecords: vi.fn(),
     deleteDomainRecord: vi.fn(),
+    patchDomainRecord: vi.fn(),
+    addDomainRecord: vi.fn(),
   },
 }));
 
@@ -58,6 +60,56 @@ describe("DataPage 领域列表的失败要有出口（2026-10-30 交互审计�
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     expect(await screen.findByText("笔记")).toBeTruthy();
     expect(screen.queryByText(/领域列表没读到/)).toBeNull();
+  });
+});
+
+describe("记录编辑校验（2026-12-26：新建与修正共用同一把尺）", () => {
+  const ROW = {
+    id: "r1",
+    domain: "notes",
+    label: "体重",
+    value_text: null,
+    value_num: 70,
+    unit: "kg",
+    note: null,
+    created_at: "2026-01-01 00:00:00",
+  };
+
+  it("坏数值 / 空标签 / 空值都不落库；合法值才 PATCH", async () => {
+    apiMock.listDomainRecords.mockResolvedValue([ROW]);
+    apiMock.patchDomainRecord.mockResolvedValue({});
+    const { fireEvent } = await import("@testing-library/react");
+    render(<DataPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "修正" }));
+
+    fireEvent.change(screen.getByPlaceholderText("数值"), { target: { value: "abc" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("数值必须是有效数字")).toBeTruthy();
+    expect(apiMock.patchDomainRecord).not.toHaveBeenCalled();
+
+    const labelInput = screen.getByDisplayValue("体重");
+    fireEvent.change(screen.getByPlaceholderText("数值"), { target: { value: "" } });
+    fireEvent.change(labelInput, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("标签必填")).toBeTruthy();
+    expect(apiMock.patchDomainRecord).not.toHaveBeenCalled();
+
+    fireEvent.change(labelInput, { target: { value: "体重" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("数值与文本至少填一个")).toBeTruthy();
+    expect(apiMock.patchDomainRecord).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByPlaceholderText("数值"), { target: { value: "71.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(apiMock.patchDomainRecord).toHaveBeenCalledWith("notes", "r1", {
+        label: "体重",
+        value_text: null,
+        value_num: 71.5,
+        unit: "kg",
+        note: null,
+      }),
+    );
   });
 });
 

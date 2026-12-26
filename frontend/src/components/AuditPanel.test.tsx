@@ -75,3 +75,38 @@ describe("AuditPanel 分组筛选（2026-10-30 重设计）", () => {
     void waitFor;
   });
 });
+
+describe("AuditPanel 详情收起、失败态与可访问性", () => {
+  it("详情可展开也可收起，页脚口径与实际拉取一致（100 条）", async () => {
+    render(<AuditPanel />);
+    await screen.findByText(/记忆 1/);
+    expect(screen.getByText(/最多显示最近 100 条/)).toBeTruthy();
+    expect(screen.queryByText(/最近 200 条/)).toBeNull();
+
+    fireEvent.click(await screen.findByText('{"chars":5}'));
+    expect(await screen.findByText("收起详情")).toBeTruthy();
+    fireEvent.click(screen.getByText("收起详情"));
+    expect(screen.queryByText("收起详情")).toBeNull();
+    expect(screen.getByText('{"chars":5}')).toBeTruthy();
+  });
+
+  it("加载失败不显示『暂无符合条件的审计记录』空态", async () => {
+    apiMock.get.mockRejectedValue(new Error("审计接口炸了"));
+    render(<AuditPanel />);
+    expect(await screen.findByText(/加载失败：.*审计接口炸了/)).toBeTruthy();
+    expect(screen.queryByText("暂无符合条件的审计记录")).toBeNull();
+    expect(screen.getByText("加载失败，未获取到审计记录")).toBeTruthy();
+  });
+
+  it("筛选框与分组 pill 带可访问名和 aria-pressed", async () => {
+    render(<AuditPanel />);
+    await screen.findByText(/记忆 1/);
+    expect(screen.getByLabelText("筛选审计记录")).toBeTruthy();
+    const all = screen.getByRole("button", { name: /全部 4/ });
+    expect(all.getAttribute("aria-pressed")).toBe("true");
+    const memory = screen.getByRole("button", { name: /记忆 1/ });
+    expect(memory.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(memory);
+    expect(memory.getAttribute("aria-pressed")).toBe("true");
+  });
+});

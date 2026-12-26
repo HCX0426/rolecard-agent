@@ -1385,6 +1385,9 @@ describe("对话默认指向不在线的本地模型 → 常驻横幅（2026-10-
     expect(
       await screen.findByText(/对话默认指向本机模型「qwen3-vl:8b」，但它现在不在线/),
     ).toBeTruthy();
+    // 不能再写死 "启动 Ollama"：本机候选可能是 magpie 网关等别的本机服务。
+    expect(screen.queryByText(/启动 Ollama/)).toBeNull();
+    expect(screen.getByText(/先把该本机服务启动起来/)).toBeTruthy();
   });
 
   it("对话池为空（绝对无默认）：显示「还没设置对话模型」的横幅", async () => {
@@ -1398,6 +1401,83 @@ describe("对话默认指向不在线的本地模型 → 常驻横幅（2026-10-
     render(<ChatPage />);
     await screen.findByText(/和「通用助手」开始|新建或从左侧选择/).catch(() => undefined);
     expect(screen.queryByText(/但它现在不在线/)).toBeNull();
+  });
+
+  it("切回对话页（active=false→true）重取模型横幅与角色表，不停在旧读数上", async () => {
+    let defaultModel: string | null = null;
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/sessions") return [];
+      if (url === "/api/roles") return [];
+      if (url === "/api/settings/models")
+        return { default: defaultModel, providers: [], fallbacks: [] };
+      if (url === "/api/services")
+        return {
+          services: [{ key: "models", candidates: [{ kind: "cloud", available: true, label: "x" }] }],
+        };
+      return {};
+    });
+    const view = render(<ChatPage active={false} />);
+    expect(
+      await screen.findByText(/还没设置对话模型：到「设置 → 服务」用「＋ 加入对话」/),
+    ).toBeTruthy();
+    defaultModel = "provider-model";
+    view.rerender(<ChatPage active={true} />);
+    await waitFor(() => expect(screen.queryByText(/还没设置对话模型/)).toBeNull());
+    const roleCalls = apiMock.get.mock.calls.filter((c) => c[0] === "/api/roles").length;
+    expect(roleCalls).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("ChatPage 生成中的反馈", () => {
+  it("新话题禁用并说明原因；点侧栏会话给提示而不是静默", async () => {
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/sessions")
+        return [
+          {
+            thread_id: "s_other",
+            title: "别的会话",
+            role_id: "ga",
+            role_name: "通用助手",
+            is_proactive: false,
+            is_blank: false,
+          },
+        ];
+      if (url === "/api/roles") return [{ role_id: "ga", role_name: "通用助手", is_builtin: true }];
+      if (url === "/api/settings/models") return { default: "local", providers: [], fallbacks: [] };
+      if (url === "/api/settings/model-providers") return { providers: [] };
+      if (url.includes("/messages"))
+        return { messages: [], total: 0, limit: 500, truncated: false };
+      if (url.endsWith("/context")) return { trimmed: 0, kept: 0, budget: 24000 };
+      if (url.startsWith("/api/session/")) return { model_name: null };
+      return {};
+    });
+    let release!: () => void;
+    streamChatMock.mockImplementation(
+      (_tid: string, _msg: string, onEvent: (e: ChatEvent) => void) =>
+        new Promise<void>((resolve) => {
+          onEvent({ type: "token", text: "想" });
+          release = resolve;
+        }),
+    );
+    const { fireEvent } = await import("@testing-library/react");
+    render(
+      <ToastProvider>
+        <ChatPage active />
+      </ToastProvider>,
+    );
+    await screen.findByText("别的会话");
+    await sendMessage("问一句");
+    await waitFor(() => {
+      const btn = screen.getByRole("button", { name: "＋ 开一个临时话题" }) as HTMLButtonElement;
+      expect(btn.disabled).toBe(true);
+    });
+    expect(screen.getByText(/这一轮还没生成完 —— 先按「停止」或等它说完/)).toBeTruthy();
+    fireEvent.click(screen.getByText("别的会话"));
+    expect(await screen.findByText(/先按「停止」或等它说完再切会话/)).toBeTruthy();
+    await act(async () => {
+      release();
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
   });
 });
 

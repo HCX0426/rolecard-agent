@@ -156,7 +156,7 @@ export default function App() {
   const [tab, setTabState] = useState<TabKey>(tabFromHash);
   const currentRole = useCurrentRole();
   const [navOpen, setNavOpen] = useState(false);
-  const { theme, toggle } = useTheme();
+  const { theme, mode, setMode, toggle } = useTheme();
   // 角色主动开口（架构计划 B）：铃铛红点 + 收件箱抽屉。静音轮询（节拍 = UNREAD_POLL_MS，
   // 不在这儿重抄秒数 —— 这个数从前是 10s、注释跟着写 10s，改常数时没人回头改注释，
   // 于是同一件事在代码与注释里各有一个值）：页面开着时新开口在一个节拍内上角标；
@@ -402,6 +402,8 @@ export default function App() {
           >
             <SettingsPage
               theme={theme}
+              themeMode={mode}
+              onSelectThemeMode={setMode}
               onToggleTheme={toggle}
             />
           </Suspense>

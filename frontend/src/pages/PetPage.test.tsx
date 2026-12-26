@@ -242,6 +242,23 @@ describe("PetPage 桌宠", () => {
     expect(screen.queryByText("外头降温了，穿上外套。")).toBeNull();
   });
 
+  it("离线时 Enter 也不偷发：与置灰的发送按钮同一道闸", async () => {
+    apiMock.getReachouts.mockRejectedValue(new Error("connection refused"));
+    await mount();
+    fireEvent.click(screen.getByTestId("pet-sprite"));
+    await act(async () => {
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    const box = screen.getByPlaceholderText(/跟苏晚晴说一句/) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "喂" } });
+    fireEvent.keyDown(box, { key: "Enter", shiftKey: false, isComposing: false });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(streamChatMock).not.toHaveBeenCalled();
+    expect(screen.getByText("连不上本机程序 —— 先等连接恢复再发送")).toBeTruthy();
+  });
+
   it("一条消息都没有时只剩形象，不弹空气泡", async () => {
     apiMock.getReachouts.mockResolvedValue(page([]));
     await mount();
@@ -1415,6 +1432,24 @@ describe("PetPage 面板的右键菜单（09-26 用户选的形态：页内自�
     await openWithHistory();
     fireEvent.contextMenu(screen.getByLabelText("我说"));
     expect(menuItems().map((b) => b.textContent)).toEqual(["复制选中的文字", "复制整条消息"]);
+  });
+
+  it("键盘也能打开同一张菜单：聚焦消息行按 Enter，焦点落在首个可用项并可用方向键移动", async () => {
+    await openWithHistory();
+    const target = screen.getByLabelText("对方说");
+    expect(target.getAttribute("tabindex")).toBe("0");
+    fireEvent.keyDown(target, { key: "Enter" });
+    const items = menuItems();
+    expect(items.map((b) => b.textContent)).toEqual([
+      "复制选中的文字",
+      "复制整条消息",
+      "重新生成这一轮",
+    ]);
+    expect(document.activeElement).toBe(items[1]); // 第一项无选区禁用 → 焦点给第一个可用项
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector("[data-pet-ui='menu']")).toBeNull();
   });
 
   it("正在流的那一句：多一项「停止这一轮生成」，而重问要等这一轮结束", async () => {

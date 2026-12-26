@@ -20,6 +20,7 @@ const { apiMock } = vi.hoisted(() => ({
     setWorkspaceDir: vi.fn(),
     clearWorkspaceDir: vi.fn(),
     browseTree: vi.fn(),
+    exportRoleCard: vi.fn(),
   },
 }));
 
@@ -214,5 +215,49 @@ describe("工作区（2026-10-30 搬进每张角色卡内部，每个角色一�
     await waitFor(() =>
       expect(apiMock.clearWorkspaceDir).toHaveBeenCalledWith("r1"),
     );
+  });
+});
+
+describe("导出三选一：取消/Esc 不再被当成「只导卡本体」", () => {
+  it("点导出开三选一弹窗；取消不调导出接口", async () => {
+    apiMock.exportRoleCard.mockResolvedValue({ blob: new Blob(["{}"]), filename: "r1.json" });
+    const { fireEvent } = await import("@testing-library/react");
+    render(<RolesPage />);
+    await screen.findByText("测试角色");
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+    expect(await screen.findByText(/导出「测试角色」为角色卡文件？/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "只导卡本体" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "带记忆导出" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(apiMock.exportRoleCard).not.toHaveBeenCalled();
+  });
+
+  it("只导卡本体不传记忆范围；带记忆导出传 pinned_active", async () => {
+    apiMock.exportRoleCard.mockResolvedValue({ blob: new Blob(["{}"]), filename: "r1.json" });
+    const createObjectURL = vi.fn(() => "blob:test");
+    const revokeObjectURL = vi.fn();
+    const urlAny = URL as unknown as Record<string, unknown>;
+    urlAny.createObjectURL = createObjectURL;
+    urlAny.revokeObjectURL = revokeObjectURL;
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      const { fireEvent } = await import("@testing-library/react");
+      render(<RolesPage />);
+      await screen.findByText("测试角色");
+      fireEvent.click(screen.getByRole("button", { name: "导出" }));
+      fireEvent.click(await screen.findByRole("button", { name: "只导卡本体" }));
+      await waitFor(() => expect(apiMock.exportRoleCard).toHaveBeenCalledWith("r1", undefined));
+
+      fireEvent.click(screen.getByRole("button", { name: "导出" }));
+      fireEvent.click(await screen.findByRole("button", { name: "带记忆导出" }));
+      await waitFor(() =>
+        expect(apiMock.exportRoleCard).toHaveBeenCalledWith("r1", "pinned_active"),
+      );
+    } finally {
+      clickSpy.mockRestore();
+      delete urlAny.createObjectURL;
+      delete urlAny.revokeObjectURL;
+    }
   });
 });

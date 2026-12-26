@@ -5,7 +5,7 @@
 // 重点：pending 渲染出可点的批准/拒绝、批准调用 decideApproval(id, 'approve')
 // 且操作后 pending 计数写回（侧栏红点同步）。这是"批准=后台执行"的人机触点。
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { apiMock } = vi.hoisted(() => ({
@@ -173,3 +173,50 @@ describe("ApprovalPanel 审批抽屉", () => {
     expect(screen.getByText(/已经批过了，或者这份列表是旧的/)).toBeTruthy();
     expect(apiMock.decideApproval).not.toHaveBeenCalled();
   });
+
+describe("ApprovalPanel 长命令、提交中与加载失败", () => {
+  it("命令完整换行展示并可复制（批准前能看到全貌）", async () => {
+    const longCommand = "python run.py --mode prod --input C:/very/long/path/that/would/be/truncated/before.tsv";
+    apiMock.getApprovals.mockResolvedValue(
+      page({ items: [{ ...(page().items ?? [])[0], command: longCommand }] }),
+    );
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    render(<ApprovalPanel open={true} onClose={() => {}} onPendingChange={() => {}} />);
+    const cmd = await screen.findByText(longCommand);
+    expect(cmd.tagName).toBe("PRE");
+    expect(cmd.className).toContain("whitespace-pre-wrap");
+    fireEvent.click(screen.getByRole("button", { name: `复制命令 ${longCommand}` }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(longCommand));
+    expect(screen.getByText("已复制")).toBeTruthy();
+  });
+
+  it("提交中禁用同一条的批准/拒绝，连点只发一次请求", async () => {
+    let resolveDecide!: (value: unknown) => void;
+    apiMock.decideApproval.mockImplementation(
+      () => new Promise((resolve) => { resolveDecide = resolve; }),
+    );
+    render(<ApprovalPanel open={true} onClose={() => {}} onPendingChange={() => {}} />);
+    await screen.findByText("python run.py --mode prod");
+    fireEvent.click(screen.getByRole("button", { name: "批准" }));
+    expect((screen.getByRole("button", { name: "批准" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("正在提交这次决定…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
+    expect(apiMock.decideApproval).toHaveBeenCalledTimes(1);
+    resolveDecide({ ...(page().items ?? [])[0], status: "approved" });
+    await waitFor(() => expect(screen.queryByText("正在提交这次决定…")).toBeNull());
+  });
+
+  it("首载失败给原因与重试；重试成功后恢复列表；首载中先显示加载占位", async () => {
+    let rejectFirst!: (e: Error) => void;
+    apiMock.getApprovals
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectFirst = reject; }))
+      .mockResolvedValueOnce(page());
+    render(<ApprovalPanel open={true} onClose={() => {}} onPendingChange={() => {}} />);
+    expect(screen.getByText("加载中…")).toBeTruthy();
+    rejectFirst(new Error("boom"));
+    expect(await screen.findByText(/加载失败：boom/)).toBeTruthy();
+    fireEvent.click(screen.getByText("重试"));
+    expect(await screen.findByText("python run.py --mode prod")).toBeTruthy();
+  });
+});

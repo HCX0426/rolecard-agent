@@ -164,7 +164,7 @@ function TurnRow({
                       onClick={() => onStartEdit(userMid, turn.user!.content, turn.user?.image)}
                       aria-label="编辑并重答"
                       title="编辑这条消息并重新生成（之后的对话会被作废）"
-                      className="rounded-full p-0.5 text-slate-400 opacity-0 transition-opacity hover:bg-blue-50 hover:text-blue-600 group-hover:opacity-100 dark:hover:text-blue-400"
+                      className="rounded-full p-0.5 text-slate-400 opacity-0 transition-opacity hover:bg-blue-50 hover:text-blue-600 focus-visible:opacity-100 group-hover:opacity-100 dark:hover:text-blue-400"
                     >
                       <svg viewBox="0 0 20 20" fill="currentColor" className="h-3 w-3" aria-hidden="true">
                         <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />

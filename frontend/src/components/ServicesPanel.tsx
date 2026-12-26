@@ -38,16 +38,24 @@ function AvailBadge({
   kind?: "local" | "cloud";
 }) {
   const unavailable = kind === "local" ? "本机不可达" : "不可用";
+  const label = available ? "可用" : unavailable;
   return (
-    <span
-      title={reason}
-      className={`rounded-full px-2 py-0.5 text-11 ${
-        available
-          ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
-          : "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
-      }`}
-    >
-      {available ? "可用" : unavailable}
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
+      <span
+        title={reason}
+        aria-label={reason ? `${label}：${reason}` : label}
+        className={`rounded-full px-2 py-0.5 text-11 ${
+          available
+            ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"
+            : "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+        }`}
+      >
+        {label}
+      </span>
+      {/* `title` 只对鼠标悬停有用（触屏/键盘读不到）：不可用时把原因直接摆出来。 */}
+      {!available && reason && (
+        <span className="text-11 text-amber-700 dark:text-amber-300">{reason}</span>
+      )}
     </span>
   );
 }
@@ -57,6 +65,7 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
   const [providers, setProviders] = useState<NonNullable<ModelSettings["providers"]>>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
   const [flash, setFlash] = useState("");
   const [adding, setAdding] = useState<string | null>(null); // 类别 key
   const [picked, setPicked] = useState<string>(""); // 选中的后端名
@@ -76,35 +85,66 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
   /** 真实能力探测 + 刷新（「重新检测」专用；首载在下面的 effect 里走 bootProbe）。
    *  后端配额纪律：真请求只从这两处发出 —— 普通刷新/保存只读探测台账、零外发。
    *  探测本身失败不拖垮面板：读不到新账时页面照常展示"还没测过"的配置缺省。 */
-  const probeAndLoad = useCallback(async () => {
+  const probeAndLoad = useCallback(async (): Promise<boolean> => {
+    setProbing(true);
+    setError("");
+    setFlash("");
+    let ok = true;
     try {
       await api.post("/api/services/probe");
-    } catch {
-      /* 探不到就维持缺省 —— 面板自身的加载失败由下面的 load 报错 */
+    } catch (e) {
+      // 探测失败不能报成"已重新检测"：如实说失败，下面照旧读回上一次的台账。
+      ok = false;
+      setError(`重新检测失败：${describeError(e)}（下方是上一次的检测结果）`);
     }
-    await load();
+    try {
+      await load();
+    } catch (e) {
+      ok = false;
+      setError((prev) =>
+        prev ? `${prev}；刷新失败：${describeError(e)}` : `加载失败：${describeError(e)}`,
+      );
+    } finally {
+      setProbing(false);
+    }
+    return ok;
   }, [load]);
 
-  // StrictMode（main.tsx 开着）把首载 effect 跑两遍：探测只发一次（花配额，不许双发），
-  // 而每轮读状态都排在**同一个**探测 Promise 之后 —— 读到的必然是记过账的视图。
+  const retryLoad = useCallback(() => {
+    setError("");
+    load().catch((e) => setError(`加载失败：${describeError(e)}`));
+  }, [load]);
+
+  // 首探只在面板**首次可见**时才发：隐藏的页签不挂载/不激活时不发任何请求
+  // （2026-12-26 审计：打开设置就触发真实 probe，会消耗云端配额）。
+  // StrictMode（main.tsx 开着）把 effect 跑两遍：探测只发一次（花配额，不许双发），
+  // 而读状态排在**同一个**探测 Promise 之后 —— 读到的必然是记过账的视图。
   const bootProbe = useRef<Promise<unknown> | null>(null);
+  const bootStarted = useRef(false);
+  const bootJustStarted = useRef(false);
   useEffect(() => {
+    if (!visible || bootStarted.current) return;
+    bootStarted.current = true;
+    bootJustStarted.current = true;
     bootProbe.current ??= api.post("/api/services/probe").catch(() => {});
     bootProbe.current
       .then(() => load())
       .catch((e) => setError(`加载失败：${describeError(e)}`));
-  }, [load]);
+  }, [visible, load]);
 
   // 页签激活（隐藏→显示）时重取一次台账：面板常驻挂载，模型页刚删过模型/引用行，切回来
   // 必须看到同步后的名单。只发本地 GET（零外发）—— 探测配额纪律不变：真请求仍然只有
   // 首载与「重新检测」两处；常驻挂载防的是"每次点开都**重挂载重探测**"（用户 2026-09-18）。
-  const prevVisible = useRef(visible);
+  const prevVisible = useRef(false);
   useEffect(() => {
     const turnedOn = visible && !prevVisible.current;
     prevVisible.current = visible;
-    if (turnedOn) {
-      load().catch((e) => setError(`加载失败：${describeError(e)}`));
+    if (!turnedOn) return;
+    if (bootJustStarted.current) {
+      bootJustStarted.current = false;
+      return; // 首次激活的台账由上面的 bootProbe 链负责，不重复读
     }
+    load().catch((e) => setError(`加载失败：${describeError(e)}`));
   }, [visible, load]);
 
   const run = async (id: string, fn: () => Promise<void>, okMsg: string) => {
@@ -169,10 +209,19 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
   };
 
   if (error && !view) {
-    return <p className="text-sm text-red-600 dark:text-red-400">{error}</p>;
+    return (
+      <div className="space-y-3">
+        <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-900/30 dark:text-red-300">
+          {error}
+        </p>
+        <Button variant="outline" size="sm" onClick={retryLoad}>
+          重试
+        </Button>
+      </div>
+    );
   }
   if (!view) {
-    return <p className="text-sm text-slate-500">加载中…</p>;
+    return <p className="text-sm text-slate-500">正在加载服务状态…</p>;
   }
 
   return (
@@ -181,16 +230,18 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
         <p className="text-xs text-slate-500">
           云端条目引用「模型」页的配置；按顺序兜底，<b>第 1 位即生效</b>。
         </p>
-        <button
+        <Button
+          variant="outline"
+          size="sm"
           onClick={() =>
-            probeAndLoad().then(() => {
-              setFlash("已重新检测（真发请求测过可用性）");
+            void probeAndLoad().then((ok) => {
+              if (ok) setFlash("已重新检测（真发请求测过可用性）");
             })
           }
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+          disabled={probing}
         >
-          重新检测
-        </button>
+          {probing ? "检测中…" : "重新检测"}
+        </Button>
       </div>
 
       {error && (
@@ -294,7 +345,7 @@ export function ServicesPanel({ visible = true }: { visible?: boolean }) {
                         : "border-dashed border-slate-200 opacity-60"
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <span className="text-xs text-slate-400">
                         {cand.enabled ? (cand.order ?? 0) + 1 : "—"}
                       </span>

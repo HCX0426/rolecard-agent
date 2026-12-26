@@ -246,6 +246,9 @@ export default function ChatToolbar({
         className="relative"
         onMouseEnter={cancelMenuClose}
         onMouseLeave={() => armMenuClose(() => setModelMenuOpen(false))}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") closeAllMenus();
+        }}
       >
         <button
           onClick={() => {
@@ -362,7 +365,7 @@ export default function ChatToolbar({
                           ))}
                         </div>
                         <p className="mt-1.5 text-10 leading-relaxed text-slate-400">
-                          Ollama 默认仅 2048 tokens，调大才能真正用上模型窗口
+                          部分本机引擎默认只给 2048 tokens，调大才能真正用上模型窗口
                         </p>
                       </div>
                     )}
@@ -395,7 +398,7 @@ export default function ChatToolbar({
                           </div>
                         ))}
                         <p className="mt-1 text-10 leading-relaxed text-slate-400">
-                          「未设置」= 不传这项、听引擎的（Ollama 出厂重复惩罚就是 1.1）。
+                          「未设置」= 不传这项、听引擎自己的默认值（各引擎不同）。
                           上调能压复读，但小模型上更容易伤连贯 —— 拿不准就留未设置。
                         </p>
                       </div>

@@ -31,6 +31,8 @@ function ChannelsPanel() {
   const [secret, setSecret] = useState("");
   const [roleId, setRoleId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadErr, setLoadErr] = useState("");
 
   const load = useCallback(async () => {
     const body = await api.get<{ channels: ChannelRow[] }>("/api/channels");
@@ -46,8 +48,30 @@ function ChannelsPanel() {
     setRoleId(byField["qq_channel_role_id"] ?? "");
   }, []);
 
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setLoadErr("");
+    try {
+      await load();
+    } catch (e) {
+      setLoadErr(`加载失败：${describeError(e)}`);
+    } finally {
+      setLoading(false);
+    }
+  }, [load]);
+
   useEffect(() => {
-    load().catch((e) => say("error", `加载失败：${describeError(e)}`));
+    let alive = true;
+    load()
+      .catch((e) => {
+        if (alive) setLoadErr(`加载失败：${describeError(e)}`);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
   }, [load]);
 
   async function save() {
@@ -98,13 +122,35 @@ function ChannelsPanel() {
 
   return (
     <div className="space-y-3">
+      <div className="flex justify-end">
+        <Button variant="ghost" size="sm" type="button" disabled={loading || busy} onClick={() => void refresh()}>
+          {loading ? "刷新中…" : "刷新状态"}
+        </Button>
+      </div>
       {status && <Notice tone={status.tone}>{status.msg}</Notice>}
+      {loadErr && (
+        <Notice tone="error">
+          <span className="flex flex-wrap items-center gap-2">
+            {loadErr}
+            <Button variant="outline" size="sm" type="button" disabled={loading} onClick={() => void refresh()}>
+              重试
+            </Button>
+          </span>
+        </Notice>
+      )}
+      {loading && channels.length === 0 && !loadErr && (
+        <p className="text-xs text-slate-400" role="status">
+          正在加载渠道…
+        </p>
+      )}
       {channels.map((ch) => (
         <Card key={ch.id} className="p-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               {/* 状态灯：绿 = 在连；黄 = 配置齐但没在跑；灰 = 被闸/缺凭证挡住 */}
               <span
+                role="img"
+                aria-label={ch.running ? "已连接" : ch.blocked_reason || "未运行"}
                 className={`inline-block h-2.5 w-2.5 rounded-full ${
                   ch.running
                     ? "bg-green-500"
@@ -143,6 +189,7 @@ function ChannelsPanel() {
             <input
               value={appId}
               onChange={(e) => setAppId(e.target.value)}
+              aria-label="QQ 机器人 AppID"
               placeholder="AppID（q.qq.com → 开发设置）"
               className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
             />
@@ -150,12 +197,14 @@ function ChannelsPanel() {
               value={secret}
               onChange={(e) => setSecret(e.target.value)}
               type="password"
+              aria-label="QQ 机器人 AppSecret"
               placeholder="AppSecret（留空 = 保留已存的）"
               className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
             />
             <input
               value={roleId}
               onChange={(e) => setRoleId(e.target.value)}
+              aria-label="应答角色卡 role_id"
               placeholder="应答角色卡 role_id（空 = 通用助手）"
               className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
             />
@@ -170,7 +219,7 @@ function ChannelsPanel() {
           </div>
         </Card>
       ))}
-      {channels.length === 0 && (
+      {!loading && !loadErr && channels.length === 0 && (
         <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-400">
           还没有配置任何渠道 —— 渠道是角色对外说话的门（如 QQ 官方机器人）。
           不需要对外就让它空着，这不影响对话页与桌宠。
@@ -210,6 +259,9 @@ export default function ToolsPage() {
   // 全站是 hash 路由（App.tsx 把 `#/<tab>` 解析成页签），裸锚点把 URL 改成 `#channels`，
   // hashchange 一认不出这个 path 就回落到对话页 —— 用户报的"点 tab 跳到对话"就是它。
   const [section, setSection] = useState<SectionKey>("channels");
+  // 区块首次激活才挂载、之后保持挂载：三块都带网络请求，不能一进工具页就全拉一遍；
+  // 但渠道表单填到一半切走再回来不能丢，所以访问过的不卸载（与设置页子页签同一手法）。
+  const [seen, setSeen] = useState<Set<SectionKey>>(() => new Set<SectionKey>(["channels"]));
 
   useEffect(() => {
     // 目录加载失败要给出口：从前静默吞掉，页签下只剩一块无声的空白。
@@ -243,21 +295,29 @@ export default function ToolsPage() {
           ariaLabel="本页区块"
           items={SECTIONS.map(([key, label]) => ({ key, label }))}
           active={section}
-          onChange={setSection}
+          onChange={(key) => {
+            const next = key as SectionKey;
+            setSection(next);
+            setSeen((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
+          }}
         />
 
-        {/* 三块**常驻挂载 + hidden 切换**（P1-11 同款，与设置页子页签同一手法）：
+        {/* 访问过的区块保持挂载 + hidden 切换（P1-11 同款，与设置页子页签同一手法）：
             条件渲染会在每次切页签时卸载面板 —— 渠道那一块是带凭证表单的，填到一半
-            切去看 MCP 再切回来就全没了。 */}
-        <div className={section === "channels" ? "mt-4" : "hidden"}>
-          <h2 className="mb-3 text-sm font-semibold text-slate-700">聊天渠道</h2>
-          <ChannelsPanel />
-        </div>
+            切去看 MCP 再切回来就全没了；但没访问过的块不挂载，避免进页就发请求。 */}
+        {seen.has("channels") && (
+          <div className={section === "channels" ? "mt-4" : "hidden"}>
+            <h2 className="mb-3 text-sm font-semibold text-slate-700">聊天渠道</h2>
+            <ChannelsPanel />
+          </div>
+        )}
 
-        <div className={section === "mcp" ? "mt-4" : "hidden"}>
-          <h2 className="mb-3 text-sm font-semibold text-slate-700">MCP 服务器</h2>
-          <ExtensionPanel />
-        </div>
+        {seen.has("mcp") && (
+          <div className={section === "mcp" ? "mt-4" : "hidden"}>
+            <h2 className="mb-3 text-sm font-semibold text-slate-700">MCP 服务器</h2>
+            <ExtensionPanel />
+          </div>
+        )}
 
         <div className={section === "catalog" ? "mt-4" : "hidden"}>
           <h2 className="mb-3 text-sm font-semibold text-slate-700">内置工具目录</h2>
