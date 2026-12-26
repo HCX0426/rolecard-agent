@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, EllipsisText, Modal, Notice, PageHeader, Tag } from "../components/ui";
+import { Button, EllipsisText, LoadState, Modal, Notice, PageHeader, Tag } from "../components/ui";
 import TimelineDrawer from "../components/TimelineDrawer";
 import { WorkspacePanel } from "../components/WorkspacePanel";
 import { ReachoutMasterCard } from "../components/ReachoutMasterCard";
@@ -52,7 +52,7 @@ function ToolGroup({
   return (
     <div>
       <p className="text-xs font-medium text-slate-500">{label}</p>
-      <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1.5">
+      <div className="mt-1 grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2">
         {entries.map((t) => (
           <label
             key={t.name}
@@ -182,7 +182,7 @@ export default function RolesPage({
     try {
       setRoles(await api.get<RoleCard[]>("/api/roles"));
     } catch (e) {
-      setRolesLoadErr(`加载失败：${describeError(e)}`);
+      setRolesLoadErr(describeError(e));
     } finally {
       setRolesLoading(false);
     }
@@ -474,18 +474,6 @@ export default function RolesPage({
             {status.msg}
           </Notice>
         )}
-        {rolesLoadErr && (
-          <Notice className="mt-3" tone="error">
-            {rolesLoadErr}
-            <button
-              type="button"
-              onClick={() => void load()}
-              className="ml-2 underline hover:text-red-700 dark:hover:text-red-300"
-            >
-              重试
-            </button>
-          </Notice>
-        )}
 
         {/* 编辑态（2026-10-25 用户拍板）：占满注意力 —— 上方给返回条，下方角色列表
             整体隐藏。保存/取消/返回都回列表。 */}
@@ -515,7 +503,7 @@ export default function RolesPage({
             }}
             className="mt-2 rounded-xl border border-slate-200 bg-surface p-5"
           >
-            <div className="grid grid-cols-2 items-start gap-4">
+            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className="text-xs text-slate-500">role_id</span>
                 <input
@@ -562,7 +550,7 @@ export default function RolesPage({
                 className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
               />
             </label>
-            <div className="mt-3 grid grid-cols-2 items-start gap-4">
+            <div className="mt-3 grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
               <label className="block">
                 <span className="text-xs text-slate-500">temperature（0–1）</span>
                 <input
@@ -857,16 +845,16 @@ export default function RolesPage({
             editing !== null ? "hidden" : ""
           }`}
         >
-          {rolesLoading && (
-            <p className="col-span-full rounded-lg border border-slate-200 bg-surface p-6 text-center text-xs text-slate-400">
-              正在加载角色卡…
-            </p>
-          )}
-          {!rolesLoading && !rolesLoadErr && roles.length === 0 && (
-            <p className="col-span-full rounded-lg border border-slate-200 bg-surface p-6 text-center text-xs text-slate-400">
-              还没有角色卡：点右上角「＋ 新建角色」创建一张，或「导入 ST 卡」。
-            </p>
-          )}
+          <div className="col-span-full">
+            <LoadState
+              loading={rolesLoading}
+              error={rolesLoadErr}
+              onRetry={() => void load()}
+              loadingText="正在加载角色卡…"
+              empty={roles.length === 0}
+              emptyHint="还没有角色卡：点右上角「＋ 新建角色」创建一张，或「导入 ST 卡」。"
+            />
+          </div>
           {roles.map((r) => {
             const accent = accentFor(r.role_id, r.accent);
             const summary = (r.system_prompt || "").replace(/\s+/g, " ").trim().slice(0, 90);

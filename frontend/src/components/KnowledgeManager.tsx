@@ -8,7 +8,7 @@
  *  保留的原有能力：来源浏览、重建（清空）、检索延迟细分、上传目录回收。
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Card, Notice } from "./ui";
+import { Button, Card, LoadState, Notice } from "./ui";
 import {
   api,
   type CleanupResult,
@@ -70,7 +70,7 @@ export function KnowledgeManager() {
       });
       return true;
     } catch (e) {
-      setLoadErr(`加载失败：${describeError(e)}`);
+      setLoadErr(describeError(e));
       return false;
     } finally {
       setLoading(false);
@@ -322,22 +322,14 @@ export function KnowledgeManager() {
       )}
 
       <div className="mt-3 space-y-3">
-        {loadErr ? (
-          <Card className="flex items-center gap-2 p-4 text-xs">
-            <span className="text-red-600 dark:text-red-400">{loadErr}</span>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              重试
-            </Button>
-          </Card>
-        ) : loading ? (
-          <Card className="border-dashed p-8 text-center text-sm text-slate-400">
-            正在加载知识库…
-          </Card>
-        ) : scopes.length === 0 ? (
-          <Card className="border-dashed p-8 text-center text-sm text-slate-400">
-            还没有知识库：上面新建一个，或在对话页上传 .txt/.md/.pdf 等文档自动建库。
-          </Card>
-        ) : null}
+        <LoadState
+          loading={loading}
+          error={loadErr}
+          onRetry={() => void load()}
+          loadingText="正在加载知识库…"
+          empty={scopes.length === 0}
+          emptyHint="还没有知识库：上面新建一个，或在对话页上传 .txt/.md/.pdf 等文档自动建库。"
+        />
         {scopes.map((s) => {
           const selected = importScope === s.scope;
           return (

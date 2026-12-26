@@ -579,7 +579,7 @@ export default function MemoryPage() {
             className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
               mem?.enabled
                 ? "bg-blue-600 text-white"
-                : "bg-slate-200 text-slate-500"
+                : "bg-slate-200 text-slate-500 dark:bg-white/15 dark:text-slate-300"
             }`}
           >
             {mem ? (mem.enabled ? "记忆注入：已开启" : "记忆注入：已关闭") : "…"}
@@ -681,7 +681,7 @@ export default function MemoryPage() {
         {/* 当前层的说明 + 注入开关：每层能单独决定"要不要每轮带上"（2026-10-30）。
             这一行是"自动整理/注入"这类开关的落点 —— 用户抱怨的"看不到就没法调"就解在这里。 */}
         {memLayer && (
-          <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+          <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-white/10 dark:bg-white/5">
             <span className="min-w-0 flex-1 text-11 text-slate-500">
               {CATEGORY_META.find((c) => c.key === memLayer)?.hint}
             </span>
@@ -723,8 +723,8 @@ export default function MemoryPage() {
         {memLoading && (
           <div className="mt-3 space-y-2" role="status" aria-live="polite">
             <p className="text-xs text-slate-500">正在加载记忆…</p>
-            <div className="h-8 animate-pulse rounded-lg bg-slate-100" />
-            <div className="h-8 animate-pulse rounded-lg bg-slate-100" />
+            <div className="h-8 animate-pulse rounded-lg bg-slate-100 dark:bg-white/10" />
+            <div className="h-8 animate-pulse rounded-lg bg-slate-100 dark:bg-white/10" />
           </div>
         )}
         <div className="mt-2.5 flex gap-2">
@@ -745,7 +745,7 @@ export default function MemoryPage() {
         </div>
         {/* 合并那条工具条只在选了东西时长出来（平时列表就是列表，不摆一排永远用不上的控件）。 */}
         {picked.length > 0 && (
-          <div className="mt-2 rounded-lg border border-slate-600 bg-slate-100/70 px-2.5 py-2 text-xs">
+          <div className="mt-2 rounded-lg border border-slate-300 bg-slate-100/70 px-2.5 py-2 text-xs dark:border-white/15 dark:bg-white/5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-600">
                 已选 {picked.length} 条{picked.length < 2 ? " —— 再选一条就能合并" : ""}

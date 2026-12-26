@@ -270,7 +270,7 @@ export function RuntimePanel() {
           <table className="mt-2 w-full text-xs">
             <tbody>
               {(g.items ?? []).map((it) => (
-                <tr key={it.key} className="border-b border-slate-50 last:border-0">
+                <tr key={it.key} className="border-b border-slate-100 last:border-0 dark:border-white/10">
                   <td className="w-40 py-1.5 align-top">
                     <span className="font-medium text-slate-700">{it.label}</span>
                     <span className="ml-1.5 font-mono text-10 text-slate-300">{it.key}</span>

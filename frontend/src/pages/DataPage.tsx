@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type DomainInfo, type GenericRecord } from "../api";
 import { useConfirm } from "../hooks/useConfirm";
-import { Button, Card, Notice, PageHeader, Tabs } from "../components/ui";
+import { Button, Card, LoadState, Notice, PageHeader, Tabs } from "../components/ui";
 import { KnowledgeManager } from "../components/KnowledgeManager";
 import { DataBackupCard } from "../components/DataBackupCard";
 import { describeError } from '../lib/errors';
@@ -285,7 +285,7 @@ function GenericDomainData({
       setRecords(rows.slice(0, PAGE_SIZE));
       return true;
     } catch (e) {
-      if (req === reqRef.current) setLoadErr(`加载失败：${describeError(e)}`);
+      if (req === reqRef.current) setLoadErr(describeError(e));
       return false;
     } finally {
       if (req === reqRef.current) setLoading(false);
@@ -431,7 +431,7 @@ function GenericDomainData({
         </Notice>
       )}
       {adding && (
-        <div className="rounded-lg border border-slate-600 bg-slate-100/70 p-3">
+        <div className="rounded-lg border border-slate-300 bg-slate-100/70 p-3 dark:border-white/15 dark:bg-white/5">
           <div className="flex flex-wrap items-center gap-2">
             <input value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} placeholder="标签 *（如 体重）" className={`${cls} w-40`} />
             <input value={draft.value_num} onChange={(e) => setDraft({ ...draft, value_num: e.target.value })} placeholder="数值（如 62）" className={`${cls} w-28`} />
@@ -446,22 +446,15 @@ function GenericDomainData({
           </div>
         </div>
       )}
-      {loadErr ? (
-        <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50/50 p-3 text-xs dark:border-red-900/40 dark:bg-red-900/10">
-          <span className="text-red-600 dark:text-red-400">{loadErr}</span>
-          <Button variant="outline" size="sm" onClick={() => void load()}>
-            重试
-          </Button>
-        </div>
-      ) : loading ? (
-        <p className="rounded-lg border border-slate-200 bg-surface p-6 text-center text-xs text-slate-400">
-          正在加载记录…
-        </p>
-      ) : records.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-200 bg-surface text-center text-xs text-slate-400 p-8">
-          该域还没有数据：点上方「＋ 新增记录」补录。
-        </div>
-      ) : (
+      <LoadState
+        loading={loading}
+        error={loadErr}
+        onRetry={() => void load()}
+        loadingText="正在加载记录…"
+        empty={records.length === 0}
+        emptyHint="该域还没有数据：点上方「＋ 新增记录」补录。"
+      />
+      {!loading && !loadErr && records.length > 0 && (
         <Card className="overflow-x-auto">
           <table className="w-full min-w-[26rem] text-left text-xs">
             <thead>
@@ -474,7 +467,7 @@ function GenericDomainData({
             </thead>
             <tbody>
               {records.map((r) => (
-                <tr key={r.id} className="border-t border-slate-50">
+                <tr key={r.id} className="border-t border-slate-100 dark:border-white/10">
                   {editId === r.id ? (
                     <>
                       <td className="px-3 py-2">

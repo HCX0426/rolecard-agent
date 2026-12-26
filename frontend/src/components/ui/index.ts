@@ -1,6 +1,7 @@
 export { default as EllipsisText } from "./EllipsisText";
 export { default as Button } from "./Button";
 export { default as Card } from "./Card";
+export { default as LoadState } from "./LoadState";
 export { default as Modal } from "./Modal";
 export { default as Notice } from "./Notice";
 export { default as PageHeader } from "./PageHeader";

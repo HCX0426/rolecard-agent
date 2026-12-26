@@ -197,7 +197,7 @@ export function AuditPanel() {
             {filtered.map((a, i) => (
               <tr
                 key={`${a.id}|${a.ts}|${a.actor}|${a.action}|${a.target ?? ""}|${i}`}
-                className="border-b border-slate-50 transition-colors last:border-0 hover:bg-slate-50/60"
+                className="border-b border-slate-100 transition-colors last:border-0 hover:bg-slate-50/60 dark:border-white/10 dark:hover:bg-white/5"
               >
                 <td
                   className="whitespace-nowrap px-4 py-2 font-mono text-slate-500"

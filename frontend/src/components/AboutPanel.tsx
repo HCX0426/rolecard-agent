@@ -318,20 +318,20 @@ export function AboutPanel({
           </Button>
         </div>
         {loadError && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{loadError}</p>}
-        <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
-          <div className="flex justify-between border-b border-slate-50 py-1">
+        <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
+          <div className="flex justify-between border-b border-slate-100 py-1 dark:border-white/10">
             <dt className="text-slate-400">对话默认（服务页第 1 位）</dt>
             <dd className="font-mono">{info.defaultBackend}</dd>
           </div>
-          <div className="flex justify-between border-b border-slate-50 py-1">
+          <div className="flex justify-between border-b border-slate-100 py-1 dark:border-white/10">
             <dt className="text-slate-400">领域数量</dt>
             <dd className="font-mono">{info.plugins}</dd>
           </div>
-          <div className="flex justify-between border-b border-slate-50 py-1">
+          <div className="flex justify-between border-b border-slate-100 py-1 dark:border-white/10">
             <dt className="text-slate-400">角色卡数量</dt>
             <dd className="font-mono">{info.roles}</dd>
           </div>
-          <div className="flex justify-between border-b border-slate-50 py-1">
+          <div className="flex justify-between border-b border-slate-100 py-1 dark:border-white/10">
             <dt className="text-slate-400">对话数量</dt>
             <dd className="font-mono">{info.sessions}</dd>
           </div>
