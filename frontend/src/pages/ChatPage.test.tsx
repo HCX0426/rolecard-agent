@@ -741,6 +741,26 @@ describe("ChatPage 删除二次确认（useConfirm）", () => {
     expect(box.value).toBe("第二问");
     expect(screen.queryByDisplayValue("第一问")).toBeNull();
   });
+
+  it("没有时间戳的旧消息也能编辑：铅笔入口不再挂在 ts 上", async () => {
+    // 从前铅笔挂在"这一轮用户消息带 ts"那一支里，于是升级前落库的老消息（无时刻）
+    // 只能复制、不能改写重答。判据应是"这条消息有没有 id"，而不是"有没有时间戳"。
+    const { fireEvent } = await import("@testing-library/react");
+    replay = [
+      { id: "old1", role: "user", content: "老消息提问" },
+      { id: "old2", role: "assistant", content: "老消息回答" },
+    ];
+    scriptedStream([{ type: "end" }]);
+
+    render(<ToastProvider><ChatPage /></ToastProvider>);
+    await sendMessage("老消息提问");
+    expect(await screen.findByText("老消息回答")).toBeTruthy();
+
+    fireEvent.click(await screen.findByLabelText("编辑并重答"));
+    expect(await screen.findByDisplayValue("老消息提问")).toBeTruthy();
+    // 没有时刻就不该凭空造一个：时间那一行整块不出现。
+    expect(document.querySelectorAll("p.text-10")).toHaveLength(0);
+  });
 });
 
 describe("ChatPage 模型菜单能力位徽章（Batch 6：supports_tools）", () => {

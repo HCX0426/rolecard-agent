@@ -186,9 +186,9 @@ export default function Composer({
           role="separator"
           aria-label="调整输入框高度（拖动）"
           title="上下拖动调整输入框高度"
-          className="group/handle flex h-3 cursor-row-resize touch-none items-center justify-center rounded-t-2xl"
+          className="group/handle flex h-3 cursor-row-resize touch-none items-center justify-center rounded-t-2xl focus-visible:bg-slate-100 dark:focus-visible:bg-slate-800"
         >
-          <span className="h-1 w-10 rounded-full bg-slate-300 opacity-0 transition-opacity group-hover/handle:opacity-100" />
+          <span className="h-1 w-10 rounded-full bg-slate-300 opacity-0 transition-opacity group-hover/handle:opacity-100 focus-visible:opacity-100" />
         </div>
         {pendingImage && (
           <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
@@ -202,7 +202,8 @@ export default function Composer({
               onClick={() => setPendingImage(null)}
               disabled={busy}
               title="移除图片"
-              className="ml-auto rounded px-2 py-1 text-11 text-red-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40 dark:hover:bg-red-900/30"
+              aria-label="移除待发送图片"
+              className="ml-auto rounded px-2 py-1 text-11 text-red-400 hover:bg-red-50 hover:text-red-600 focus-visible:bg-red-50 focus-visible:text-red-600 disabled:opacity-40 dark:hover:bg-red-900/30 dark:focus-visible:bg-red-900/30"
             >
               移除
             </button>
@@ -212,6 +213,7 @@ export default function Composer({
           ref={inputRef}
           value={input}
           rows={1}
+          aria-label="对话消息输入框"
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
             // Enter 发送、Shift+Enter 换行；输入法组词中（isComposing）不触发。
@@ -247,7 +249,8 @@ export default function Composer({
               onClick={() => imageInputRef.current?.click()}
               disabled={busy}
               title="附加图片（发给当前模型识别；需视觉模型支持）"
-              className="flex items-center gap-1 rounded-lg px-2 py-1 text-11 text-slate-500 hover:bg-slate-100 disabled:opacity-40"
+              aria-label="附加图片"
+              className="flex items-center gap-1 rounded-lg px-2 py-1 text-11 text-slate-500 hover:bg-slate-100 focus-visible:bg-slate-100 disabled:opacity-40 dark:focus-visible:bg-slate-800"
             >
               <IconImage />
               图片
@@ -256,7 +259,8 @@ export default function Composer({
               onClick={onEnhance}
               disabled={busy || enhancing || !input.trim()}
               title="增强提示词：把草稿改写得更清晰、具体（一次模型调用）"
-              className="flex items-center gap-1 rounded-lg px-2 py-1 text-11 text-slate-500 hover:bg-slate-100 disabled:opacity-40"
+              aria-label="增强提示词"
+              className="flex items-center gap-1 rounded-lg px-2 py-1 text-11 text-slate-500 hover:bg-slate-100 focus-visible:bg-slate-100 disabled:opacity-40 dark:focus-visible:bg-slate-800"
             >
               <IconSparkle />
               {enhancing ? "增强中…" : "增强提示词"}

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useConfirm } from "../../hooks/useConfirm";
 import Button from "../ui/Button";
 import type { RoleCard, ThreadRow } from "../../api";
@@ -12,6 +13,15 @@ function rowActivate(fn: () => void) {
       fn();
     }
   };
+}
+
+/**
+ * 行内悬停按钮的键盘退路：视觉上它只在 hover / focus-visible 时出现，但键盘用户按下
+ * Enter / Space 时，事件会继续冒泡到外层 role=button 的行 —— 同一次按键会同时触发行操作
+ * 与按钮操作。在这里拦掉，按钮的语义才算完整。
+ */
+function nestedRowKeyStop(e: ReactKeyboardEvent) {
+  if (e.key === "Enter" || e.key === " ") e.stopPropagation();
 }
 
 /**
@@ -64,6 +74,18 @@ export default function SessionSidebar({
 }) {
   const confirm = useConfirm();
 
+  // 移动端 off-canvas：未展开时连焦点都不该到（`inert` 由 effect 挂属性，React 18 不识别
+  // 这个布尔 prop，写在 JSX 上既会被类型判红，也不会真正落到 DOM）。
+  const drawerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = drawerRef.current;
+    if (!el) return;
+    el.inert = !sessionsOpen && window.matchMedia("(max-width: 767px)").matches;
+    return () => {
+      el.inert = false;
+    };
+  }, [sessionsOpen]);
+
   // 契约生成物把所有字段都放宽成可空（样本证明不了"永远在"）。`thread_id` 是这一栏的
   // **寻址键** —— 没有它的行点不动也删不掉：入口处一次滤掉，后面每个 s.thread_id 都是
   // string。（第一批迁移对普通字段用的是逐点 `?? 默认值`；寻址键给默认值等于把
@@ -99,6 +121,7 @@ export default function SessionSidebar({
           遮罩那颗是可点的 div 语义（aria-label 已给）。收编止于形状匹配的：CTA /
           文字链 / 危险小按钮。 */}
       <aside
+        ref={drawerRef}
         className={`glass flex w-56 shrink-0 flex-col border-r border-white/40 transition-transform max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:pt-[41px] ${
           sessionsOpen ? "max-md:translate-x-0" : "max-md:-translate-x-full"
         }`}
@@ -161,6 +184,8 @@ export default function SessionSidebar({
                     跳转目标掏空（§7.2.2 那张表），而清空抹掉的只是这段对话本身。 */}
                 {row && (
                   <button
+                    type="button"
+                    onKeyDown={nestedRowKeyStop}
                     onClick={(e) => {
                       e.stopPropagation();
                       onClearLane(row.thread_id, role.role_name);
@@ -193,6 +218,8 @@ export default function SessionSidebar({
                 </div>
               </div>
               <button
+                  type="button"
+                  onKeyDown={nestedRowKeyStop}
                 onClick={async (e) => {
                   e.stopPropagation();
                   if (await confirm({ title: "删除这条对话？", body: "对话及其全部消息将被永久删除，不可恢复。", confirmText: "删除", danger: true })) onDeleteOne(s.thread_id);
@@ -277,6 +304,8 @@ export default function SessionSidebar({
                     </div>
                   </div>
                   <button
+                  type="button"
+                  onKeyDown={nestedRowKeyStop}
                     onClick={async (e) => {
                       e.stopPropagation();
                       if (await confirm({ title: "删除这个对话？", body: "对话及其全部消息将被永久删除，不可恢复。", confirmText: "删除", danger: true })) onDeleteOne(s.thread_id);
@@ -297,6 +326,7 @@ export default function SessionSidebar({
       {/* 移动端：会话抽屉的遮罩 */}
       {sessionsOpen && (
         <button
+          type="button"
           aria-label="关闭对话列表"
           onClick={onCloseDrawer}
           className="absolute inset-0 z-30 bg-slate-900/40 md:hidden"

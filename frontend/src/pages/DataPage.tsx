@@ -28,6 +28,9 @@ export default function DataPage({ initialBlock }: { initialBlock?: MaterialsBlo
   // 领域列表的失败要有出口：从前静默吞掉，"正在加载领域…"成了永久文案——失败与"没数据"
   // 不可区分（2026-10-30 交互审计）。
   const [domainsErr, setDomainsErr] = useState("");
+  // 增删域的写失败与"域清单读不到"是两件事：前者写没落，后者只是这一屏没数据。
+  // 从前两条都塞进 domainsErr，于是"新建域失败"会被读成"领域列表没读到"。
+  const [domainWriteErr, setDomainWriteErr] = useState("");
   // 域清单是否真的读回来过一次：空清单与"还没读回来"分开说（删域后归零是可达状态）。
   const [domainsLoaded, setDomainsLoaded] = useState(false);
   // 域增删（用户自己决定有哪些域）：输入框 + 一条在途旗防连点。
@@ -55,12 +58,13 @@ export default function DataPage({ initialBlock }: { initialBlock?: MaterialsBlo
     const id = newDomain.trim();
     if (!id) return;
     setDomainBusy(true);
+    setDomainWriteErr("");
     try {
       await api.post("/api/settings/domains", { id });
       setNewDomain("");
       await loadDomains();
     } catch (e) {
-      setDomainsErr(describeError(e));
+      setDomainWriteErr(`新建域失败：${describeError(e)}`);
     } finally {
       setDomainBusy(false);
     }
@@ -79,13 +83,14 @@ export default function DataPage({ initialBlock }: { initialBlock?: MaterialsBlo
     )
       return;
     setDomainBusy(true);
+    setDomainWriteErr("");
     try {
       await api.del(`/api/settings/domains/${encodeURIComponent(id)}`);
       // 删的是当前选中域：清空选择，让 loadDomains 落到剩下的第一个（或归零）。
       setActiveDomain("");
       await loadDomains();
     } catch (e) {
-      setDomainsErr(describeError(e));
+      setDomainWriteErr(`删除域失败：${describeError(e)}`);
     } finally {
       setDomainBusy(false);
     }
@@ -103,27 +108,15 @@ export default function DataPage({ initialBlock }: { initialBlock?: MaterialsBlo
             </>
           }
           actions={
-            <div className="flex rounded-lg border border-slate-300 bg-surface p-0.5 shadow-sm">
-              {(
-                [
-                  ["records", "结构化记录"],
-                  ["knowledge", "知识库"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setBlock(key)}
-                  className={`rounded-md px-3 py-1.5 text-sm transition-colors ${
-                    block === key
-                      ? "bg-blue-600 text-white"
-                      : "text-slate-600 hover:text-blue-600 dark:hover:text-blue-400"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Tabs
+              items={[
+                { key: "records", label: "结构化记录" },
+                { key: "knowledge", label: "知识库" },
+              ]}
+              active={block}
+              onChange={(key) => setBlock(key)}
+              ariaLabel="资料区块"
+            />
           }
         />
 
@@ -182,6 +175,7 @@ export default function DataPage({ initialBlock }: { initialBlock?: MaterialsBlo
                 <div className="mt-4 flex items-center gap-2 text-xs">
                   <span className="text-red-600 dark:text-red-400">领域列表没读到：{domainsErr}</span>
                   <button
+                    type="button"
                     onClick={() => void loadDomains()}
                     className="rounded border border-slate-200 px-2 py-0.5 text-11 text-slate-600 hover:border-blue-300"
                   >
@@ -196,6 +190,18 @@ export default function DataPage({ initialBlock }: { initialBlock?: MaterialsBlo
                     ? "还没有任何域：用上面「＋ 新建域」建一个，往里面补录结构化记录。"
                     : "正在加载领域…"}
                 </p>
+              )}
+              {domainWriteErr && (
+                <div className="mt-2 flex items-center gap-2 text-xs">
+                  <span className="text-red-600 dark:text-red-400">{domainWriteErr}</span>
+                  <button
+                    type="button"
+                    onClick={() => setDomainWriteErr("")}
+                    className="rounded border border-slate-200 px-2 py-0.5 text-11 text-slate-600 hover:border-blue-300"
+                  >
+                    知道了
+                  </button>
+                </div>
               )}
               {activeDomain && (
                 <section className="mt-4">
@@ -251,6 +257,9 @@ function GenericDomainData({
   });
   const confirm = useConfirm();
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  // 写操作已经成功、但紧随其后的列表刷新失败：这两件事必须分开说。把刷新失败并进
+  // status 会把"已保存"盖成"保存失败"，让用户以为写没落。
+  const [refreshErr, setRefreshErr] = useState("");
   // 快速切域的竞态守卫：A 域的慢响应不许顶着 B 域的名字留在屏上（表格不自愈）。
   const reqRef = useRef(0);
   // 分页（2026-10-30 交互审计：整表渲染是卡顿隐患，与 health 域口径看齐）。
@@ -259,7 +268,10 @@ function GenericDomainData({
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
 
-  const load = useCallback(async () => {
+  /** 读这一页。**返回是否读成功**：写操作之后要据此把"写成功、刷新失败"分开说 ——
+   *  从前它自己吞掉错误只写 loadErr，调用方的 try/catch 永远不触发，于是刷新失败
+   *  要么被静默吞掉、要么冲进写操作的 catch 里把成功报成失败。 */
+  const load = useCallback(async (): Promise<boolean> => {
     const req = ++reqRef.current;
     setLoading(true);
     setLoadErr("");
@@ -268,11 +280,13 @@ function GenericDomainData({
         limit: PAGE_SIZE + 1,
         offset: page * PAGE_SIZE,
       });
-      if (req !== reqRef.current) return; // 已切到别的域/页：这份旧表整包作废
+      if (req !== reqRef.current) return true; // 已切到别的域/页：这份旧表整包作废
       setHasMore(rows.length > PAGE_SIZE);
       setRecords(rows.slice(0, PAGE_SIZE));
+      return true;
     } catch (e) {
       if (req === reqRef.current) setLoadErr(`加载失败：${describeError(e)}`);
+      return false;
     } finally {
       if (req === reqRef.current) setLoading(false);
     }
@@ -346,7 +360,7 @@ function GenericDomainData({
       await api.patchDomainRecord(domain, id, changes);
       setEditId(null);
       setStatus({ ok: true, msg: "已保存" });
-      await load();
+      setRefreshErr((await load()) ? "" : "保存已写入，但列表没刷新出来 —— 点「重试」重读这一页");
     } catch (e) {
       setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
     } finally {
@@ -361,7 +375,9 @@ function GenericDomainData({
       await api.deleteDomainRecord(domain, id);
       setStatus({ ok: true, msg: "已删除" });
       if (records.length <= 1 && page > 0) setPage((p) => p - 1);
-      else await load();
+      else {
+        setRefreshErr((await load()) ? "" : "删除已提交，但列表没刷新出来 —— 点「重试」重读这一页");
+      }
     } catch (e) {
       setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
     } finally {
@@ -378,7 +394,7 @@ function GenericDomainData({
       setAdding(false);
       setDraft({ label: "", value_text: "", value_num: "", unit: "", note: "" });
       setStatus({ ok: true, msg: "已新增" });
-      await load();
+      setRefreshErr((await load()) ? "" : "新增已写入，但列表没刷新出来 —— 点「重试」重读这一页");
     } catch (e) {
       setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
     } finally {
@@ -406,6 +422,14 @@ function GenericDomainData({
         </Button>
       </div>
       {status && <Notice tone={status.ok ? "ok" : "error"}>{status.msg}</Notice>}
+      {refreshErr && (
+        <Notice tone="warn">
+          {refreshErr}
+          <button type="button" onClick={() => void load()} className="ml-2 underline hover:text-amber-700">
+            重新读取列表
+          </button>
+        </Notice>
+      )}
       {adding && (
         <div className="rounded-lg border border-slate-600 bg-slate-100/70 p-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -497,7 +521,9 @@ function GenericDomainData({
           {(hasMore || page > 0) && (
             <div className="mt-3 flex items-center justify-between text-xs text-slate-400">
               <span>
-                第 {page * PAGE_SIZE + 1}–{page * PAGE_SIZE + records.length} 条
+                {records.length === 0
+                  ? "本页暂无记录"
+                  : `第 ${page * PAGE_SIZE + 1}–${page * PAGE_SIZE + records.length} 条`}
                 {hasMore ? "（还有更多）" : ""}
               </span>
               <span className="flex gap-1.5">

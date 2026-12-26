@@ -127,4 +127,33 @@ describe("RuntimePanel", () => {
     fireEvent.click(groupBtn);
     expect(await screen.findByText("全局总闸")).toBeTruthy();
   });
+
+  it("改了未保存时 beforeunload 被拦截；保存后解除", async () => {
+    apiMock.put.mockImplementation(
+      async (_url: string, body: { values: Record<string, string | null> }) => ({
+        ...PAYLOAD,
+        groups: PAYLOAD.groups.map((g) => ({
+          ...g,
+          items: g.items.map((it) =>
+            it.key in body.values
+              ? { ...it, override_value: body.values[it.key], changed: true, overridden: true }
+              : it,
+          ),
+        })),
+      }),
+    );
+    render(<RuntimePanel />);
+    const input = await screen.findByPlaceholderText(/未覆盖（当前 30）/);
+    fireEvent.change(input, { target: { value: "45" } });
+    const blocked = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(blocked);
+    expect(blocked.defaultPrevented).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /保存（1 项修改）/ }));
+    await waitFor(() => expect(apiMock.put).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "保存" })).toBeTruthy());
+    const after = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false);
+  });
 });

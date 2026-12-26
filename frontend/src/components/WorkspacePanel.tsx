@@ -22,19 +22,29 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
   const [wsDraft, setWsDraft] = useState("");
   const [wsMsg, setWsMsg] = useState("");
   const [wsErr, setWsErr] = useState("");
+  const [wsLoading, setWsLoading] = useState(true);
   const [treeOpen, setTreeOpen] = useState(false);
   const [tree, setTree] = useState<TreeResult | null>(null);
   const [treeErr, setTreeErr] = useState("");
 
   const loadWorkspace = useCallback(async () => {
-    const d = await api.getWorkspaceDir(roleId);
-    setWsDir(d);
-    // 契约迁移后 path 可空（后端没给 = null）：草稿框以空串起步，与原"没设目录"同形。
-    setWsDraft(d.path ?? "");
+    setWsLoading(true);
+    setWsErr("");
+    try {
+      const d = await api.getWorkspaceDir(roleId);
+      setWsDir(d);
+      // 契约迁移后 path 可空（后端没给 = null）：草稿框以空串起步，与原"没设目录"同形。
+      setWsDraft(d.path ?? "");
+    } catch (e) {
+      setWsErr(`加载工作区失败：${describeError(e)}`);
+    } finally {
+      setWsLoading(false);
+    }
   }, [roleId]);
 
   useEffect(() => {
-    loadWorkspace().catch((e) => setWsErr(`加载工作区失败：${describeError(e)}`));
+    // loadWorkspace 自己已经 catch 并落到 wsErr：这里再包一层只会把同一条错误写两遍。
+    void loadWorkspace();
   }, [loadWorkspace]);
 
   async function saveWorkspace() {
@@ -87,7 +97,7 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
           value={wsDraft}
           onChange={(e) => setWsDraft(e.target.value)}
           disabled={!wsDir}
-          placeholder={wsDir ? "例如 D:\\my-tasks" : "加载中…"}
+          placeholder={wsLoading ? "加载中…" : wsDir ? "例如 D:\\my-tasks" : "暂不可用"}
           className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-surface px-2.5 py-1.5 font-mono text-xs text-slate-700 focus:border-blue-400 focus:outline-none"
         />
         <button
@@ -122,6 +132,15 @@ export function WorkspacePanel({ roleId }: { roleId: string }) {
       <div className="mt-1 flex items-center gap-2 text-11">
         {wsMsg && <span className="text-emerald-600 dark:text-emerald-400">{wsMsg}</span>}
         {wsErr && <span className="text-red-600 dark:text-red-400">{wsErr}</span>}
+        {wsErr && (
+          <button
+            type="button"
+            onClick={() => void loadWorkspace()}
+            className="underline hover:text-red-700 dark:hover:text-red-300"
+          >
+            重试
+          </button>
+        )}
       </div>
       {/* 说明压到一行：这个字段在角色卡里已经够密了，长说明会把它撑成一堵墙 */}
       <p className="mt-1 text-11 text-slate-400">

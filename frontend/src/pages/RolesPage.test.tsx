@@ -261,3 +261,117 @@ describe("导出三选一：取消/Esc 不再被当成「只导卡本体」", ()
     }
   });
 });
+
+// ---------------------------------------------------------------- 批次 2（2026-12-26）
+//
+// 下面三条都落在"数据保护"那一侧：加载失败被当成空清单、草稿静默丢、失效模型看着
+// 还能选。用户对这三种情形都无从察觉，所以必须由断言钉住。
+
+describe("角色列表三态：失败/空/在途必须分开", () => {
+  it("加载失败给原因与重试，且不冒充『还没有角色卡』；重试成功后恢复列表", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/roles") throw new Error("读角色炸了");
+      if (url === "/api/tools/catalog") return { kernel: [], domains: {} };
+      if (url === "/api/settings/models") return { default: "", providers: [], fallbacks: [] };
+      if (url === "/api/knowledge/scopes") return { scopes: [] };
+      return {};
+    });
+    render(<RolesPage />);
+    expect(await screen.findByText(/加载失败：.*读角色炸了/)).toBeTruthy();
+    // 失败时不能同时摆出空态：那会把故障说成"你没有角色"。
+    expect(screen.queryByText(/还没有角色卡/)).toBeNull();
+
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/roles") return [ROLE];
+      if (url === "/api/tools/catalog") return { kernel: [], domains: {} };
+      if (url === "/api/settings/models") return { default: "", providers: [], fallbacks: [] };
+      if (url === "/api/knowledge/scopes") return { scopes: [] };
+      return {};
+    });
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText("测试角色")).toBeTruthy();
+  });
+
+  it("读到空清单时说明下一步，而不是停在加载文案", async () => {
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/roles") return [];
+      if (url === "/api/tools/catalog") return { kernel: [], domains: {} };
+      if (url === "/api/settings/models") return { default: "", providers: [], fallbacks: [] };
+      if (url === "/api/knowledge/scopes") return { scopes: [] };
+      return {};
+    });
+    render(<RolesPage />);
+    expect(await screen.findByText(/还没有角色卡/)).toBeTruthy();
+    expect(screen.queryByText("正在加载角色卡…")).toBeNull();
+  });
+});
+
+describe("编辑草稿的未保存离开拦截（页签常驻，但刷新/关页会丢）", () => {
+  it("改了没保存：beforeunload 被拦；改回原样后解除", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    render(<RolesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    const nameBox = await screen.findByDisplayValue("测试角色");
+
+    fireEvent.change(nameBox, { target: { value: "测试角色（改）" } });
+    const blocked = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(blocked);
+    expect(blocked.defaultPrevented).toBe(true);
+
+    // 改回与快照一致 = 不再脏：这时继续拦就等于用户永远关不掉这一页。
+    fireEvent.change(nameBox, { target: { value: "测试角色" } });
+    await waitFor(() => {
+      const after = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(after);
+      expect(after.defaultPrevented).toBe(false);
+    });
+  });
+
+  it("没进编辑态时不拦", async () => {
+    render(<RolesPage />);
+    await screen.findByText("测试角色");
+    const ev = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+  });
+});
+
+describe("失效模型占位：指向已不在对话清单里的模型时不能只给一个空白下拉", () => {
+  it("把失效那项显式标成『已失效：xxx』并保持选中，同时仍列出现存模型", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/roles") return [{ ...ROLE, model_name: "ghost-model" }];
+      if (url === "/api/tools/catalog") return { kernel: [], domains: {} };
+      if (url === "/api/settings/models")
+        return {
+          default: "live-model",
+          providers: [
+            {
+              id: "g",
+              provider: "openai",
+              label: "OpenAI 兼容",
+              base_url: null,
+              style: "openai",
+              needs_key: true,
+              has_key: true,
+              key_masked: "sk-…x",
+              models: [
+                { name: "live-model", model: "gpt-x", used_by: ["chat"], is_default: true },
+              ],
+            },
+          ],
+          fallbacks: [],
+        };
+      if (url === "/api/knowledge/scopes") return { scopes: [] };
+      return {};
+    });
+    render(<RolesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+
+    const select = (await screen.findByDisplayValue("已失效：ghost-model")) as HTMLSelectElement;
+    expect(select.value).toBe("ghost-model");
+    expect(screen.getByRole("option", { name: "已失效：ghost-model" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "live-model" })).toBeTruthy();
+  });
+});

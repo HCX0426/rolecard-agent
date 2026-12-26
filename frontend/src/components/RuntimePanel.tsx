@@ -76,6 +76,18 @@ export function RuntimePanel() {
 
   const changedCount = Object.keys(draft).filter((k) => draft[k] !== baseline[k]).length;
 
+  // 运行环境的覆盖草稿只活在内存里：页签切换是常驻挂载（不丢），但刷新/关页会静默丢。
+  // 只有真改了才拦一下，保存成功（changedCount 归零）或卸载即解除。
+  useEffect(() => {
+    if (changedCount === 0) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [changedCount]);
+
   async function save() {
     const values: Record<string, string | null> = {};
     for (const k of Object.keys(draft)) {

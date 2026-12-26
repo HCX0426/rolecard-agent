@@ -276,7 +276,7 @@ export default function ToolsPage() {
     domains.find((d) => d.id === id)?.display_name ?? id;
 
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div className="h-full overflow-y-auto p-4 md:p-6">
       <div className="mx-auto max-w-4xl">
         <PageHeader
           title="工具"

@@ -156,6 +156,7 @@ export default function ChatToolbar({
         {/* 角色切换（紧凑 IDE 式的自定义菜单）：原生 select 的弹层系统绘制、样式突兀，
             换成与模型菜单同款的面板——角色名 + 内置徽标 + 当前项勾选。 */}
         <button
+          type="button"
           onClick={() => {
             setModelMenuOpen(false); // 两个菜单互斥
             if (!roleMenuOpen) setRoleFilter(""); // 每次打开都是全量：上次的过滤词留着会让人以为角色变少了
@@ -237,6 +238,16 @@ export default function ChatToolbar({
           </>
         )}
       </span>
+      {/* 菜单打开时的点外关闭层：自定义下拉不接管事件，点到菜单外的空白必须能收掉，
+          否则触屏用户只能找 Esc（键盘用户的另一条退路已在父容器的 onKeyDown 里）。 */}
+      {(roleMenuOpen || modelMenuOpen) && (
+        <button
+          type="button"
+          aria-label="关闭菜单"
+          onClick={closeAllMenus}
+          className="absolute inset-0 z-10"
+        />
+      )}
       {/* 「对话/智能体」二选一切换**已移除**（2026-10-10 用户拍板：统一走智能体）。
           不再要求用户理解两个模式的差别 —— 全局默认 `agent_default_mode="agent"`，
           存量里显式设过 'chat' 的会话仍按自己的值跑（后端 resolve_agent_mode 那侧管）。
@@ -251,6 +262,7 @@ export default function ChatToolbar({
         }}
       >
         <button
+          type="button"
           onClick={() => {
             setRoleMenuOpen(false); // 两个菜单互斥
             setModelMenuOpen((o) => !o);
@@ -412,6 +424,7 @@ export default function ChatToolbar({
         )}
       </div>
       <button
+        type="button"
         onClick={() => fileRef.current?.click()}
         disabled={uploading}
         title="上传文件，自动解析并入检索索引（.txt/.md/.pdf/.docx/.pptx/.xlsx + 图片 OCR）"
@@ -421,6 +434,7 @@ export default function ChatToolbar({
         {uploading ? "上传中…" : "上传文件"}
       </button>
       <button
+        type="button"
         onClick={onToggleSelectMode}
         disabled={busy || !sessionId}
         title="删除历史里的某几段问答：勾选任意一问或一答，会自动带上配对的另一侧"

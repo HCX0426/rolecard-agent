@@ -133,6 +133,11 @@ export default function TimelineDrawer({
   useEffect(() => {
     if (!open || !role) {
       reqRef.current += 1; // 让在途的响应作废，别在下次打开时把上一个角色的行拼进来
+      // 换角色 / 换筛选 / 关抽屉时先清旧 items：否则上一次的行会先在屏幕上亮着，
+      // 新的响应慢到时又与它混在一起，读起来像一次没切干净的混合列表。
+      setItems([]);
+      setCursor(null);
+      setTruncated(false);
       return;
     }
     void fetchPage(baseUrl, false);

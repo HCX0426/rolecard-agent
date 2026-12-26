@@ -565,7 +565,7 @@ export default function MemoryPage() {
   }
 
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div className="h-full overflow-y-auto p-4 md:p-6">
       <div className="mx-auto max-w-3xl">
         {/* 页头 = 这页的英雄：注入总闸从卡片头提升到页头（2026-10-30 重设计）。它回答的是
             "她这轮带不带记忆上桌"——整页的状态，不该藏在卡里找；样式沿用侧栏当前角色块

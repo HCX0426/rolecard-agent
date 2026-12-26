@@ -42,6 +42,8 @@ export function KnowledgeManager() {
   // 状态条带 tone：从前是裸串 + Notice 默认 error —— "已创建/已导入"这些成功文案
   // 全被渲染成红条，每次成功看起来都像失败（2026-10-30 交互审计）。
   const [status, setStatus] = useState<{ tone: "ok" | "warn" | "error"; msg: string } | null>(null);
+  // 写操作已成功、但刷新失败：分开说，不把成功说成失败。
+  const [refreshErr, setRefreshErr] = useState("");
   const say = (tone: "ok" | "warn" | "error", msg: string) => setStatus({ tone, msg });
   const confirm = useConfirm();
   const [orphans, setOrphans] = useState<OrphanReport | null>(null);
@@ -54,7 +56,9 @@ export function KnowledgeManager() {
   const [importScope, setImportScope] = useState<string | null>(null);
   const [importingScopes, setImportingScopes] = useState<string[]>([]);
 
-  const load = useCallback(async () => {
+  /** 读知识库清单。**返回是否读成功**：写操作之后据此把"写成功、刷新失败"分开说 ——
+   *  从前它自己吞掉错误，调用方那条 try/catch 永远不触发。 */
+  const load = useCallback(async (): Promise<boolean> => {
     setLoadErr("");
     try {
       const list = await api.get<KnowledgeScope[]>("/api/knowledge");
@@ -64,8 +68,10 @@ export function KnowledgeManager() {
         if (cur && list.some((s) => s.scope === cur)) return cur;
         return list[0]?.scope ?? null;
       });
+      return true;
     } catch (e) {
       setLoadErr(`加载失败：${describeError(e)}`);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -89,7 +95,7 @@ export function KnowledgeManager() {
       await api.post<{ scope: string }>("/api/knowledge/scopes", { name });
       setNewScope("");
       say("ok", `已创建知识库 ${name} —— 在角色卡勾选作用域即可授权检索`);
-      await load();
+      setRefreshErr((await load()) ? "" : "已创建，但列表没刷新出来 —— 点「重试」重读");
     } catch (e) {
       say("error", `创建失败：${describeError(e)}`);
     } finally {
@@ -145,7 +151,7 @@ export function KnowledgeManager() {
           say("warn", `导入仍在后台处理，稍后刷新查看（已提交 ${tasks.length} 个文档到 ${scope}）`);
         }
       }
-      await load();
+      setRefreshErr((await load()) ? "" : "导入已提交，但概览没刷新出来 —— 点「重试」重读");
     } catch (e) {
       say("error", `导入失败：${describeError(e)}`);
     } finally {
@@ -161,7 +167,7 @@ export function KnowledgeManager() {
         `/api/knowledge/${encodeURIComponent(scope)}`,
       );
       say("ok", `已清空作用域 ${scope}（移除 ${r.removed_chunks} 段，写入审计）`);
-      await load();
+      setRefreshErr((await load()) ? "" : "已清空，但概览没刷新出来 —— 点「重试」重读");
     } catch (e) {
       say("error", `清空失败：${describeError(e)}`);
     }
@@ -178,7 +184,7 @@ export function KnowledgeManager() {
         `/api/knowledge/${encodeURIComponent(scope)}/documents/${encodeURIComponent(name)}`,
       );
       say("ok", `已删除 ${name}（移除 ${r.removed_chunks} 段，写入审计）`);
-      await load();
+      setRefreshErr((await load()) ? "" : "已删除，但概览没刷新出来 —— 点「重试」重读");
     } catch (e) {
       say("error", `删除失败：${describeError(e)}`);
     }
@@ -218,6 +224,14 @@ export function KnowledgeManager() {
   return (
     <div className="mt-4">
       {status && <Notice tone={status.tone}>{status.msg}</Notice>}
+      {refreshErr && (
+        <Notice tone="warn">
+          {refreshErr}
+          <button type="button" onClick={() => void load()} className="ml-2 underline hover:text-amber-700">
+            重新读取列表
+          </button>
+        </Notice>
+      )}
 
       {/* 新建知识库 + 导入文档的操作行 */}
       <Card className="p-4">

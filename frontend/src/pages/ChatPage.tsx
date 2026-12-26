@@ -84,6 +84,8 @@ export default function ChatPage({
   // 编辑重生成：正在编辑的那条消息（id + 草稿 + 原图，图随编辑保留）
   const [editing, setEditing] = useState<{ id: string; text: string; image?: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null); // 复制反馈（按轮 key）
+  // 复制反馈的计时器：卸载或换行复制时先清掉，避免组件销毁后还在调 setState。
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // `editing` 的活引用：需要**稳定身份**的回调要读"当下那一份"（R1031-31）。
   // 赋值放 effect 而非渲染期：渲染期改 ref 是 React 明令禁止的（react-hooks/refs）。
   const editingRef = useRef<{ id: string; text: string; image?: string } | null>(null);
@@ -574,13 +576,21 @@ export default function ChatPage({
 
   /** 复制这一轮的回答：文本与轮 key 由行内带上来（否则每行都要一个新闭包）。 */
   const onCopy = useCallback((text: string, key: string) => {
-    navigator.clipboard?.writeText(text).then(
-      () => {
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
         setCopiedKey(key);
-        setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1500);
-      },
-      () => undefined,
-    );
+        copiedTimerRef.current = setTimeout(
+          () => setCopiedKey((c) => (c === key ? null : c)),
+          1500,
+        );
+      })
+      .catch(() => setStatus("复制没成功：剪贴板被拦了", "warn"));
+  }, [setStatus]);
+
+  useEffect(() => () => {
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
   }, []);
 
   /** 重新生成这一轮：丢弃该回答及其后的历史，用触发本轮的用户消息原样重问。 */

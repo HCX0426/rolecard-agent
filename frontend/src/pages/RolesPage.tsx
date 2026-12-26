@@ -107,6 +107,8 @@ export default function RolesPage({
   /** 可用的桌宠形象包（`/api/pets`）。读不到 = null，那一格整条不出现（不给死选项）。 */
   const [packs, setPacks] = useState<PetPackListing | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [rolesLoading, setRolesLoading] = useState(true);
+  const [rolesLoadErr, setRolesLoadErr] = useState("");
   // ST 卡导入（2026-10-24，2c）：隐藏的 file input 由按钮点开，选完即上传。
   const importInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
@@ -175,7 +177,15 @@ export default function RolesPage({
 
 
   async function load() {
-    setRoles(await api.get<RoleCard[]>("/api/roles"));
+    setRolesLoading(true);
+    setRolesLoadErr("");
+    try {
+      setRoles(await api.get<RoleCard[]>("/api/roles"));
+    } catch (e) {
+      setRolesLoadErr(`加载失败：${describeError(e)}`);
+    } finally {
+      setRolesLoading(false);
+    }
   }
   useEffect(() => {
     load().catch((e) => setStatus({ ok: false, msg: `加载失败：${describeError(e)}` }));
@@ -208,6 +218,23 @@ export default function RolesPage({
       .then((s) => setKbScopes(s.scopes ?? []))
       .catch(() => {});
   }, []);
+
+  // 角色卡编辑表单的草稿只活在内存里：页签常驻，但刷新/关页会静默丢。
+  // 只有真正脏了才拦，保存成功（快照同步）或卸载即解除。
+  useEffect(() => {
+    if (editing === null || formSnapshot === JSON.stringify(form)) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [editing, formSnapshot, form]);
+
+  // 失效模型：后端已从对话模型清单里消失、但角色卡仍指向它。下拉不能把它当成
+  // 普通选项让用户"重新选一遍"，必须显式标出这份选择已经失效，让人知道是去改还是清空。
+  const staleModels =
+    form.model_name && !backends.includes(form.model_name) ? [form.model_name] : [];
 
   // 可选作用域 = 真实已建知识集合 ∪ 现存角色声明过的并集
   const knownScopes = Array.from(
@@ -372,7 +399,7 @@ export default function RolesPage({
   }
 
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div className="h-full overflow-y-auto p-4 md:p-6">
       <div className="mx-auto max-w-4xl">
         <PageHeader
           title="角色卡"
@@ -400,6 +427,8 @@ export default function RolesPage({
                   variant="outline"
                   disabled={importing}
                   onClick={() => setShowSamples((v) => !v)}
+                  aria-expanded={showSamples}
+                  aria-haspopup="menu"
                 >
                   示例卡 ▾
                 </Button>
@@ -419,6 +448,13 @@ export default function RolesPage({
                         {sc.label}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => setShowSamples(false)}
+                      className="mt-1 block w-full rounded px-2 py-1 text-left text-11 text-slate-400 hover:bg-slate-100"
+                    >
+                      关闭示例列表
+                    </button>
                   </div>
                 )}
               </div>
@@ -436,6 +472,18 @@ export default function RolesPage({
         {status && (
           <Notice className="mt-3" tone={status.ok ? "ok" : "error"}>
             {status.msg}
+          </Notice>
+        )}
+        {rolesLoadErr && (
+          <Notice className="mt-3" tone="error">
+            {rolesLoadErr}
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="ml-2 underline hover:text-red-700 dark:hover:text-red-300"
+            >
+              重试
+            </button>
           </Notice>
         )}
 
@@ -535,6 +583,11 @@ export default function RolesPage({
                   className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                 >
                   <option value="">跟随全局优先级</option>
+                  {staleModels.map((name) => (
+                    <option key={name} value={name}>
+                      已失效：{name}
+                    </option>
+                  ))}
                   {/* 选项不带括号注释（2026-10-31）："哪个是全局第一档"看顺序即可——
                       下拉本身就是按全局优先级排的，第一档就是第二个选项。 */}
                   {backends.map((b) => (
@@ -656,10 +709,12 @@ export default function RolesPage({
             </div>
             <div className="mt-3">
               <span className="text-xs text-slate-500">工具权限</span>
-              <div className="mt-1 flex gap-5 text-sm">
+              <fieldset className="mt-1 flex gap-5 text-sm">
+                <legend className="sr-only">工具权限模式</legend>
                 <label className="flex cursor-pointer items-center gap-1.5">
                   <input
                     type="radio"
+                    name="tool_whitelist_mode"
                     checked={wlMode === "all"}
                     onChange={() => setWlMode("all")}
                   />
@@ -673,7 +728,7 @@ export default function RolesPage({
                   />
                   自定义白名单
                 </label>
-              </div>
+              </fieldset>
             </div>
             {wlMode === "custom" && catalog && (
               <div className="mt-2 space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
@@ -802,6 +857,16 @@ export default function RolesPage({
             editing !== null ? "hidden" : ""
           }`}
         >
+          {rolesLoading && (
+            <p className="col-span-full rounded-lg border border-slate-200 bg-surface p-6 text-center text-xs text-slate-400">
+              正在加载角色卡…
+            </p>
+          )}
+          {!rolesLoading && !rolesLoadErr && roles.length === 0 && (
+            <p className="col-span-full rounded-lg border border-slate-200 bg-surface p-6 text-center text-xs text-slate-400">
+              还没有角色卡：点右上角「＋ 新建角色」创建一张，或「导入 ST 卡」。
+            </p>
+          )}
           {roles.map((r) => {
             const accent = accentFor(r.role_id, r.accent);
             const summary = (r.system_prompt || "").replace(/\s+/g, " ").trim().slice(0, 90);

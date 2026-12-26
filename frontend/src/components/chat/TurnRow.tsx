@@ -153,11 +153,13 @@ function TurnRow({
                   <p className="whitespace-pre-wrap">{turn.user.content}</p>
                 )}
               </div>
-              {turn.user.ts && (
+              {(turn.user.ts || !!userMid) && (
                 <div className="mt-1 flex items-center justify-end gap-1.5">
-                  <p className="text-10 text-slate-500">
-                    {formatMessageTs(turn.user.ts)}
-                  </p>
+                  {turn.user.ts && (
+                    <p className="text-10 text-slate-500">
+                      {formatMessageTs(turn.user.ts)}
+                    </p>
+                  )}
                   {!busy && !selectMode && !!userMid && (
                     <Button
                       variant="ghost"

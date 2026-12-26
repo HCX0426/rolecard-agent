@@ -163,6 +163,37 @@ describe("通用域分页（2026-10-30 交互审计的回归钉）", () => {
 });
 
 describe("DataPage 域本身的增删（用户自己决定有哪些域）", () => {
+  it("写成功但刷新失败：说清『已写入』，不把它报成保存失败", async () => {
+    // 从前刷新失败会冲进同一个 catch，把"已保存"盖成"保存失败：…"——
+    // 用户以为写没落，于是再存一遍，反而多写一份。
+    apiMock.listDomainRecords.mockResolvedValue([
+      {
+        id: "r1",
+        domain: "notes",
+        label: "体重",
+        value_text: null,
+        value_num: 70,
+        unit: "kg",
+        note: null,
+        created_at: "2026-01-01 00:00:00",
+      },
+    ]);
+    apiMock.patchDomainRecord.mockResolvedValue({});
+    const { fireEvent } = await import("@testing-library/react");
+    render(<DataPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "修正" }));
+
+    // 首屏读过一次之后，下一次读失败 —— 正好落在"写成功、刷新失败"这条缝里。
+    apiMock.listDomainRecords.mockRejectedValueOnce(new Error("刷新炸了"));
+    fireEvent.change(screen.getByPlaceholderText("数值"), { target: { value: "71" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByText("已保存")).toBeTruthy();
+    expect(await screen.findByText(/保存已写入，但列表没刷新出来/)).toBeTruthy();
+    expect(screen.queryByText(/保存失败/)).toBeNull();
+    expect(screen.getByRole("button", { name: "重新读取列表" })).toBeTruthy();
+  });
+
   it("填名点『＋ 新建域』打 POST /api/settings/domains", async () => {
     const { fireEvent } = await import("@testing-library/react");
     render(<DataPage />);
