@@ -15,12 +15,19 @@
 > 3. 2026-12-26：electron-builder 并发 publish 会竞争创建同 tag Release（v0.7.2 实测出现
 >    两个），因此打包一律 `--publish never`；由 workflow 唯一的「发布到 GitHub Release」
 >    步骤幂等 `gh release create`，再统一 `gh release upload` 安装包、`latest.yml`、
->    `.blockmap` 与 `SHA256SUMS`。自动更新的消费端未变，仍读同一份 `latest.yml`。
+>    `.blockmap` 与 `SHA256SUMS`。自动更新的消费端当时未变，仍读同一份 `latest.yml`。
 >
-> 更新链的**消费端代码没改过一行**（`updater.ts` / `update_check.py`）；`electron-builder.yml`
-> 的 `publish` 段仍保留，负责产出 `latest.yml` 与包内 `app-update.yml`，但不再让 builder
-> 自己上传。`check_update_feed` 现按真实 PowerShell 命令核 tag 触发器、`--publish never`、
-> `gh release create/upload`、`latest.yml` 与 `SHA256SUMS` 的接线。
+> 2026-12-26 发布链收口时，更新链的**消费端代码没改过一行**（`updater.ts` /
+> `update_check.py`）；`electron-builder.yml` 的 `publish` 段仍保留，负责产出 `latest.yml`
+> 与包内 `app-update.yml`，但不再让 builder 自己上传。`check_update_feed` 现按真实
+> PowerShell 命令核 tag 触发器、`--publish never`、`gh release create/upload`、`latest.yml`
+> 与 `SHA256SUMS` 的接线。
+>
+> **2026-12-26 审计后修订**：
+> - **beta/预发布入口已退役**：发布链只发正式版 `latest.yml`，带预发布段的 tag 在版本闸被
+>   拒绝；托盘与设置页不再提供通道切换（旧 `beta.yml` 在镜像 GenericProvider 下本就必 404）。
+> - **升级前快照跟实际数据根**：先问后端 `/api/health` 的 `data_root`（含 `DATA_ROOT` 覆盖），
+>   拿不到就按安装态环境变量 / `rolecard-agent.env` / 默认根回落；仍解析不到则中止更新。
 
 ---
 
@@ -86,8 +93,10 @@ electron-updater 的 blockmap 差分只对**逐字节稳定**的部分有效。�
 
 桌面壳接 `electron-updater`（GitHub provider）。三条不可让的约束：
 
-1. **升级前备份数据根**：装新版前先把 `%LOCALAPPDATA%\rolecard-agent\` 整目录快照
-   （留最近 2 份）。自动 schema 迁移（如嵌入器调序那类）失败的兜底全靠它。
+1. **升级前备份数据根**：装新版前先把后端实际使用的数据根整目录快照（默认
+   `%LOCALAPPDATA%\rolecard-agent\`；`DATA_ROOT` 覆盖时以 `/api/health` 报出的路径为准，
+   留最近 2 份）。自动 schema 迁移（如嵌入器调序那类）失败的兜底全靠它。解析不到实际根
+   或目录不存在 = 中止更新，不把"没找到根"当成"没数据可备份"。
    **落地时与设想有一处偏差（如实记）**：设想复用 `backup_data_root.py` 的
    `sqlite3.backup()`——那是因为它对着**活库**；壳的时序是"先停后端、后备份"，
    库安静下来时 `cpSync` 整目录（连 wal/shm、chroma、uploads）反而更完整，
@@ -146,13 +155,13 @@ electron-updater 的 blockmap 差分只对**逐字节稳定**的部分有效。�
 更是直接名不副实；且 `isSilent=false` 时第二参 `isForceRunAfter` 会被忽略。
 改成 `quitAndInstall(true, true)`（`/S --force-run`，即手动装 0.4.2 用的那条，实测无向导）。
 
-**验证边界（如实说）**：这三档开关的**运行时**证据只到"打包版真起了一次、开机检查
+**验证边界（2026-10-13 当时）**：这三档开关的**运行时**证据只到"打包版真起了一次、开机检查
 确实触发并优雅降级、带新子菜单的托盘构造成功"。`--dir` 产物里没有 `app-update.yml`
-（只有真 nsis 包有），所以"查到新版 → 自动下 → 退出时自动装"这条完整链**还没被一次
-真升级走过**，它的验收位在下一次发版（v0.4.3）。
-**（2026-10-31 追记）**：验收位此后**顺延未销**——v0.4.3 / v0.4.4 / v0.5.0 /
-v0.5.1-beta.1 已发四版，完整链仍未被一次真升级走过；下一次发版（含 beta）时必须按
-§七的链路真升一次并回写本节，或把"待真机升级验证，已发版 N 次未验"改成显式台账条目。
+（只有真 nsis 包有），所以"查到新版 → 自动下 → 退出时自动装"这条完整链**当时还没被一次
+真升级走过**，验收位在下一次发版（v0.4.3）。
+**（2026-10-31 追记，已被 11-05 闭合取代）**：验收位此后**顺延未销**——v0.4.3 / v0.4.4 /
+v0.5.0 / v0.5.1-beta.1 已发四版，完整链仍未被一次真升级走过；该待办随后于 2026-11-05 完成，
+证据见本节下方追记。
 
 #### 3.5.1 定时检查与自动下载节流（对齐 magpie 的更新模型）
 
@@ -182,7 +191,7 @@ v0.5.1-beta.1 已发四版，完整链仍未被一次真升级走过；下一次
 —— 否则用户把"每天"改成"每 30 分钟"还得等满一天才等到第一次。没挂定时器时它不顺手挂上
 （那是 `startPeriodicCheck` 的活，`index.ts` 在窗口起来之后调一次）。
 
-**验证边界**：这两条的真跑证据是 `shell/scripts/test-update-feedback.cjs` 的 24 条判据
+**验证边界**：这两条的真跑证据是 `shell/scripts/test-update-feedback.cjs` 的 25 条判据
 （含间隔白名单、节流三态、开关关着/已下载好两档）；「定时器真的每 6 小时触发一次」
 只能靠真机挂机观察，不在自动化覆盖内。
 **（2026-11-05 追记）**：v0.6.0 发布（run 41968098454 四 job
@@ -201,7 +210,8 @@ asar 原文 `autoUpdater.channel = prefs.channel`（P10 旧接线，域内词 `s
 把 latest.yml 的**逐字节副本**手工挂成 v0.6.0 的资产名 `stable.yml`（挂法首试即踩 gh 按
 basename 命名的坑，挂歪成 `stable_060.yml` 后删重传），老壳的通道取法「定位最新 Release
 → 请求 `download/<tag>/<channel>.yml`」于是命中（复验 stable.yml → 200、latest.yml → 200）。
-桥只服务存量老壳（本机一台）；升到 v0.6.0 后新壳读 latest.yml，桥可留可删（留着无害）。
+桥只服务存量老壳（本机一台）；升到 v0.6.0 后新壳读 latest.yml。临时桥后来已撤下，
+当前 Release 的 feed 资产只保留 `latest.yml`，没有 `stable.yml`。
 条目更新为：**真机升级验证待走 —— 桥已搭，等用户第二次点击**（查到 0.6.0 → 自动下载 →
 「重启并更新」静默装：`quitAndInstall(true,true)` 静默档 e8111f11 在 beta.1 之前，老壳带）。
 **（11-05 深夜销账，本条闭合）**：第二次点击走完了 —— shell.log 全链在案：
@@ -211,8 +221,9 @@ basename 命名的坑，挂歪成 `stable_060.yml` 后删重传），老壳的�
 每一环都有运行时证据。**一处尾数如实记**：新壳首启的升级清理撞 EPERM（安装器进程句柄
 还占着 pending 目录），按设计「删除失败，保留」—— 303MB 的 pending 等下次重启回收，
 这条重试路本身就是判据（`cleanupConsumedPendingUpdate` 每次启动都跑，15/15 判据守着）。
-条目原文更新为：**真机升级验证已完成（0.5.1-beta.1 → 0.6.0，2026-11-05），老壳经
-stable.yml 桥吃到正式版**。桥只服务存量老壳、新壳读 latest.yml，留着无害。
+条目原文更新为：**真机升级验证已完成（0.5.1-beta.1 → 0.6.0，2026-11-05），老壳当时经
+临时 stable.yml 桥吃到正式版**。桥已撤下；新壳只读 `latest.yml`，当前 v0.6.0~v0.7.3 的
+Release 资产里都没有 `stable.yml`。
 
 #### 3.5.2 下载镜像（用户 2026-12-27 追加，对齐 magpie 的 `update mirror <prefix>`）
 
@@ -222,7 +233,7 @@ GitHub 在国内网络下常拉不动数百 MB 的整包。偏好键 `mirror`（
 | 项 | 直连（默认） | 镜像 |
 |---|---|---|
 | provider | `github` | `generic` |
-| 清单 | `<owner>/<repo>` Release 的 `latest.yml`（beta 档 `beta.yml`） | `<prefix>/latest.yml`（同 beta） |
+| 清单 | `<owner>/<repo>` Release 的 `latest.yml` | `<prefix>/latest.yml` |
 | 安装包 | Release 资产 | `<prefix>/<artifactName>` |
 | 校验 | 清单里的 sha512 | 同一份 sha512（`Provider.js` 的 `resolveFiles` 先拒无校验和的条目） |
 | Release Notes | 有 | **没有**（Atom feed 是 GitHub 专有） |
@@ -247,8 +258,9 @@ Release 资产原样铺在一个目录下**，不需要会讲 GitHub API。代�
 `file:` 与相对路径一律回空串 —— 坏偏好不该让更新彻底不可用，也不该让偏好文件决定装什么。
 
 **验证边界**：判据在 `test-update-feedback.cjs`（`normalizeMirror` 的三类坏值、
-`mirrorFeed` 的 provider 选择、清单名与直连同一套）。**「镜像真能供一次更新」没有被真跑
-过** —— 本机没有可用的镜像端点。第一次有人真用镜像时，按 §七 的链路验一次并回写本节。
+`mirrorFeed` 的 provider 选择、清单名与直连同一套）与 `test-update-backup.cjs`（实际数据根
+解析、快照与失败中止）。**「镜像真能供一次更新」没有被真跑过** —— 本机没有可用的镜像
+端点。第一次有人真用镜像时，按 §七 的链路验一次并回写本节。
 
 ---
 
@@ -328,14 +340,15 @@ Release 资产原样铺在一个目录下**，不需要会讲 GitHub API。代�
   后端 → quitAndInstall。任一步失败都不丢数据（备份在）。装完后新版的每次开机清掉
   已消费的 pending 下载（§3.4），差量基线 `installer.exe` 保留。三档开关（§3.5）
   默认只放开"开机检查"，下载与自动装都要用户显式打开。
-  **验收边界（如实）**：完整链"查到新版 → 自动下 → 退出时自动装"还没被一次真升级走过
-  （`--dir` 产物没有 `app-update.yml`，装不了），验收位在下一次发版 v0.4.3。
-  **（2026-10-31 追记）**：已发四版仍未验，顺延口径同 §三那条追记。
+  **验收边界（2026-10-13 当时）**：完整链"查到新版 → 自动下 → 退出时自动装"当时还没被一次
+  真升级走过（`--dir` 产物没有 `app-update.yml`，装不了），验收位在下一次发版 v0.4.3。
+  **（2026-11-05 已闭环）**：实际完成 0.5.1-beta.1 → 0.6.0 全链真升级，证据见 §3.5。
 - **升级失败怎么还原（2026-10-31 补）**：升级流程在动库之前先把**整个数据根**
-  快照到 `%LOCALAPPDATA%\rolecard-agent-update-backups\backup-<时间戳>`（`shell/main/updater.ts`
-  的 `snapshotDataRoot`，保留最近 `BACKUP_KEEP=2` 份）。还原路径：①装回旧版安装包覆盖程序；
-  ②把上面那份**目录快照**里的内容原样拷回数据根 `%LOCALAPPDATA%\rolecard-agent`（目录对目录，
-  不是 zip）。手工另做的 zip 备份（`scripts/tools/backup_data_root.py --dest`）用
+  快照到 `%LOCALAPPDATA%\rolecard-agent-update-backups\backup-<时间戳>`（`shell/main/updateDataRoot.ts`
+  的 `snapshotDataRoot`，保留最近 `BACKUP_KEEP=2` 份；数据根按 `/api/health` 的 `data_root`
+  解析，含 `DATA_ROOT` 覆盖）。还原路径：①装回旧版安装包覆盖程序；②把上面那份**目录快照**
+  里的内容原样拷回实际数据根（默认 `%LOCALAPPDATA%\rolecard-agent`，目录对目录，不是 zip）。
+  手工另做的 zip 备份（`scripts/tools/backup_data_root.py --dest`）用
   `--restore <zip> --into <空目录>` 还原。两条都是**手工路径**——失败升级的目标是"数据能
   回来"，自动还原刻意不做。
 - 全部离线测试可跑（出网判据用注入式，断网不红）。

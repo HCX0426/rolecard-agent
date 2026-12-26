@@ -23,9 +23,9 @@
  *      正是今天装的那版安装包，逐字节吻合。
  *
  *   3. **升级前的数据快照（rolecard-agent-update-backups/）** —— **不在这里管**。
- *      它是回滚路径不是临时文件，寿命由 updater.ts 的 BACKUP_KEEP（份数）与
+ *      它是回滚路径不是临时文件，寿命由 updateDataRoot.ts 的 BACKUP_KEEP（份数）与
  *      BACKUP_MAX_BYTES（总体积，R1031-29）双上限定，裁法是本文件导出的
- *      `snapshotsToEvict`（判据住这儿，删的动作在 updater）。
+ *      `snapshotsToEvict`（判据住这儿，删的动作在 updateDataRoot）。
  *      把"清临时文件"理解成"顺手删备份"是要出人命的读法。
  *
  * 保守优先：读不到 json、解析不出版本、版本不等于当前 —— 一律**不动**。

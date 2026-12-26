@@ -153,6 +153,13 @@ export function abortFollowUpNotice(followUp: AbortFollowUp): string {
 }
 
 /**
+ * 更新通道固定走正式版 feed：beta/预发布入口已退役（2026-12-26 审计）。
+ * 常量和接线分开住，node 直测能钉住"没人再把 allowPrerelease 翻回 true"。
+ */
+export const UPDATER_FEED_CHANNEL = "latest" as const;
+export const UPDATER_ALLOW_PRERELEASE = false;
+
+/**
  * 定时检查的合法间隔（分钟）。与 magpie 的设置页同档：30 分钟 / 1 / 6 / 24 小时。
  *
  * 为什么默认 6 小时：本项目一天最多发几个版本，而一次检查要问 GitHub（未登录 60 次/小时
@@ -179,8 +186,8 @@ export const AUTO_DOWNLOAD_WINDOW_MS = 24 * 60 * 60 * 1000;
  *
  * 换成 GenericProvider 后形状是纯静态的（`GenericProvider.js` 逐行核过）：
  *   - 清单 = `<prefix>/<channel>.yml`，Windows 无平台后缀（`Provider.js:40` 原话
- *     "for windows we use channel name without platform specifier"），`channel` 仍由
- *     `applyPrefs` 映射成 latest/beta —— 与直连那档完全同一套文件名；
+ *     "for windows we use channel name without platform specifier"），通道固定 latest
+ *     （beta 入口已退役）—— 与直连那档完全同一套文件名；
  *   - 安装包 = `<prefix>/` + `latest.yml` 里的 `path`（electron-builder 写进去的就是
  *     `<artifactName>`，仓根 `electron-builder.yml` 的 `artifactName` 保证它与 Release
  *     资产同名）→ `newUrlFromBase(path, baseUrl)` 拼成 `<prefix>/<artifactName>`；

@@ -319,7 +319,8 @@ def check_update_feed() -> None:
     另一半（比"三处相等"更要命）：electron-updater 找的是 Release 里的 **latest.yml**，
     缺它的症状不是报错而是"永远查不到更新" —— 又一支静默失效的防线。所以顺带钉发布链
     真的把 latest.yml 产出来（electron-builder.yml 里 nsis 不许被加 `differentialPackage: false`
-    那类会关掉清单的开关），且 `ci.yml` 的打包臂要把它打进 artifact。
+    那类会关掉清单的开关），且 `ci.yml` 的打包臂要把它打进 artifact。beta/预发布入口已
+    退役：版本闸必须拒绝带预发布段的 tag，否则稳定用户会被推到 beta。
 
     2026-12-25 起发布链回来了，但**不是** 2026-12-23 删掉的那份 `release.yml`（它带子模块与
     ghcr，本仓早就零子模块、也没有容器形态了）：tag 触发 `ci.yml` 的那一条臂。打包一律
@@ -466,7 +467,8 @@ def check_update_feed() -> None:
         "; ".join(problems)
         if problems
         else (
-            f"三处 feed 同指 {cfg_repo}｜latest.yml 由 ci.yml 产出并在 tag 上发布"
+            f"三处 feed 同指 {cfg_repo}｜latest.yml 由 ci.yml 产出并在正式 tag 上发布"
+            "｜预发布 tag 被版本闸拒绝"
             "｜updater 在 dependencies"
         ),
     )
@@ -786,6 +788,27 @@ def _release_wiring(ci_text: str) -> list[str]:
         problems.append(
             "ci.yml 的 `gh release upload` 没接上 `latest.yml`：自动更新 feed 不在 Release 里"
         )
+    version_gate = next(
+        (
+            step
+            for step in steps
+            if isinstance(step.get("name"), str)
+            and "版本闸" in step["name"]
+            and isinstance(step.get("run"), str)
+        ),
+        None,
+    )
+    if version_gate is None:
+        problems.append("ci.yml 没有版本闸 step：预发布 tag 会被当正式版发布（beta 通道已退役）")
+    else:
+        gate_code = _strip_powershell_comments(version_gate["run"])
+        if not re.search(r"\$want\s+-match\s+['\"]-['\"]", gate_code):
+            problems.append(
+                "ci.yml 版本闸没有拒绝带预发布段的 tag：beta 已退役，"
+                "v0.1.0-beta.1 会被当成正式版推给稳定用户"
+            )
+        elif "throw" not in gate_code:
+            problems.append("ci.yml 版本闸识别了预发布 tag 却没有 throw 中止")
     return problems
 
 

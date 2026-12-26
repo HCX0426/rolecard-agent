@@ -48,7 +48,7 @@ from .runtime.gate_io import (  # noqa: F401
     check_line_endings,
     check_ps1_encoding,
     check_role_whitelists_resolve,
-    check_updater_channel_feed_wiring,
+    check_updater_beta_retired,
     check_zero_status_apierror_has_kind,
 )
 from .runtime.project import (  # noqa: F401
@@ -110,7 +110,7 @@ __all__ = [
     "check_role_whitelists_resolve",
     "check_safety_prompt",
     "check_single_source_literals",
-    "check_updater_channel_feed_wiring",
+    "check_updater_beta_retired",
     "check_updater_failure_readout_has_one_owner",
     "check_v1_v2_boundary",
     "check_vocabulary",

@@ -23,14 +23,13 @@ export interface ShellAttempt {
 /**
  * 更新偏好（壳侧的 `updater-prefs.json` 内容 + 两条只读读数）。
  *
- * 六个可写键与壳里的 `UpdaterPrefs` 一一对应；`prefsPath` 与 `intervals` 是**只读**的
+ * 五个可写键与壳里的 `UpdaterPrefs` 一一对应；`prefsPath` 与 `intervals` 是**只读**的
  * 上下文（偏好文件在哪、合法间隔有哪几档），页面拿来画 UI，不写回。
  */
 export interface UpdaterPrefsView {
   checkOnStartup: boolean;
   autoDownload: boolean;
   autoInstallOnQuit: boolean;
-  channel: "stable" | "beta";
   checkIntervalMinutes: number;
   mirror: string;
   prefsPath: string;

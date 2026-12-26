@@ -61,8 +61,8 @@ def parse_version(text: str) -> tuple[int, ...]:
     （`-1` 哨兵的第一版就栽在这，实测（0,5,1) vs (0,5,1,-1) 是 False 不是 True）。
     真解析不出（形状外，如任意文本 tag）回空 tuple —— "比不了"由 `_has_update`
     如实兜成 False，不装懂。仍然刻意不引 `packaging`（dev 族依赖，不进运行时五族）。
-    本接口只跟 GitHub **latest release**（永远排除 prerelease）比，beta↔beta 的
-    排序在壳侧 electron-updater 的 beta.yml 那条链上，不经这里。
+    本接口只跟 GitHub **latest release**（永远排除 prerelease）比；beta/预发布
+    发布通道已退役，这里保留预发布号比较只用于兼容历史版本号。
     """
     cleaned = _TAG_V.sub("", text.strip())
     head, sep, _pre = cleaned.partition("-")

@@ -27,20 +27,22 @@
 import { app, dialog } from "electron";
 import { autoUpdater, type ProgressInfo, type UpdateInfo } from "electron-updater";
 import {
-  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { cleanupConsumedPendingUpdate, snapshotsToEvict, type CleanupFs } from "./updateCacheCleanup";
+import { cleanupConsumedPendingUpdate, type CleanupFs } from "./updateCacheCleanup";
 import { readJsonWithBackup, writeJsonAtomic } from "./jsonStore";
+import {
+  dirBytes,
+  resolveDataRootForUpdate,
+  snapshotDataRoot,
+} from "./updateDataRoot";
 import {
   abortFollowUp,
   abortFollowUpNotice,
@@ -53,6 +55,8 @@ import {
   mirrorFeed,
   shouldAutoDownload,
   shouldHandoffQuitToInstall,
+  UPDATER_ALLOW_PRERELEASE,
+  UPDATER_FEED_CHANNEL,
   UPDATE_CHECK_INTERVALS,
   type ManualAction,
 } from "./updateFeedback";
@@ -73,17 +77,12 @@ import {
  * 三条红线里只有"用户确认"这一条被开关接管（打开开关本身就是确认）；
  * **备份与后端干净退出不受开关影响** —— 见 `install()` 与 `onQuitAttempt()`：
  * 自动装走的是同一个 `install()`，那两条无条件执行。它们是安全，不是口味。
- *
- * `channel`（P10，默认 **stable**）：更新通道。beta = 桌面版的灰度（预发布 feed，
- * electron-updater 只在 allowPrerelease 时才读得到）；stable 用户绝不该被推到 beta。
  */
-export type UpdaterChannel = "stable" | "beta";
 
 export type UpdaterPrefs = {
   checkOnStartup: boolean;
   autoDownload: boolean;
   autoInstallOnQuit: boolean;
-  channel: UpdaterChannel;
   /**
    * 定时检查间隔（分钟）。合法值见 `updateFeedback.UPDATE_CHECK_INTERVALS`
    * （30 / 60 / 360 / 1440），默认 360 —— 与 magpie 的「Update check interval」同档。
@@ -105,7 +104,6 @@ export const UPDATER_PREF_DEFAULTS: UpdaterPrefs = {
   checkOnStartup: true,
   autoDownload: false,
   autoInstallOnQuit: false,
-  channel: "stable",
   checkIntervalMinutes: 360,
   mirror: "",
 };
@@ -161,16 +159,12 @@ export function loadUpdaterPrefs(): UpdaterPrefs {
   const raw = readJsonWithBackup(updaterPrefsPath());
   if (raw === null) return { ...UPDATER_PREF_DEFAULTS };
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  // 布尔键取子集（channel 是枚举，不进 flag 的 boolean 收窄）。
   const flag = (key: "checkOnStartup" | "autoDownload" | "autoInstallOnQuit") =>
     typeof o[key] === "boolean" ? (o[key] as boolean) : UPDATER_PREF_DEFAULTS[key];
-  // channel 是白名单枚举：认不出的值一律回 stable —— 坏文件不许把用户拐进灰度通道。
-  const channel = o.channel === "beta" ? "beta" : "stable";
   return {
     checkOnStartup: flag("checkOnStartup"),
     autoDownload: flag("autoDownload"),
     autoInstallOnQuit: flag("autoInstallOnQuit"),
-    channel,
     checkIntervalMinutes: normalizeCheckInterval(o.checkIntervalMinutes),
     mirror: normalizeMirror(o.mirror),
   };
@@ -203,7 +197,8 @@ export type UpdaterOptions = {
   /** 后端端口（等它空出来才许安装器动文件）。 */
   backendPort: () => number;
   /**
-   * 把刚被 `stopBackend()` 停掉的后端拉回来。**只在中止路上用**（备份抛错 / 端口没空出来），
+   * 把刚被 `stopBackend()` 停掉的后端拉回来。**只在中止路上用**（备份抛错 / 端口没空出来 /
+   * 数据根解析失败），
    * 且只在**不是退出触发**那一档用（判据 `updateFeedback.abortFollowUp`）—— 退出触发的中止
    * 直接交回退出、不必再拉。实现走 `backend.ensure()`（它现在会复位 `quitting`，拉回的后端
    * 不裸奔，见 backend.ts）。没有这一口，手动「重启并更新」一旦在停库之后中止，就会留下
@@ -217,18 +212,6 @@ export type UpdaterOptions = {
    */
   notify: (title: string, body: string) => void;
 };
-
-/** 数据根的备份保留份数：只留最近 N 份，装十次不会攒出十份几百 MB 的快照。 */
-const BACKUP_KEEP = 2;
-
-/**
- * 快照目录的**总体积**预算（R1031-29，2026-10-31）：份数闸拦不住"单份 8 GB"的数据根
- * —— 2 份就是 16 GB 静默吃盘。2 GiB 的取值依据：本产品是本地陪聊（文本 + 少量上传图片），
- * 本机实测数据根 8 MB、重度文档工作区按 10 GB 天花板算，2 GiB 覆盖"日常重度用户的一半
- * 快照"，同时给系统盘留出比"一整份快照"更硬的底线。**最新一份永远不删**（回滚路径），
- * 所以这份预算的失败形状是"超预算多留一晚"，不是"无路可退"。
- */
-const BACKUP_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -254,54 +237,6 @@ async function waitForPortFree(port: number, timeoutMs: number): Promise<boolean
     if (Date.now() >= deadline) return false;
     await sleep(250);
   }
-}
-
-function isDirectory(candidate: string): boolean {
-  try {
-    return statSync(candidate).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-/** 装机形态的数据根（`base/paths.py::_platform_data_root` 的打包分支同一个位置）。 */
-export function installedDataRoot(localAppData: string | undefined): string | null {
-  if (!localAppData) return null;
-  const root = path.join(localAppData, "rolecard-agent");
-  return isDirectory(root) ? root : null;
-}
-
-function backupRootDir(localAppData: string): string {
-  return path.join(localAppData, "rolecard-agent-update-backups");
-}
-
-/**
- * 整目录快照。返回备份路径；数据根不存在（全新机器没数据可备份）返回 null 但**不算失败**。
- * 名字里的时间戳是 ISO 段（字典序 = 时间序），保留份数按它裁。
- * 裁两刀（R1031-29）：份数超 BACKUP_KEEP 先走，剩下的一份份量字节、超 BACKUP_MAX_BYTES
- * 预算继续从最旧删 —— 但**刚写的这份永远不删**（它就是这次升级的回滚路径本身）。
- * 量字节复用下面清理读数那台 `dirBytes`（同一个事实只住一个地址）。
- */
-export function snapshotDataRoot(
-  localAppData: string | undefined,
-  log: (text: string) => void,
-): string | null {
-  const root = installedDataRoot(localAppData);
-  if (!root || !localAppData) return null;
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const dest = path.join(backupRootDir(localAppData), `backup-${stamp}`);
-  mkdirSync(dest, { recursive: true });
-  cpSync(root, dest, { recursive: true });
-  const dir = backupRootDir(localAppData);
-  const all = readdirSync(dir).filter((name) => name.startsWith("backup-")).sort();
-  const sizeOf = (name: string): number => dirBytes(path.join(dir, name));
-  const doomed = snapshotsToEvict(all, sizeOf, BACKUP_MAX_BYTES, BACKUP_KEEP);
-  for (const name of doomed) {
-    rmSync(path.join(dir, name), { recursive: true, force: true });
-    log(`升级快照已裁：${name}（份数/体积双上限，最新一份永远保留）`);
-  }
-  log(`数据根已快照：${dest}`);
-  return dest;
 }
 
 export type Updater = {
@@ -346,19 +281,6 @@ export type Updater = {
    */
   onQuitAttempt: () => boolean;
 };
-
-/** 递归量目录字节（清理读数的"释放了多少"；单文件直接量）。 */
-function dirBytes(target: string): number {
-  try {
-    const stat = statSync(target);
-    if (stat.isFile()) return stat.size;
-    let total = 0;
-    for (const child of readdirSync(target)) total += dirBytes(path.join(target, child));
-    return total;
-  } catch {
-    return 0;
-  }
-}
 
 const realCleanupFs: CleanupFs = {
   exists: (p) => existsSync(p),
@@ -426,12 +348,12 @@ export function createUpdater(options: UpdaterOptions): Updater {
    * 这一次装是不是**退出触发**的（托盘「重启并更新」直接调 install() 时是 false）。
    *
    * 为什么需要这个旗子（2026-11-03 审查 A-6）：`before-quit` 为了把退出交给安装器，
-   * 调了 `event.preventDefault()`。可 `doInstall` 的两条中止路（备份抛错、端口没空出来）
+   * 调了 `event.preventDefault()`。可 `doInstall` 的中止路（备份抛错、端口没空出来、数据根解析失败）
    * 只 `return` —— 没有任何人再触发一次退出。于是用户点「退出」看到的是：一个错误框，
    * 然后应用照旧活着，**既没退也没装**。这比"退出没反应"更糟，因为它给了一次明确的
    * 失败读数、却把那轮退出永久吞掉了。
    *
-   * 补一次 `app.quit()` 不会死循环：两条中止路都先 `setState({kind:"error"})`，
+   * 补一次 `app.quit()` 不会死循环：中止路都先 `setState({kind:"error"})`，
    * 而 `onQuitAttempt` 的第一条判据就是 `current.kind !== "ready"` ⇒ 返回 false ⇒
    * `before-quit` 走普通收尾（quitting = true、backend.stop()）。
    */
@@ -496,18 +418,10 @@ export function createUpdater(options: UpdaterOptions): Updater {
     // updateFeedback.ts），关掉上游这条直通才能让那个窗口真正管住它。
     autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = false;
-    // P10 通道映射：beta = 显式允许预发布 + 读 beta channel feed（GitHub provider 下
-    // electron-updater 只在 allowPrerelease 时才把 prerelease 的 Release 当候选）。
-    // setPrefs 每次都会重跑这里 —— 切通道下一次检查就生效，不用重启。
-    // feed 文件名 = 通道名 + ".yml"（util.js getChannelFilename；Windows 无平台前缀，Provider.js
-    // 原话「for windows we use channel name without platform specifier」），而 electron-builder
-    // 对 GitHub 只出 latest.yml。所以域内词 stable 必须换给
-    // electron-updater 的默认名 latest：直喂数 stable 找的是 stable.yml —— 没有任何 Release
-    // 带它（2026-11-04 实测 v0.5.0/v0.5.1-beta.1 均 404，latest.yml 实存 353B/374B），且稳定
-    // 通道 allowPrerelease=false 不走 GitHubProvider 的「404 回退 latest.yml」活路（源码注释
-    // "Allow fallback to latest.yml"）→ 每次检查必报 ERR_UPDATER_CHANNEL_FILE_NOT_FOUND。
-    autoUpdater.channel = prefs.channel === "beta" ? "beta" : "latest";
-    autoUpdater.allowPrerelease = prefs.channel === "beta";
+    // beta/预发布入口已退役：固定读正式版 latest.yml，且不把 prerelease 当候选。
+    // 判据常量住在 updateFeedback.ts（可被 node 直测），这里只接线。
+    autoUpdater.channel = UPDATER_FEED_CHANNEL;
+    autoUpdater.allowPrerelease = UPDATER_ALLOW_PRERELEASE;
     // 下载镜像：每次 setPrefs 都重设一遍 feed（判据与形状推导见 updateFeedback.normalizeMirror）。
     // **必须显式回设 github**，不能「镜像清空就什么都不做」—— `setFeedURL` 是替换不是叠加，
     // 否则用户从镜像切回直连后，这次进程的后续检查还在问旧镜像。
@@ -597,7 +511,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
   /**
    * 中止安装：复位旗子、落状态读数、按档位收尾、再给用户那一声（审查 A-6 的续）。
    *
-   * **两条中止路共用这一个函数**（端口没空出来 / 备份抛错）—— 从前它们各自抄了一遍
+   * **中止路共用这一个函数**（数据根解析失败 / 端口没空出来 / 备份抛错）—— 从前它们各自抄了一遍
    * 同样的四步，于是"读数尾巴"和"实际做了什么"能各自漂（本轮改序时我若照旧抄两遍，
    * 就是再造一个两处声明）。尾巴文案由 `abortFollowUpNotice(followUp)` 给，与下面那个
    * 分支**同一个判据**：写"退出已交回应用"却走了拉后端那条，就是文案说谎。
@@ -635,15 +549,27 @@ export function createUpdater(options: UpdaterOptions): Updater {
   const doInstall = async (): Promise<void> => {
     if (installing) return;
     installing = true;
+    // 真实数据根必须在停后端前问清楚：后端一停，/api/health 就没人答了；而
+    // DATA_ROOT 把数据根整体搬走时，只认默认 %LOCALAPPDATA%\rolecard-agent
+    // 会漏掉用户真实数据。解析不到就直接中止，绝不把"没找到根"当成"没有数据"。
+    const localAppData = process.env.LOCALAPPDATA;
+    const port = options.backendPort();
+    let dataRoot: string;
+    try {
+      dataRoot = await resolveDataRootForUpdate({ port, localAppData });
+      options.log(`升级前数据根：${dataRoot}`);
+    } catch (error) {
+      abortInstall(`无法确定升级前要备份的数据根，已中止更新：${String(error).slice(0, 200)}。`);
+      return;
+    }
     // 红线 3 在前、红线 2 在后，顺序承重（2026-11-04 本轮）：备份必须是**安静库**的快照。
     // 从前这里是"先备份、再停后端"，与文件头那条设计依据直接相反（"库安静下来时整目录
     // 拷贝就是一致快照"）：WAL 开着时对活库 cpSync，`app.db` 与 `-wal`/`-shm` 不在同一
     // 时刻，回滚快照可能撕裂 —— 而这份快照正是红线 2 要保的"回滚路径"本身。
     // "库安静"的真实判据不是调过 `stopBackend()`（`taskkill` 是 fire-and-forget，调完
     // 后端可能还没死），而是**端口确认空出来**，所以快照排在 `waitForPortFree` 之后。
-    // 代价：中止路现在必然落在停库之后 ⇒ 中止必须把后端拉回来（见 abortInstall）。
+    // 代价：停库之后的中止路必须把后端拉回来（见 abortInstall）。
     options.stopBackend();
-    const port = options.backendPort();
     if (!(await waitForPortFree(port, 10_000))) {
       abortInstall(
         `端口 ${port} 上仍有应答：后端没退干净，已中止更新（强装会撞上文件占用）。`,
@@ -652,7 +578,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
     }
     // 红线 2：库已安静 ⇒ 快照；备份失败就**不装**（没有回滚路径的自动迁移不许发生）。
     try {
-      snapshotDataRoot(process.env.LOCALAPPDATA, options.log);
+      snapshotDataRoot(localAppData, dataRoot, options.log);
     } catch (error) {
       abortInstall(`升级前备份数据失败，已中止更新：${String(error).slice(0, 200)}。`);
       return;
@@ -678,13 +604,12 @@ export function createUpdater(options: UpdaterOptions): Updater {
     prefs = { ...prefs, ...patch };
     prefs.checkIntervalMinutes = normalizeCheckInterval(prefs.checkIntervalMinutes);
     prefs.mirror = normalizeMirror(prefs.mirror);
-    prefs.channel = prefs.channel === "beta" ? "beta" : "stable";
     saveUpdaterPrefs(prefs);
     applyPrefs();
     rescheduleIfRunning(); // 改间隔当场生效（而不是等旧周期走完）
     options.log(
       `更新偏好：开机检查=${prefs.checkOnStartup} 间隔=${prefs.checkIntervalMinutes}分钟 ` +
-        `自动下载=${prefs.autoDownload} 退出时自动装=${prefs.autoInstallOnQuit} 通道=${prefs.channel} ` +
+        `自动下载=${prefs.autoDownload} 退出时自动装=${prefs.autoInstallOnQuit} ` +
         `镜像=${prefs.mirror === "" ? "直连" : prefs.mirror}`,
     );
   };
@@ -707,7 +632,6 @@ export function createUpdater(options: UpdaterOptions): Updater {
         "checkOnStartup",
         "autoDownload",
         "autoInstallOnQuit",
-        "channel",
         "checkIntervalMinutes",
         "mirror",
       ];
@@ -782,7 +706,7 @@ export function createUpdater(options: UpdaterOptions): Updater {
       options.log(`退出时自动装（版本 ${version}）：走同一条 install()，备份与后端退出照常`);
       // 不 await：调用方是同步的 quit 链。doInstall 里的 quitAndInstall 会接管这轮退出，
       // 所以返回 true 告诉调用方**别再自己 app.quit()**（那会打断安装）。
-      // 置旗子：这轮退出是被安装**借走**的，两条中止路必须把它交回去（A-6）——
+      // 置旗子：这轮退出是被安装**借走**的，中止路必须把它交回去（A-6）——
       // 必须在 doInstall() 之前置：它的开头是同步的，中止可能发生在第一个 await 之后、
       // 而旗子要在任何一次 abortInstall 读到之前就已经是 true（它据此选 release-quit 档）。
       quitDriven = true;

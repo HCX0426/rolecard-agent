@@ -45,7 +45,8 @@ name: 打包臂（Windows 安装包；推 v* tag 发 GitHub Release，手动触�
 # **也不做 `zstd --patch-from` 差分补丁**（同一次评估，理由与取舍在 docs/开发流程.md「版本线与发布」）。
 
 on:
-  # 推 tag 即发版 —— 唯一那条发布路。
+  # 推正式版 tag 即发版 —— 唯一那条发布路。仍用 v* 接住所有 tag，是为了让下面的版本闸
+  # 对预发布 tag 明确报错，而不是静默跳过（跳过会被误读成"推了 tag 却没反应"）。
   push:
     tags:
       - "v*"
@@ -160,6 +161,9 @@ jobs:
           if ($pkg -ne $want) {
             throw "tag $tag 与 shell/package.json 的 version=$pkg 对不上 —— 安装包文件名会带着 $pkg 出去，而这个 Release 挂在 $tag 上。先跑 scripts\tools\bump_version.py 把四处版本一起改到 $want，再重打 tag。"
           }
+          if ($want -match '-') {
+            throw "tag $tag 带预发布段，但本仓已退役 beta/预发布通道：正式版只发 x.y.z，稳定用户不该收到预发布。要试打请走手动 dispatch（只产 artifact、不建 Release）。"
+          }
           Write-Host "版本闸过：tag $tag == shell/package.json $pkg"
 
       - name: 打随包后端（②）
@@ -250,9 +254,7 @@ jobs:
         # 字节会认不出文件名。`$_.Name` 而不是 FullName：清单里写相对名，验的人 `cd` 进去再跑。
         #
         # 这里只算文件不上传：upload 统一在下一步「发布到 GitHub Release」做（唯一上传入口）。
-        # dispatch 那条路没有 tag、也不建 Release，整步跳过，只靠 artifact 兜底（下面 artifact
-        # 的 path 里带着这份清单）。
-        if: ${{ github.event_name == 'push' }}
+        # tag 与 dispatch 都生成清单；dispatch 没有 tag、不建 Release，清单只随下面的 artifact 留着。
         shell: pwsh
         run: |
           $dir = "shell/release"

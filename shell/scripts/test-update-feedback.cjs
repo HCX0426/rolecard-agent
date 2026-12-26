@@ -22,12 +22,13 @@ const {
   mirrorFeed,
   shouldAutoDownload,
   shouldHandoffQuitToInstall,
+  UPDATER_ALLOW_PRERELEASE,
   UPDATE_CHECK_INTERVALS,
+  UPDATER_FEED_CHANNEL,
 } = require(path.join(__dirname, "..", "out", "main", "updateFeedback.js"));
-// 通道 feed 名契约（stable.yml 404 根因的上游坐实）：updater.ts 的 stable→latest 映射
-// 成立在 util.getChannelFilename 的形状（通道名 + ".yml"、Windows 无前缀）上 —— 升级
-// electron-updater 若哪天给 "stable" 开特例，这层映射就成了多余的谎，而 typecheck 对
-// 文件名毫无感觉（与「先 emit 再 throw 住在编译产物里」同一条升级风险）。
+// feed 名契约：退役 beta 后仍只读 latest.yml；这条成立在 util.getChannelFilename 的
+// 形状（通道名 + ".yml"、Windows 无前缀）上 —— 升级 electron-updater 若改了文件名，
+// 自动更新会静默找错文件，而 typecheck 对文件名毫无感觉。
 const { getChannelFilename } = require(
   path.join(__dirname, "..", "node_modules", "electron-updater", "out", "util.js"),
 );
@@ -176,15 +177,19 @@ check("所有 ManualAction 取值都有定义好的失败读数（新增档忘�
   }
 });
 
-// ------------------------------------------------ 通道 feed 名契约（实测 2026-11-04）
+// ------------------------------------------------ 通道退役与 feed 名契约
 //
-// stable.yml 404 那条账的根：直喂 stable 找的是 stable.yml，而全部 Release 只带
-// latest.yml（v0.5.0 实存 353B、v0.5.1-beta.1 实存 374B，stable.yml 两个 tag 均 404）。
-// updater.ts 侧映射由一致性判据钉住；这里钉的是它**成立的前提**（上游包的命名形状）。
+// beta 灰度链已退役：发布流只出正式版 latest.yml，壳固定 latest + allowPrerelease=false。
+// 两条判据一起钉：壳的接线常量不能偷偷翻回 beta，上游命名形状变了也能在这里红。
 
-check("feed 文件名 = 通道名 + .yml（stable→latest 映射的成立前提，改名会在上游升级时红）", () => {
+check("feed 文件名 = 通道名 + .yml（固定 latest 的成立前提，改名会在上游升级时红）", () => {
   assert.equal(getChannelFilename("latest"), "latest.yml");
-  assert.equal(getChannelFilename("stable"), "stable.yml");
+  assert.equal(getChannelFilename(UPDATER_FEED_CHANNEL), "latest.yml");
+});
+
+check("更新通道固定 latest 且关闭 prerelease（beta 入口已退役）", () => {
+  assert.equal(UPDATER_FEED_CHANNEL, "latest");
+  assert.equal(UPDATER_ALLOW_PRERELEASE, false);
 });
 
 // -------------------------------------------------- 定时检查与自动下载节流（对齐 magpie）
@@ -253,10 +258,9 @@ check("下载镜像：空串走 github provider，非空走 generic（不是换 
 });
 
 check("下载镜像：清单名与直连同一套（Windows 无平台前缀）", () => {
-  // 镜像要铺的就是 <prefix>/latest.yml + <prefix>/beta.yml，与 GitHubProvider 取的名一致；
-  // 这条钉住 GenericProvider 用的同一个 util.getChannelFilename。
+  // 镜像要铺的就是 <prefix>/latest.yml，与 GitHubProvider 取的名一致；这条钉住
+  // GenericProvider 用的同一个 util.getChannelFilename。
   assert.equal(getChannelFilename("latest"), "latest.yml");
-  assert.equal(getChannelFilename("beta"), "beta.yml");
 });
 
 console.log(`\n更新链判据：${pass}/${pass + fail}${fail ? " 有失败" : ""}`);

@@ -20,7 +20,6 @@ function prefs(overrides: Partial<UpdaterPrefsView> = {}): UpdaterPrefsView {
     checkOnStartup: true,
     autoDownload: false,
     autoInstallOnQuit: false,
-    channel: "stable",
     checkIntervalMinutes: 360,
     mirror: "",
     prefsPath: "C:\\Users\\x\\AppData\\Roaming\\rolecard\\updater-prefs.json",
@@ -75,10 +74,10 @@ describe("UpdatePrefsCard", () => {
     expect(screen.queryByText("更新设置")).toBeNull();
   });
 
-  it("读到偏好：镜像值、通道与间隔照实画", async () => {
+  it("读到偏好：镜像值与间隔照实画，清单固定 latest.yml", async () => {
     withShell({
       updaterPrefs: vi.fn().mockResolvedValue(
-        prefs({ mirror: "https://m.example.com/r", channel: "beta", checkIntervalMinutes: 60 }),
+        prefs({ mirror: "https://m.example.com/r", checkIntervalMinutes: 60 }),
       ),
       setUpdaterPrefs: vi.fn(),
     });
@@ -87,9 +86,9 @@ describe("UpdatePrefsCard", () => {
     expect((screen.getByLabelText(/下载镜像前缀/) as HTMLInputElement).value).toBe(
       "https://m.example.com/r",
     );
-    expect(screen.getByText(/灰度通道 · 每小时/)).toBeTruthy();
-    // beta 通道的清单文件名与 stable 不同，这句话必须跟着通道换。
-    expect(screen.getByText(/beta\.yml/)).toBeTruthy();
+    expect(screen.getByText(/每小时/)).toBeTruthy();
+    expect(screen.getByText(/latest\.yml/)).toBeTruthy();
+    expect(screen.queryByText(/beta\.yml|灰度通道/)).toBeNull();
   });
 
   it("保存成功：照壳归一化后的值重画", async () => {

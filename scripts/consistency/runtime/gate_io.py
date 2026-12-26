@@ -1,7 +1,7 @@
 """gate / io 这一族的判据：门禁清单、编码、错误面与出厂白名单（runtime 按主题再细分）。
 
 收：换行符、`.ps1` 编码、控制台编码、`gate-manifest.json` 步骤清单、`ApiError` 的 kind、
-raise/assert 里的路径、updater 通道 feed 接线、角色白名单可解析。
+raise/assert 里的路径、updater beta 入口退役、角色白名单可解析。
 不收：界面接线（`ui`）、单一真值（`single_source`）、仓库结构（`project`）。
 执行顺序由 registry.CHECKS 唯一决定，本文件只回答"这一族住哪"。
 """
@@ -308,65 +308,85 @@ def check_zero_status_apierror_has_kind() -> None:
         fails.append(f"ApiError(0) without kind: {offenders}")
 
 
-def check_updater_channel_feed_wiring() -> None:
-    """稳定/灰度通道的 feed 文件名两套词表必须对上接线（直喂 stable = 每次检查必 404）。
+def check_updater_beta_retired() -> None:
+    """beta/预发布入口退役后，壳、托盘与页面都不许再留一条必 404 的选项。
 
-    背景（2026-11-04 查账，逐环实测 + 源码）：偏好层的通道词是域内的 stable/beta
-    （tray 菜单、updater-prefs.json、认不出回 stable 的白名单），而 electron-updater 找的
-    feed 资产名是「通道名 + .yml」（util.js getChannelFilename；Windows 无平台前缀）。
-    旧接线 `autoUpdater.channel = prefs.channel` 把域内词直喂：stable → stable.yml →
-    GitHubProvider.js:125 抛 ERR_UPDATER_CHANNEL_FILE_NOT_FOUND（2026-11-04 实测
-    v0.5.0/v0.5.1-beta.1 的 stable.yml 均 404，latest.yml 实存 353B/374B），而稳定通道
-    allowPrerelease=false 不走「404 回退 latest.yml」那条活路 —— 每次检查更新必失败。
-    beta 通道不受此害纯属侥幸：它 allowPrerelease=true，先试 beta.yml、404 后源码显式回退
-    latest.yml。链子两头各归一主：壳侧映射这条尺子，打包侧闸行归 `check_update_feed`
-    （2026-11-04 收编：它原先只查「文本出现 latest.yml」—— 注释就能喂绿；此处不读打包
-    workflow，同一行事实两个主人 = 多套逻辑）。
-
-    判据三条，任一不满足判红（「看不见」不等于「通过」）：
-      1. `updater.ts` 逐字两行在场 —— 映射行 `? "beta" : "latest"` 与 allowPrerelease 行
-         （成对原子：改了映射改漏 allowPrerelease = beta 候选筛选断线）；
-      2. 禁行 `autoUpdater.channel = prefs.channel;` 绝迹（域内词直喂的原发形状，
-         分号边界钉死，不误伤映射行的前缀）；
-      3. 输入文件读不到 ⇒ 判红（读法塌了不许静默绿）。
+    背景（2026-12-26 审计）：旧 beta 档让 updater 读 beta.yml 并开 allowPrerelease，而
+    electron-builder 对 GitHub 只产 latest.yml、镜像 GenericProvider 又不做 404 回退，
+    beta 档在镜像下必 404。单机自用定位下退役 beta，不再维护第二套 feed：
+      1. `updater.ts` 用 `updateFeedback.ts` 的两个常量固定 latest / allowPrerelease=false，
+         且常量的值就是 latest / false（类型检查看不出值被改回 beta）；
+      2. 旧通道入口的代码形状在 updater / tray / 前端类型 / 更新卡里绝迹；
+      3. 任一输入文件读不到 ⇒ 判红（读法塌了不许静默绿）。
     """
-    updater = ROOT / "shell" / "main" / "updater.ts"
+    paths = {
+        "updater": ROOT / "shell" / "main" / "updater.ts",
+        "feedback": ROOT / "shell" / "main" / "updateFeedback.ts",
+        "tray": ROOT / "shell" / "main" / "tray.ts",
+        "shellBridge": ROOT / "frontend" / "src" / "lib" / "shell.ts",
+        "updateCard": ROOT / "frontend" / "src" / "components" / "UpdatePrefsCard.tsx",
+    }
     offenders: list[str] = []
-    if not updater.exists():
-        offenders.append(f"{updater.relative_to(ROOT).as_posix()} 不存在（这条尺子的输入丢了）")
+    sources: dict[str, str] = {}
+    for label, path in paths.items():
+        if not path.exists():
+            offenders.append(f"{path.relative_to(ROOT).as_posix()} 不存在（这条尺子的输入丢了）")
+            continue
+        sources[label] = read_text(path)
     if offenders:
-        out("updater channel feed wiring", False, "; ".join(offenders))
-        fails.append(f"updater channel inputs missing: {offenders}")
+        out("updater beta retired", False, "; ".join(offenders))
+        fails.append(f"updater beta inputs missing: {offenders}")
         return
 
-    src = read_text(updater)
-    map_line = 'autoUpdater.channel = prefs.channel === "beta" ? "beta" : "latest";'
-    allow_line = 'autoUpdater.allowPrerelease = prefs.channel === "beta";'
-    if map_line not in src:
-        offenders.append(
-            "updater.ts 缺「stable→latest」feed 名映射"
-            "（域内词直喂 = 找 stable.yml，发布流无此资产）"
-        )
-    if allow_line not in src:
-        offenders.append(
-            "updater.ts 缺 allowPrerelease 按 beta 取值的半边"
-            "（与映射行成对：漏改 = beta 候选筛选断线）"
-        )
-    if "autoUpdater.channel = prefs.channel;" in src:
-        offenders.append(
-            "updater.ts 出现域内词直喂数（stable→stable.yml，"
-            "检查更新必报 ERR_UPDATER_CHANNEL_FILE_NOT_FOUND）"
-        )
+    required = (
+        (
+            "updater",
+            "autoUpdater.channel = UPDATER_FEED_CHANNEL;",
+            "updater.ts 没把通道固定到 UPDATER_FEED_CHANNEL（latest）",
+        ),
+        (
+            "updater",
+            "autoUpdater.allowPrerelease = UPDATER_ALLOW_PRERELEASE;",
+            "updater.ts 没把 allowPrerelease 固定到 UPDATER_ALLOW_PRERELEASE（false）",
+        ),
+        (
+            "feedback",
+            'export const UPDATER_FEED_CHANNEL = "latest" as const;',
+            "updateFeedback.ts 的 UPDATER_FEED_CHANNEL 不是 latest",
+        ),
+        (
+            "feedback",
+            "export const UPDATER_ALLOW_PRERELEASE = false;",
+            "updateFeedback.ts 的 UPDATER_ALLOW_PRERELEASE 不是 false",
+        ),
+    )
+    for label, needle, message in required:
+        if needle not in sources[label]:
+            offenders.append(message)
+
+    forbidden = (
+        ("updater", "export type UpdaterChannel", "updater.ts 仍保留 UpdaterChannel 类型"),
+        ("updater", "prefs.channel", "updater.ts 仍读取 prefs.channel"),
+        ("updater", 'o.channel === "beta"', "updater.ts 仍保留 beta 偏好解析"),
+        ("tray", "灰度 beta（预发布也收）", "托盘仍保留 beta 通道选项"),
+        ("tray", "updater.setPrefs({ channel:", "托盘仍能写 channel 偏好"),
+        ("shellBridge", 'channel: "stable" | "beta"', "前端 ShellBridge 仍暴露 beta 通道字段"),
+        ("updateCard", "beta.yml", "更新卡仍宣称 beta.yml"),
+        ("updateCard", "灰度通道", "更新卡仍显示灰度通道"),
+    )
+    for label, needle, message in forbidden:
+        if needle in sources[label]:
+            offenders.append(message)
 
     out(
-        "updater channel feed wiring",
+        "updater beta retired",
         not offenders,
         "; ".join(offenders[:5])
         if offenders
-        else "stable→latest 映射与 allowPrerelease 成对在场、无直喂数（闸行归 check_update_feed）",
+        else "beta 入口已退役：固定 latest / allowPrerelease=false，托盘与页面无通道切换",
     )
     if offenders:
-        fails.append(f"updater channel feed wiring: {offenders}")
+        fails.append(f"updater beta retired: {offenders}")
 
 
 def check_gate_step_lists_aligned() -> None:

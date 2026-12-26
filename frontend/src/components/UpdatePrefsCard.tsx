@@ -1,7 +1,7 @@
 // 「更新设置」卡（设置→关于）。**只在桌面壳里出现**：偏好本体住在壳的
 // `userData/updater-prefs.json`，B/S（纯浏览器）下没有这份文件，也就没有可改的东西。
 //
-// 为什么要有这张卡：此前托盘菜单能改三档开关、通道与检查间隔，唯独「下载镜像」只能
+// 为什么要有这张卡：此前托盘菜单能改三档开关与检查间隔，唯独「下载镜像」只能
 // 手改 JSON（菜单承载不了 URL 输入，`type:"input"` 只在 macOS 有效）。而镜像恰恰是
 // **换机器装机时最该用的一条路** —— 别的机器直连 GitHub 慢或不通。所以这条缺口补在这里：
 // 一个输入框 + 保存，其余开关仍留在托盘（两边同一份偏好，同一个写入口）。
@@ -81,7 +81,6 @@ export function UpdatePrefsCard() {
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium text-slate-900">更新设置</h3>
         <span className="text-11 text-slate-400">
-          {prefs.channel === "beta" ? "灰度通道" : "正式通道"} ·{" "}
           {INTERVAL_LABELS[prefs.checkIntervalMinutes] ?? `${prefs.checkIntervalMinutes} 分钟`}
         </span>
       </div>
@@ -106,8 +105,8 @@ export function UpdatePrefsCard() {
       </div>
       <p className="mt-1.5 text-11 text-slate-400">
         镜像只需把 GitHub Release 的安装包原样铺在一个目录下（清单文件名{" "}
-        {latestYmlName(prefs.channel)}）。
-        其余开关（启动时检查 / 自动下载 / 退出时自动安装 / 通道 / 检查间隔）在托盘菜单里。
+        latest.yml）。
+        其余开关（启动时检查 / 自动下载 / 退出时自动安装 / 检查间隔）在托盘菜单里。
       </p>
       {msg && <p className="mt-1.5 text-xs text-slate-500">{msg}</p>}
       <p className="mt-1 text-11 text-slate-400">
@@ -115,13 +114,4 @@ export function UpdatePrefsCard() {
       </p>
     </div>
   );
-}
-
-/**
- * 镜像清单文件名。**不写死**：stable 通道是 `latest.yml`，beta 是 `beta.yml`
- * （electron-updater 的通道 feed 规则，见壳侧 `updateFeedback.mirrorFeed`）。
- * 这里按当前通道算，通道换了这句话也跟着换 —— 抄一份常量就会在换通道时说错话。
- */
-function latestYmlName(channel: "stable" | "beta" = "stable"): string {
-  return channel === "beta" ? "beta.yml" : "latest.yml";
 }

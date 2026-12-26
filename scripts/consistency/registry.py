@@ -94,8 +94,8 @@ CHECKS = (
     # 盯接线而不是盯判据：判据由 shell/scripts/test-update-feedback.cjs 自己测，
     # 这条问的是"接线有没有绕过判据"（catch 里的第二个主人、导出了没人调）
     checks_runtime.check_updater_failure_readout_has_one_owner,
-    #: 更新通道接线：域内 stable → feed 名 latest（直喂数 stable.yml = 发布流 404、稳定通道无回退）
-    checks_runtime.check_updater_channel_feed_wiring,
+    #: beta/预发布入口退役：固定 latest + allowPrerelease=false，托盘/页面不再留必 404 选项
+    checks_runtime.check_updater_beta_retired,
     # 门禁步骤清单的自洽（迁移前是 gate.py 那三份名单，漏登记过一次才立的尺子）
     checks_runtime.check_gate_step_lists_aligned,
     checks_runtime.check_local_service_port_single_source,
