@@ -19,6 +19,7 @@ import {
   type ModelsPayload,
   type ServicesPayload,
 } from "../lib/modelNotice";
+import { defaultRoleId, roleGreetingOf, roleLabelFor, sessionRole } from "../lib/roleView";
 import { buildTurns, type BuiltTurn } from "../lib/turns";
 import { useAutoScroll } from "../hooks/useAutoScroll";
 import { useChatStream } from "../hooks/useChatStream";
@@ -184,10 +185,7 @@ export default function ChatPage({
   // 是**派生值**不是 state：从前用 useState + 一个只写它的 effect（React 那条
   // "you-might-not-need-an-effect" 的 lint 就钉在这里）—— 派生走 effect 会多一帧
   // "旧角色配新会话"的中间态，且每次 sessions 刷新都白重渲染一遍。
-  const currentRole = useMemo(
-    () => sessions.find((s) => s.thread_id === sessionId)?.role_id || "",
-    [sessions, sessionId],
-  );
+  const currentRole = useMemo(() => sessionRole(sessions, sessionId), [sessions, sessionId]);
 
   useEffect(() => {
     refreshSessions().catch((e) => setStatus(`加载对话失败：${describeError(e)}`, "warn"));
@@ -815,26 +813,13 @@ export default function ChatPage({
   }
 
   const current = sessions.find((s) => s.thread_id === sessionId);
-  // 进入时还没有会话：角色下拉默认停在「通用助手」，让用户一眼看到默认角色且可直接选。
-  const defaultRoleId =
-    roles.find((r) => r.role_id === "general_assistant")?.role_id || roles[0]?.role_id || "";
-  const displayRole = currentRole || defaultRoleId;
-  // 提取精华的归属说明：写进的是**这个角色**的记忆桶，所以提示里要念出它的名字。
-  const roleLabel =
-    roles.find((r) => r.role_id === (current?.role_id || displayRole))?.role_name || "当前角色";
-  // 空白态的开场白 = 当前角色人设的第一行（去掉 Markdown 标题与列表符号）。
-  // 为什么用它：空白页现在是"说明书"，换成角色自己的第一句话才是"她在等你"——
-  // 角色化产品的第一眼该看见人，不是说明（2026-10-25 玻璃重设计）。
-  const roleGreeting = (() => {
-    const role = roles.find((r) => r.role_id === (current?.role_id || displayRole));
-    const first = (role?.system_prompt || "")
-      .split("\n")
-      .map((l) => l.trim())
-      .find(Boolean);
-    return first ? first.replace(/^#+\s*/, "").replace(/^[-*]\s*/, "").slice(0, 120) : "";
-  })();
+  // 角色派生一组（默认角色 / 提示里念的名字 / 空白态开场白）在 `lib/roleView.ts`，那里能单独测。
+  const displayRole = currentRole || defaultRoleId(roles);
+  const roleId = current?.role_id || displayRole;
+  const roleLabel = roleLabelFor(roles, roleId);
+  const roleGreeting = roleGreetingOf(roles, roleId);
   // 当前角色写进共享 store：强调色（雾底/侧栏块/气泡签）跟着它走（2026-10-25 玻璃重设计）。
-  const activeRoleId = current?.role_id || displayRole;
+  const activeRoleId = roleId;
   const activeRole = roles.find((r) => r.role_id === activeRoleId);
   useEffect(() => {
     if (activeRoleId) {
