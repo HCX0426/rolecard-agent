@@ -45,7 +45,7 @@ import ThinkingPanel from "../components/chat/ThinkingPanel";
 // Markdown 渲染栈经 components/MarkdownLazy 懒加载（审计 #3）：栈本体约占本 chunk
 // 一半，只在第一条助手消息出现时才拉；这个页面不得再静态 import ../Markdown。
 import { MarkdownLazy } from "../components/MarkdownLazy";
-import { failureStatus } from '../lib/errors';
+import { describeError, failureStatus } from '../lib/errors';
 
 export default function ChatPage({
   deepThread = null,
@@ -391,7 +391,12 @@ export default function ChatPage({
       setCtxBudget(0);
       seenTotalRef.current = 0;
       setStatus("");
-      await refreshSessions();
+      // 会话已经建好：刷新列表失败不能把这件事报成"创建失败"。
+      try {
+        await refreshSessions();
+      } catch (e) {
+        setStatus(`临时话题已创建，但会话列表没刷新出来：${describeError(e)}`, "warn");
+      }
       return s.thread_id;
     } catch (e) {
       setStatus(failureStatus("临时话题创建", e), "warn");
@@ -428,7 +433,11 @@ export default function ChatPage({
         role_id: roleId,
       });
       await selectSession(ensured.thread_id);
-      await refreshSessions();
+      try {
+        await refreshSessions();
+      } catch (e) {
+        setStatus(`已打开那条主动会话，但会话列表没刷新出来：${describeError(e)}`, "warn");
+      }
       return ensured.thread_id;
     } catch (e) {
       setStatus(failureStatus("打开那条主动会话", e), "warn");
@@ -471,7 +480,11 @@ export default function ChatPage({
       );
       setStatus(`已清空（删掉 ${r.deleted} 条消息）`, "ok");
       if (sessionId === threadId) await selectSession(threadId);
-      await refreshSessions();
+      try {
+        await refreshSessions();
+      } catch (e) {
+        setStatus(`清空已完成，但会话列表没刷新出来：${describeError(e)}`, "warn");
+      }
     } catch (e) {
       setStatus(failureStatus("清空", e), "warn");
     }
@@ -511,7 +524,11 @@ export default function ChatPage({
       resetSessionView();
     }
     setTempPick(null);
-    await refreshSessions();
+    try {
+      await refreshSessions();
+    } catch (e) {
+      setStatus(`临时话题已删，但会话列表没刷新出来：${describeError(e)}`, "warn");
+    }
   }
 
   async function doDelete(threadId: string) {
@@ -520,7 +537,11 @@ export default function ChatPage({
       if (sessionId === threadId) {
         resetSessionView();
       }
-      await refreshSessions();
+      try {
+        await refreshSessions();
+      } catch (e) {
+        setStatus(`已删除，但会话列表没刷新出来：${describeError(e)}`, "warn");
+      }
     } catch (e) {
       setStatus(failureStatus("删除", e), "warn");
     }
@@ -697,7 +718,12 @@ export default function ChatPage({
       setBusy(false);
     }
     if (aborted) setStatus("已停止生成（已生成的内容已保留）", "warn");
-    await refreshSessions();
+    try {
+      await refreshSessions();
+    } catch (e) {
+      // 这一轮已经落库，列表旧一档不改变它 —— 只说明列表没刷新，别报成"发送失败"。
+      setStatus(`这一轮已保存，但会话列表没刷新出来：${describeError(e)}`, "warn");
+    }
   }
 
   // 停止生成（abortRef.current?.abort()）与流式生命周期一并由 hooks/useChatStream 的 stop() 提供。
@@ -799,7 +825,11 @@ export default function ChatPage({
         name ? `本对话已切换模型 → ${name}（下一轮生效）` : "已清除本对话的模型覆盖（下一轮生效）",
         "ok",
       );
-      await refreshSessions();
+      try {
+        await refreshSessions();
+      } catch (e) {
+        setStatus(`模型已切换，但会话列表没刷新出来：${describeError(e)}`, "warn");
+      }
       return true;
     } catch (e) {
       setStatus(failureStatus("切换模型", e), "warn");
@@ -829,7 +859,11 @@ export default function ChatPage({
     try {
       await api.patch(`/api/session/${sessionId}`, { title });
       setStatus("已重命名", "ok");
-      await refreshSessions();
+      try {
+        await refreshSessions();
+      } catch (e) {
+        setStatus(`已重命名，但会话列表没刷新出来：${describeError(e)}`, "warn");
+      }
     } catch (e) {
       setStatus(failureStatus("重命名", e), "warn");
     }

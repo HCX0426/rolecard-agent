@@ -1783,3 +1783,34 @@ describe("进入对话界面就清未读（R26-40 尾漏的那一半：口径早
     expect(apiMock.markAllReachoutsRead).not.toHaveBeenCalled();
   });
 });
+
+describe("ChatPage 写成功、刷新失败（2026-12-27 口径修正）", () => {
+  it("删除会话已落库但列表没刷新：说清已删除，不许报成删除失败", async () => {
+    // 回归锁：从前 `await refreshSessions()` 直接写在 try 里，而它按设计会抛 ——
+    // DELETE 已经成功，刷新列表一失败就冲进 catch，用户看到「删除失败」再删一遍。
+    let listFails = false;
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/sessions") {
+        if (listFails) throw new Error("list down");
+        return [{ thread_id: "s_old", title: "旧会话", role_id: "r" }];
+      }
+      if (url === "/api/roles") return [];
+      if (url === "/api/settings/models") return { default: "local", providers: [], fallbacks: [] };
+      if (url === "/api/settings/model-providers") return { providers: [] };
+      if (url.includes("/messages")) return { messages: [], total: 0, limit: 500, truncated: false };
+      if (url.endsWith("/context")) return { trimmed: 0, kept: 0, budget: 24000 };
+      return { model_name: null };
+    });
+    apiMock.del.mockResolvedValue({});
+
+    render(<ToastProvider><ChatPage /></ToastProvider>);
+    const del = await screen.findByRole("button", { name: "删除这条对话" });
+    listFails = true; // 从这一刻起会话列表读不到了
+    fireEvent.click(del);
+    fireEvent.click(await screen.findByText("删除"));
+
+    await waitFor(() => expect(apiMock.del).toHaveBeenCalledWith("/api/session/s_old"));
+    expect(await screen.findByText(/已删除，但会话列表没刷新出来/)).toBeTruthy();
+    expect(screen.queryByText(/^删除失败/)).toBeNull();
+  });
+});
