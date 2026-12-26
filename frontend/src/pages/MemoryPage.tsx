@@ -494,6 +494,16 @@ export default function MemoryPage() {
       await api.put<RuntimePayload>("/api/settings/runtime", {
         values: { memory_inject_categories: next.join(",") },
       });
+    } catch (e) {
+      setMemErr(failureStatus("保存", e));
+      // 保存失败要把界面**退回**真实状态 —— 留着乐观的勾选会骗人。
+      loadInjectLayers().catch(() => undefined);
+      return;
+    }
+    // 写成功之后的读回单独一段：读回失败**不是**保存失败（2026-12-27，与工具页/资料页
+    // 同一个口径）。从前这一段和 PUT 挤在同一个 try 里，读回一失败就提示"保存失败"、
+    // 还把乐观勾选退回去 —— 用户以为没保存，再去点一遍，实际每点一次都写了一次库。
+    try {
       const rt = await api.get<RuntimePayload>("/api/settings/runtime");
       const items = (rt.groups ?? []).flatMap((g) => g.items ?? []);
       const inject = items.find((i) => i.field === "memory_inject_categories");
@@ -509,9 +519,13 @@ export default function MemoryPage() {
       const label = categoryLabel(layer);
       setMemMsg(on ? `「${label}」现在每轮都会带上` : `「${label}」不再每轮注入`);
     } catch (e) {
-      setMemErr(failureStatus("保存", e));
-      // 保存失败要把界面**退回**真实状态 —— 留着乐观的勾选会骗人。
-      loadInjectLayers().catch(() => undefined);
+      const label = categoryLabel(layer);
+      // 走同一个 failureStatus：文案仍以「没读到生效值」收尾，前缀说明写已经成功了。
+      setMemMsg(
+        (on ? `「${label}」已改为每轮带上` : `「${label}」已改为不再注入`) +
+          "，" +
+          failureStatus("读取生效值", e, "（勾选按你刚点的显示）"),
+      );
     }
   }
 
