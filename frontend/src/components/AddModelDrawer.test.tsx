@@ -213,7 +213,9 @@ describe("加入后的状态复位与部分成功", () => {
     });
     fireEvent.click(screen.getByText("测试连接"));
     await screen.findByText(/连接通过/);
-    const [toolsBox] = screen.getAllByRole("checkbox");
+    // 两个能力位换成 <Switch>（role="switch"）后，取法从 checkbox 改成 switch。
+    // **断言意图不变**：仍然拿第一个（"测工具调用"）去切，再验 PATCH 里的能力标记。
+    const [toolsBox] = screen.getAllByRole("switch");
     fireEvent.click(toolsBox);
     fireEvent.click(screen.getByText("开始探测"));
     await screen.findByText(/工具：✓/);

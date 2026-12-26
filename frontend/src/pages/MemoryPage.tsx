@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type RoleCard, type RuntimePayload, type MemoryPayload, type MemoryItem } from "../api";
 import { useConfirm } from "../hooks/useConfirm";
-import { Button, Card, Notice } from "../components/ui";
+import { Button, Card, Notice, Switch } from "../components/ui";
 import { failureStatus } from "../lib/errors";
 import {
   CADENCES,
@@ -650,15 +650,14 @@ export default function MemoryPage() {
             <span className="min-w-0 flex-1 text-11 text-slate-500">
               {CATEGORY_META.find((c) => c.key === memLayer)?.hint}
             </span>
-            <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-11 text-slate-600">
-              <input
-                type="checkbox"
-                checked={injectLayers.includes(memLayer)}
-                disabled={memLoading}
-                onChange={(e) => void toggleInjectLayer(memLayer, e.target.checked)}
-              />
-              每轮注入
-            </label>
+            {/* 每层"要不要每轮带上"是一个布尔开关，用 Switch（role="switch"）。
+                `disabled` 走 Switch 自己的 API：加载中不可点，但仍被读屏认出是禁用态。 */}
+            <Switch
+              checked={injectLayers.includes(memLayer)}
+              disabled={memLoading}
+              onChange={(v) => void toggleInjectLayer(memLayer, v)}
+              label={<span className="text-11 text-slate-600">每轮注入</span>}
+            />
           </div>
         )}
         {/* 自动提取的节奏：**一个**控件同时管"要不要自动跑"和"多久跑一次"（0 = 只留手动）。

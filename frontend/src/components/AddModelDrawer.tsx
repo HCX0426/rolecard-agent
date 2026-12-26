@@ -18,7 +18,7 @@ import {
   type ProbeOutcome,
   type ProviderGroup,
 } from "../api";
-import { Button, Modal } from "./ui";
+import { Button, Modal, Switch } from "./ui";
 import { describeError, failureStatus, savedButNotLive } from "../lib/errors";
 
 /** 供应商来源：已配置的凭据组（沿用 key）或目录里的新供应商（要填 key）。 */
@@ -369,22 +369,30 @@ export function AddModelDrawer({
           <p className="mt-1 text-11 leading-relaxed text-slate-400">
             不测也能加入 —— 徽章会显示 <b>?</b>（没测过），之后在卡片上随时补测。
           </p>
-          <label className="mt-2 flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
+          {/* 两个独立的能力位都是布尔开关（各自有/无），用 Switch（role="switch"）。
+              文案里有 <b> 强调，所以 label 收 ReactNode —— 换成字符串会把强调丢掉。 */}
+          <div className="mt-2">
+            <Switch
               checked={wantTools}
-              onChange={(e) => setWantTools(e.target.checked)}
+              onChange={setWantTools}
+              label={
+                <span className="text-xs">
+                  测工具调用（向该端点发 <b>1 次</b>请求，云端算配额）
+                </span>
+              }
             />
-            测工具调用（向该端点发 <b>1 次</b>请求，云端算配额）
-          </label>
-          <label className="mt-1.5 flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
+          </div>
+          <div className="mt-1.5">
+            <Switch
               checked={wantVision}
-              onChange={(e) => setWantVision(e.target.checked)}
+              onChange={setWantVision}
+              label={
+                <span className="text-xs">
+                  测视觉（<b>会把一张 16×16 测试图发给该供应商</b>；本地 Ollama 免费且不出机）
+                </span>
+              }
             />
-            测视觉（<b>会把一张 16×16 测试图发给该供应商</b>；本地 Ollama 免费且不出机）
-          </label>
+          </div>
           {(wantTools || wantVision) && (
             <Button
               size="sm"

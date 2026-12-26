@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, EllipsisText, LoadState, Modal, Notice, PageHeader, Tag } from "../components/ui";
+import { Button, EllipsisText, LoadState, Modal, Notice, PageHeader, Switch, Tag } from "../components/ui";
 import TimelineDrawer from "../components/TimelineDrawer";
 import { WorkspacePanel } from "../components/WorkspacePanel";
 import { ReachoutMasterCard } from "../components/ReachoutMasterCard";
@@ -602,51 +602,59 @@ export default function RolesPage({
                 </span>
               </label>
             </div>
-            <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs">
-              <input
-                type="checkbox"
+            {/* 这五处都是**布尔开关**（总闸 + 四个分支，后者跟着总闸变灰），用 Switch
+                （role="switch"）。不换的是同一页上方那份工具白名单：那是"从一组里挑几个"
+                的选择，复选框才是对的语义。 */}
+            <div className="mt-3">
+              <Switch
                 checked={form.reachout_enabled}
-                onChange={(e) => setForm({ ...form, reachout_enabled: e.target.checked })}
+                onChange={(v) => setForm({ ...form, reachout_enabled: v })}
+                label={
+                  <span className="text-xs text-slate-600">
+                    角色会主动找你（需全局「主动开口」总闸开着）
+                  </span>
+                }
               />
-              <span className="text-slate-600">角色会主动找你（需全局「主动开口」总闸开着）</span>
-            </label>
+            </div>
             <div className="mt-2 ml-5 flex flex-col gap-1.5 text-xs">
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={form.affinity_enabled}
-                  disabled={!form.reachout_enabled}
-                  onChange={(e) => setForm({ ...form, affinity_enabled: e.target.checked })}
-                />
-                <span className="text-slate-600">关系驱动·关系数值：聊得够近就主动找你（关掉它下面几档才轮得到）</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={form.recall_enabled}
-                  disabled={!form.reachout_enabled}
-                  onChange={(e) => setForm({ ...form, recall_enabled: e.target.checked })}
-                />
-                <span className="text-slate-600">关系驱动·回忆：记得的事会主动提起（按角色记忆隔离，一天最多一次）</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={form.time_pattern_enabled}
-                  disabled={!form.reachout_enabled}
-                  onChange={(e) => setForm({ ...form, time_pattern_enabled: e.target.checked })}
-                />
-                <span className="text-slate-600">关系驱动·时段规律：按你常互动的时段主动找你</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={form.file_watch_enabled}
-                  disabled={!form.reachout_enabled}
-                  onChange={(e) => setForm({ ...form, file_watch_enabled: e.target.checked })}
-                />
-                <span className="text-slate-600">文件事件：任务目录有变化时主动说（需全局「文件事件触发」开着）</span>
-              </label>
+              <Switch
+                checked={form.affinity_enabled}
+                disabled={!form.reachout_enabled}
+                onChange={(v) => setForm({ ...form, affinity_enabled: v })}
+                label={
+                  <span className="text-slate-600">
+                    关系驱动·关系数值：聊得够近就主动找你（关掉它下面几档才轮得到）
+                  </span>
+                }
+              />
+              <Switch
+                checked={form.recall_enabled}
+                disabled={!form.reachout_enabled}
+                onChange={(v) => setForm({ ...form, recall_enabled: v })}
+                label={
+                  <span className="text-slate-600">
+                    关系驱动·回忆：记得的事会主动提起（按角色记忆隔离，一天最多一次）
+                  </span>
+                }
+              />
+              <Switch
+                checked={form.time_pattern_enabled}
+                disabled={!form.reachout_enabled}
+                onChange={(v) => setForm({ ...form, time_pattern_enabled: v })}
+                label={
+                  <span className="text-slate-600">关系驱动·时段规律：按你常互动的时段主动找你</span>
+                }
+              />
+              <Switch
+                checked={form.file_watch_enabled}
+                disabled={!form.reachout_enabled}
+                onChange={(v) => setForm({ ...form, file_watch_enabled: v })}
+                label={
+                  <span className="text-slate-600">
+                    文件事件：任务目录有变化时主动说（需全局「文件事件触发」开着）
+                  </span>
+                }
+              />
               {/* 固定时刻问候（2026-10-24，2a）：每天这一时刻主动开口一次，当日只发一次；
                   仍要过静默闸 —— 基线间隔没到就照旧被压，排好的问候不越过"别太吵"纪律。 */}
               <label className="flex items-center gap-2">

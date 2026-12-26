@@ -4,7 +4,7 @@
 // 对齐主流 AI-IDE 的 MCP 界面惯例：每 server 一行 + 交通灯状态 + 可展开看工具 + 表单/粘贴 JSON
 // 两种接入。安全红线：这是 operator 动作，绝不暴露成 LLM 自助安装；URL 过 SSRF 边界（后端校验）；
 // headers 只写不回读（后端掩码，编辑留空=保留）。
-import { Button, Notice } from "../components/ui";
+import { Button, Notice, Switch } from "../components/ui";
 import { useCallback, useEffect, useState } from "react";
 import {
   api,
@@ -403,10 +403,13 @@ export function ExtensionPanel() {
                   </button>
                 </div>
               ))}
-              <label className="flex items-center gap-2 text-xs text-slate-600">
-                <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
-                接入后启用
-              </label>
+              {/* 布尔开关用 Switch（role="switch"）：插件启停是一个状态的立即生效，
+                  不是"从一组里挑几个"。文案走 label，点文字照样切（与旧 <label> 同行为）。 */}
+              <Switch
+                checked={form.enabled}
+                onChange={(v) => setForm({ ...form, enabled: v })}
+                label={<span className="text-xs text-slate-600">接入后启用</span>}
+              />
               <div className="flex gap-2">
                 <Button variant="primary" disabled={busy === "form" || !form.url.trim() || (!editingId && !form.id.trim())} onClick={submit}
                   className="rounded px-3 py-1 text-xs hover:bg-blue-700 disabled:opacity-50">
