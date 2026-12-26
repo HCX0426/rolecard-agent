@@ -2,6 +2,8 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -36,17 +38,37 @@ const ToastContext = createContext<ToastApi | null>(null);
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  // 每条 toast 的自动消失定时器：卸载时统一清掉。
+  // 不清的话，Provider 卸载（路由切换 / 测试销毁 DOM）后定时器仍会回调 setToasts ——
+  // 那时 `window` 可能已经不存在，抛出的是一句 `window is not defined` 的未捕获异常，
+  // 而它来自一个早已消失的组件，读日志的人只会看到测试变红却找不到被测逻辑的问题。
+  const timers = useRef(new Map<number, number>());
+
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      for (const handle of pending.values()) window.clearTimeout(handle);
+      pending.clear();
+    };
+  }, []);
 
   const push = useCallback((text: string, tone: Tone = "info") => {
     if (!text) return;
     const id = Date.now() + Math.random();
     setToasts((ts) => [...ts, { id, text, tone }]);
-    window.setTimeout(() => {
+    const handle = window.setTimeout(() => {
+      timers.current.delete(id);
       setToasts((ts) => ts.filter((t) => t.id !== id));
     }, LIFETIME_MS);
+    timers.current.set(id, handle);
   }, []);
 
   const dismiss = useCallback((id: number) => {
+    const handle = timers.current.get(id);
+    if (handle !== undefined) {
+      window.clearTimeout(handle);
+      timers.current.delete(id);
+    }
     setToasts((ts) => ts.filter((t) => t.id !== id));
   }, []);
 

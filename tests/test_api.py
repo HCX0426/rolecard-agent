@@ -162,6 +162,41 @@ def test_enhance_prompt_rejects_empty(client: TestClient) -> None:
     assert "没有可增强" in res.json()["detail"]
 
 
+def _stub_model(client: TestClient, behaviour: Any) -> None:
+    """把默认对话模型换成桩（`invoke` 交给 `behaviour`），测失败路径不碰真模型。"""
+    client.app.state.ctx.app_state["default_model"] = type(
+        "StubModel", (), {"invoke": staticmethod(behaviour)}
+    )()
+
+
+def test_enhance_prompt_reports_model_failure_and_empty_reply(client: TestClient) -> None:
+    """增强提示词的两条失败路径都必须是可读的 502，而不是 500 栈。
+
+    这两格是用户在输入区点「增强」时**真会撞上**的：模型调用炸了（断网 / 后端没配 key）
+    与模型回了空内容（小模型偶尔整段省略）。它们从前只活在同一条"成功路径需真模型、
+    见 smoke"的注释里，没有用例 —— 于是一旦有人把 502 改成 500，门禁看不见。
+    """
+
+    def boom(_prompt: str) -> object:
+        raise RuntimeError("backend unreachable")
+
+    _stub_model(client, boom)
+    failed = client.post("/api/prompt/enhance", json={"text": "帮我写个周报"})
+    assert failed.status_code == 502, failed.text
+    assert "模型调用错误" in failed.json()["detail"]
+    assert "RuntimeError" in failed.json()["detail"], "失败原因要说清类型，别只给一句'增强失败'"
+
+    _stub_model(client, lambda _prompt: "   ")
+    empty = client.post("/api/prompt/enhance", json={"text": "帮我写个周报"})
+    assert empty.status_code == 502, empty.text
+    assert "没有返回内容" in empty.json()["detail"]
+
+    _stub_model(client, lambda _prompt: [{"type": "text", "text": "  写成三段。 "}])
+    ok = client.post("/api/prompt/enhance", json={"text": "写个周报"})
+    assert ok.status_code == 200, ok.text
+    assert ok.json() == {"text": "写成三段。"}, "分块回复要取纯文本并去空白，不许贴 repr"
+
+
 def test_patch_model_context_404_and_400(client: TestClient) -> None:
     """num_ctx 单列端点：未知后端 404；过小 400（校验在 rebuild 之前，测试不触真实模型）。"""
     res = client.patch("/api/settings/models/ghost/context", json={"num_ctx": 8192})

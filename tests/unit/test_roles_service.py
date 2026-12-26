@@ -274,3 +274,23 @@ def test_pet_pack_rejects_path_shaped_names(roles: RoleCardService, bad: str) ->
     """包名不许变成一条路径 —— 素材扫描那一边也各校验一次（两处都要，少一处另一边就是装饰）。"""
     with pytest.raises(ValueError):
         _new("analyst", pet_pack=bad)
+
+
+def test_role_card_field_checks_reject_bad_shapes() -> None:
+    """角色卡那几个带形状校验的字段：坏值必须当场拒绝，而不是存进去以后再炸。
+
+    这几条是**用户手打**的输入（资料页那几格），校验在模型层：
+      * `workspace_dir` 只收绝对路径 —— 相对路径按启动目录解析，"这个角色能用哪个目录"
+        会取决于它从哪儿起来，那不是授权边界是巧合（见 `_check_workspace_dir`）；
+      * `accent` 只收 hex（界面给的是取色器，粘贴错值要当场说清）；
+      * `greeting_at` 只收 `HH:MM`。
+    """
+    with pytest.raises(ValueError, match="绝对路径"):
+        _new("analyst", workspace_dir="relative/dir")
+    with pytest.raises(ValueError, match="hex"):
+        _new("analyst", accent="blue")
+    with pytest.raises(ValueError, match="HH:MM"):
+        _new("analyst", greeting_at="9点")
+    # 合法的归一：hex 存小写；空白工作区与空串同义（跟随全局），不报错。
+    assert _new("analyst", accent="#4F6BED").accent == "#4f6bed"
+    assert _new("analyst", workspace_dir="   ").workspace_dir is None

@@ -8,6 +8,7 @@ dev 根那批旧上传的元数据连 `source_name` 键都没有（展示名要�
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -126,6 +127,57 @@ def test_seed_is_a_noop_on_fully_projected_state(tmp_path: Path, conn) -> None:
 
     assert heal_knowledge_sources(kb, conn) == 0
     assert store.names("notes") == ["报告.pdf"]
+
+
+def test_source_pairs_returns_empty_when_ledger_unreadable(tmp_path: Path) -> None:
+    """账本读不到 ⇒ 回空清单，**不猜、不报错**（同 `collection_counts` / `collection_bytes`）。
+
+    为什么这条要单独钉：回填在开机路径上，任何一次"读不到就抛"都会让应用起不来 ——
+    而读不到有三种真实形状（库还没建 / 文件不是 sqlite / 表形状不是我们认识的那版）。
+    三种都必须落到"这趟没量到"，因为调用方（`heal_knowledge_sources`）把空清单当
+    "没事可做"，下次开机再试；抛异常则把"暂时读不到"变成"永久起不来"。
+    """
+    # ① 库还没建：目录在、`chroma.sqlite3` 不在。
+    empty_dir = tmp_path / "no-catalog"
+    empty_dir.mkdir()
+    assert KnowledgeBase(empty_dir, HashEmbedder()).source_pairs("notes") == []
+
+    # ② 文件在但不是 sqlite：`connect` 成功、第一条语句就炸（`file is not a database`）。
+    corrupt = tmp_path / "corrupt"
+    corrupt.mkdir()
+    (corrupt / "chroma.sqlite3").write_text("this is not a database", encoding="utf-8")
+    assert KnowledgeBase(corrupt, HashEmbedder()).source_pairs("notes") == []
+
+    # ③ 是 sqlite、但表形状不是我们认识的那版（缺 embeddings / embedding_metadata）。
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    con = sqlite3.connect(legacy / "chroma.sqlite3")
+    con.execute("CREATE TABLE collections (id TEXT PRIMARY KEY, name TEXT)")
+    con.commit()
+    con.close()
+    assert KnowledgeBase(legacy, HashEmbedder()).source_pairs("notes") == []
+
+
+def test_source_pairs_swallows_connect_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`sqlite3.connect` 本身失败也回空清单 —— 这条回退不是"顺带"，是契约的一半。
+
+    真实触发面（文件被别的进程独占、ACL 拒绝、只读挂载）在 CI 里**没法稳定造**，
+    所以这里注入一次 `OperationalError` 把契约钉住：连接阶段失败与查询阶段失败
+    必须给出同一个答案（空清单），调用方不必为"失败发生在哪一步"写两套处理。
+    """
+    path = tmp_path / "chroma"
+    path.mkdir()
+    (path / "chroma.sqlite3").write_bytes(b"")  # 文件在（先过 is_file），但连接被注入失败
+    kb = KnowledgeBase(path, HashEmbedder())
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise sqlite3.OperationalError("unable to open database file")
+
+    monkeypatch.setattr(sqlite3, "connect", boom)
+    assert kb.source_pairs("notes") == []
+    assert kb._chroma_client is None
 
 
 def test_keys_by_name_resolves_identity_for_delete(conn) -> None:
