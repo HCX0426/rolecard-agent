@@ -8,11 +8,14 @@
  *
  *  2026-11-07：出厂不再带任何代码侧的域，采样器于是采不到"带字段的域行"样本，
  *  生成的 `DomainsViewItem` 退化成 `additionalProperties: true`（一个空对象）。
- *  这里按 `/api/domains` 的**运行时真相**手写两格 —— 后端 `list_domains` 恒给这两个键，
- *  与采样期有没有域无关。 */
+ *  这里从生成契约借 `McpServersViewServersItem` 的同名字段并只 Pick 两格 —— 后端
+ *  `list_domains` 恒给 `id` + `display_name`，与采样期有没有域无关；消费端只读这两键。 */
 import type { components } from "./schema.gen";
 
-export type DomainInfo = components["schemas"]["McpServersViewServersItem"];
+export type DomainInfo = Pick<
+  components["schemas"]["McpServersViewServersItem"],
+  "id" | "display_name"
+>;
 
 /** 工具目录里的一行（内核与域两类共用这个形状：name + description + 可选 domain）。
  *
