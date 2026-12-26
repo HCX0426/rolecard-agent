@@ -1,4 +1,4 @@
-import{r as i,a as k,j as y}from"./index-5kgwbulO.js";const _="已停止生成：以上是这一轮已经完成的部分。",T="这一轮还没生成完 —— 先按「停止」或等它说完",$=e=>`${T}再${e}`,j=e=>`注意：这一轮实际由云端「${e}」作答（你选的本地模型当时不可用，回退链静默降了级）。对话内容离开了这台机器。`;function w(e){const r=[];let s=e;for(;;){const n=s.indexOf(`
+import{r as i,a as k,j as y}from"./index-dX1AKaKc.js";const _="已停止生成：以上是这一轮已经完成的部分。",T="这一轮还没生成完 —— 先按「停止」或等它说完",$=e=>`${T}再${e}`,j=e=>`注意：这一轮实际由云端「${e}」作答（你选的本地模型当时不可用，回退链静默降了级）。对话内容离开了这台机器。`;function w(e){const r=[];let s=e;for(;;){const n=s.indexOf(`
 
 `),t=s.indexOf(`\r
 \r
