@@ -86,8 +86,11 @@ export function ReachoutMasterCard() {
         <span className="text-11 text-slate-400">读取中…</span>
       ) : reachoutOn === null ? (
         // 读失败（原因由下面那行 `err` 说）：不给一个点了没反应的死开关，直接给重试。
+        // 可访问名要带上重试的对象：角色卡页同时还有「读角色」失败时那条整页重试，
+        // 两个都只叫「重试」时读屏与用例都分不清点的是哪一个（2026-12-27 门禁实测抓到）。
         <button
           onClick={() => void load()}
+          aria-label="重试读取主动开口设置"
           className="rounded-full bg-slate-200 px-3 py-1 text-xs font-medium text-slate-500 hover:bg-slate-300"
         >
           重试

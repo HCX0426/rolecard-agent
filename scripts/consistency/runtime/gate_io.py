@@ -479,6 +479,67 @@ def check_gate_step_lists_aligned() -> None:
         fails.append(f"gate step lists drift: {offenders}")
 
 
+#: 全量档（`--full`）的整趟墙钟预算，分钟。**用户口径（2026-12-27）**：全量门禁只在大重构
+#: 与发新版本时跑，且「一般不超过 5 分钟才对」。它是写死的常量而不是清单里可调的旋钮 ——
+#: 旋钮一可调，下一个人就会为了让某一趟变绿把它改成 20，而用户的耐心没有变。
+#: 发布档（`scripts/gate_release.py`）不在这一条里：它本来就是分钟级以上的那一档。
+FULL_TIER_BUDGET_MINUTES = 5
+
+
+def check_gate_full_commands_carry_budget() -> None:
+    """文档里教人跑 `--full` 的每一行命令，都必须自带整趟墙钟预算。
+
+    来历（2026-12-27）：三档分完之后，`--full` 的 69.2s 只是**当时的读数**，没有任何东西
+    拦着它变慢 —— 加一步"顺带再跑一遍覆盖率"、或把真机冒烟从 `release` 改回普通步，整趟
+    就悄悄越过用户那条「一般不超过 5 分钟」，而下一趟仍会打印"全绿"。runner 本身早就有
+    `--deadline-minutes`（到点打现场后退出 3），缺的只是**别处把它漏掉**：漏掉的那一行
+    命令没有任何上限，跑多久都叫"通过"。
+
+    为什么钉文档而不是钉清单的 `timeout`：`timeout` 是**单步上限**，不是耗时。本仓
+    `pytest` 那步的 `timeout` 是 360s 而实际 33s —— 拿它当"这步很贵"的判据会误伤一堆
+    正常步（实测第一次就是这么红错的）。命令是唯一的**入口**，钉住入口就钉住了整趟。
+
+    发布档命令（含 `gate_release.py`）不在射程内：它自己有 `--budget-minutes`（默认 25
+    分钟），且它本来就该跑十几分钟。
+    """
+    # 射程只算**可复制执行的命令行**，不算散文里提一嘴的 `gate.py --full`：
+    # 判据要拦的是"照着这行敲下去"的那条，散文提到 `--full` 没有可执行面。
+    pat = re.compile(r"gate\.py[^\n`]*--full")
+    command_hint = re.compile(r"\bpython\b|\.venv")
+    budget = f"--deadline-minutes {FULL_TIER_BUDGET_MINUTES}"
+    offenders: list[str] = []
+    scanned = 0
+    # 扫描面 = 仓根的几份入口文档 + docs/（递归）。dev-skills/ 不在射程内：它是独立的
+    # 通用层仓，它自己的 SKILL.md 讲通用口径，预算常量属于本仓。
+    entry = {"AGENTS.md", "CONTRIBUTING.md", "README.md"}
+    for path in iter_files(".md"):
+        rel = path.relative_to(ROOT)
+        if rel.parts[0] != "docs" and rel.as_posix() not in entry:
+            continue
+        for lineno, line in enumerate(read_text(path, errors="replace").splitlines(), 1):
+            if not pat.search(line) or not command_hint.search(line):
+                continue
+            scanned += 1
+            if budget in line:
+                continue
+            offenders.append(f"{path.relative_to(ROOT)}:{lineno} 教人跑 --full 却没带 `{budget}`")
+    if scanned == 0:
+        offenders.append(
+            "扫到的 --full 命令为 0 条 —— 空集会把这条算成全绿，先查扫描面"
+            "（本仓 docs/开发流程.md 的档位表里有一行）"
+        )
+
+    out(
+        "gate full commands carry budget",
+        not offenders,
+        "; ".join(offenders[:5])
+        if offenders
+        else f"{scanned} 行 --full 命令全带 {budget}（到点退出 3，不假装通过）",
+    )
+    if offenders:
+        fails.append(f"gate full commands without budget: {offenders}")
+
+
 #: 刻意**只走审批门、不进出厂白名单**的工具（`R102-37` 的拍板，2026-10-12）。
 #:
 #: `run_command` 的"批准语义"不属于开箱即用的对话轮：出厂角色白名单一律不含它，

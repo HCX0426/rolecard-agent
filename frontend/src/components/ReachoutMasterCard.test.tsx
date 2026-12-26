@@ -124,7 +124,7 @@ describe("主动开口总闸条（2026-10-30 从记忆页签搬来角色卡页�
     render(<ReachoutMasterCard />);
     expect(await screen.findByText(/读取主动开口设置失败：.*读运行环境炸了/)).toBeTruthy();
     // 死开关不再存在：此时呈现的是可点的重试，而不是点了没反应的「…」
-    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    fireEvent.click(screen.getByRole("button", { name: "重试读取主动开口设置" }));
     expect(await screen.findByRole("button", { name: "总闸已开启" })).toBeTruthy();
     expect(screen.queryByText(/读取主动开口设置失败/)).toBeNull();
   });

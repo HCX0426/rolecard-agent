@@ -106,6 +106,8 @@ CHECKS = (
     checks_runtime.check_updater_beta_retired,
     # 门禁步骤清单的自洽（迁移前是 gate.py 那三份名单，漏登记过一次才立的尺子）
     checks_runtime.check_gate_step_lists_aligned,
+    # 全量档要跑得进 5 分钟：文档里教人跑 --full 的命令必须自带整趟墙钟预算
+    checks_runtime.check_gate_full_commands_carry_budget,
     checks_runtime.check_local_service_port_single_source,
     checks_storage.check_dangling_write_txns,
     checks_storage.check_shape_migration_ddl,
