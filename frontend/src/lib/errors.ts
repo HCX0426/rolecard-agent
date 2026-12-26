@@ -30,3 +30,18 @@ export function describeError(e: unknown, fallback = "操作失败"): string {
   if (e instanceof Error && e.message.trim()) return e.message;
   return fallback;
 }
+
+/**
+ * 失败提示的**同形收口**：`"<动作>失败：<原因>"`。
+ *
+ * 为什么单独一个函数（2026-12-27）：这句话在 ChatPage 里手抄了十几遍
+ * （`setStatus(\`加载历史失败：${describeError(e)}\`, "warn")`），而每一处都要同时记住
+ * 三件事 —— 前缀怎么拼、原因走 `describeError`、语气是 `warn` 不是 `error`。少记一件就是
+ * 一条"红色报错却只是删不掉"的提示。调用点因此只剩
+ * `setStatus(failureStatus("加载历史"), "warn")`。
+ *
+ * `tail` 是少数几处要在原因后面补一句的情况（例如"（先用兜底开场白）"）。
+ */
+export function failureStatus(prefix: string, e: unknown, tail = ""): string {
+  return `${prefix}失败：${describeError(e)}${tail}`;
+}

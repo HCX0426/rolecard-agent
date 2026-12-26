@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "../api";
-import { describeError } from "./errors";
+import { describeError, failureStatus } from "./errors";
 
 describe("describeError 的分档", () => {
   it("status=0 且 kind=network：底层英文不透传，给一句可行动的话", () => {
@@ -42,5 +42,15 @@ describe("describeError 的分档", () => {
     expect(describeError(new Error("JSON 解析失败"))).toBe("JSON 解析失败");
     expect(describeError(new Error(""), "炸了")).toBe("炸了");
     expect(describeError(undefined, "炸了")).toBe("炸了");
+  });
+
+  it("failureStatus：动作名 + 失败 + 原因，一处拼好（ChatPage 十几处同形）", () => {
+    // 手抄那十几遍时，每处都要同时记住前缀怎么拼、原因走 describeError、语气是 warn。
+    expect(failureStatus("加载历史", new ApiError(404, "找不到这份角色卡"))).toBe(
+      "加载历史失败：找不到这份角色卡",
+    );
+    expect(failureStatus("角色列表加载", new Error("boom"), "（先用兜底开场白）")).toBe(
+      "角色列表加载失败：boom（先用兜底开场白）",
+    );
   });
 });

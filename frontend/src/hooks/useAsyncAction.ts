@@ -31,7 +31,6 @@ export function useAsyncAction(outlet?: AsyncOutlet) {
         return true;
       } catch (e) {
         // 两种出口按同一个文案喂：toast 出口多带一个语气，局部状态出口只吃文本。
-        // 两种出口按同一个文案喂：toast 出口多带一个语气，局部状态出口只吃文本。
         outlet?.(describeError(e), "warn");
         return false;
       } finally {

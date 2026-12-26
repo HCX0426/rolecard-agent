@@ -45,7 +45,7 @@ import ThinkingPanel from "../components/chat/ThinkingPanel";
 // Markdown 渲染栈经 components/MarkdownLazy 懒加载（审计 #3）：栈本体约占本 chunk
 // 一半，只在第一条助手消息出现时才拉；这个页面不得再静态 import ../Markdown。
 import { MarkdownLazy } from "../components/MarkdownLazy";
-import { describeError } from '../lib/errors';
+import { failureStatus } from '../lib/errors';
 
 export default function ChatPage({
   deepThread = null,
@@ -196,7 +196,7 @@ export default function ChatPage({
   const currentRole = useMemo(() => sessionRole(sessions, sessionId), [sessions, sessionId]);
 
   useEffect(() => {
-    refreshSessions().catch((e) => setStatus(`加载对话失败：${describeError(e)}`, "warn"));
+    refreshSessions().catch((e) => setStatus(failureStatus("加载对话", e), "warn"));
   }, [refreshSessions, setStatus]);
 
   // 角色表：挂载读一次，之后**每次切回对话页**再读（App 把常驻页签的可见性 `active` 递进来）。
@@ -210,7 +210,7 @@ export default function ChatPage({
       .get<RoleCard[]>("/api/roles")
       .then(setRoles)
       // 失败要出声：静默的话"没角色"与"没读到"不可区分，用户只会觉得角色菜单坏了。
-      .catch((e) => setStatus(`角色列表加载失败：${describeError(e)}（先用兜底开场白）`, "warn"));
+      .catch((e) => setStatus(failureStatus("角色列表加载", e, "（先用兜底开场白）"), "warn"));
   }, [active, setStatus]);
 
   /* 对话默认（服务页第 1 位）若是**本地模型且不在线** → 常驻横幅（2026-10-31 用户：
@@ -313,7 +313,7 @@ export default function ChatPage({
       setCtxBudget(ctxInfo.budget ?? 0);
       setStatus("");
     } catch (e) {
-      setStatus(`加载历史失败：${describeError(e)}`, "warn");
+      setStatus(failureStatus("加载历史", e), "warn");
     }
   }
 
@@ -394,7 +394,7 @@ export default function ChatPage({
       await refreshSessions();
       return s.thread_id;
     } catch (e) {
-      setStatus(`临时话题创建失败：${describeError(e)}`, "warn");
+      setStatus(failureStatus("临时话题创建", e), "warn");
       return null;
     }
   }
@@ -431,7 +431,7 @@ export default function ChatPage({
       await refreshSessions();
       return ensured.thread_id;
     } catch (e) {
-      setStatus(`打开那条主动会话失败：${describeError(e)}`, "warn");
+      setStatus(failureStatus("打开那条主动会话", e), "warn");
       return null;
     }
   }
@@ -473,7 +473,7 @@ export default function ChatPage({
       if (sessionId === threadId) await selectSession(threadId);
       await refreshSessions();
     } catch (e) {
-      setStatus(`清空失败：${describeError(e)}`, "warn");
+      setStatus(failureStatus("清空", e), "warn");
     }
   }
 
@@ -522,7 +522,7 @@ export default function ChatPage({
       }
       await refreshSessions();
     } catch (e) {
-      setStatus(`删除失败：${describeError(e)}`, "warn");
+      setStatus(failureStatus("删除", e), "warn");
     }
   }
 
@@ -611,7 +611,7 @@ export default function ChatPage({
       const r = await api.enhancePrompt(draft);
       setInput(r.text);
     } catch (e) {
-      setStatus(`增强提示词失败：${describeError(e)}`, "warn");
+      setStatus(failureStatus("增强提示词", e), "warn");
     } finally {
       setEnhancing(false);
     }
@@ -632,7 +632,7 @@ export default function ChatPage({
       const { text, tone } = describeDistill(report, roleLabel);
       setStatus(text, tone);
     } catch (e) {
-      setStatus(`提取失败：${describeError(e)}`, "warn");
+      setStatus(failureStatus("提取", e), "warn");
     } finally {
       setDistilling(false);
     }
@@ -784,7 +784,7 @@ export default function ChatPage({
       setStatus(`已删除所选对话`, "ok");
       await reloadMessages(sessionId);
     } catch (e) {
-      setStatus(`删除失败：${describeError(e)}`, "warn");
+      setStatus(failureStatus("删除", e), "warn");
     }
   }
 
@@ -802,7 +802,7 @@ export default function ChatPage({
       await refreshSessions();
       return true;
     } catch (e) {
-      setStatus(`切换模型失败：${describeError(e)}`, "warn");
+      setStatus(failureStatus("切换模型", e), "warn");
       return false;
     }
   }
@@ -831,7 +831,7 @@ export default function ChatPage({
       setStatus("已重命名", "ok");
       await refreshSessions();
     } catch (e) {
-      setStatus(`重命名失败：${describeError(e)}`, "warn");
+      setStatus(failureStatus("重命名", e), "warn");
     }
   }
 
