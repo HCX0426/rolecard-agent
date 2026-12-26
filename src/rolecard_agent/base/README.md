@@ -7,6 +7,8 @@
 - 路径与数据根：`paths.py`（`repo_root`、`bundle_root`、`user_data_root`、`data_paths`、`path_from_config`、`bundled_ocr_worker`）。
 - 观测：`observability.py`（`Tracer` 协议、`TraceEvent`、`LocalTracer`、`NullTracer`、`make_tracer`、`logline`、`redact`、`timer`）。
 - 文本：`text.py:26` 的 `text_of(message) -> str`；`markers.py` 的 `UNVERIFIED_MARKER` / `AI_TEXT_MARKER`。
+- 时间：`timestamps.py` 的 `parse_sqlite_utc(raw) -> datetime | None` 与 `SQLITE_UTC_FORMAT`
+  —— sqlite `CURRENT_TIMESTAMP` 列的**唯一**解析口径（空值给 `None`，畸形串抛 `ValueError`）。
 - 身份：`identity.py:120` 的 `resolve_identity(conn, actor_id, *, fallback)`。
 - 身份常量：`app_identity.py` 的 `APP_NAME`——**全仓唯一零 import 模块**，什么都不许 import。
 
@@ -31,6 +33,7 @@
 `outbound.py`（`get`、`post`）与 `error_signatures.py`：
 
 - `text.text_of(message: Any) -> str`
+- `timestamps.parse_sqlite_utc(raw: object) -> datetime | None`、`timestamps.SQLITE_UTC_FORMAT`
 - `paths.is_frozen() -> bool`、`paths.repo_root() -> Path`、`paths.bundle_root() -> Path`、`paths.user_data_root() -> Path`、`paths.data_paths() -> dict[str, Path]`、`paths.path_from_config(value) -> Path`、`paths.bundled_ocr_worker()`
 - `observability.Tracer`（协议，方法 `emit(event: TraceEvent) -> None`，实现方**永不抛异常**）、`observability.make_tracer(settings) -> Tracer`
 - `error_signatures.record(exc) -> str`、`error_signatures.recent_signatures() -> dict[str, float]`

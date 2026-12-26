@@ -221,6 +221,65 @@ def test_count_similar_only_counts_and_touches_nothing(conn: SqlConnection) -> N
     assert mem.list_items(conn, user_id=ME, bucket="elysia", include_invalidated=True) == before
 
 
+# -- `nothing_new`：手动按钮按下却没东西可抽时的**唯一**报告形状（审计 P1） ----------
+# 它被 `api/routers/sessions/_turn.py` 用在"pending 为空"那一臂，但从未被直接调用过 ——
+# 也就是说"按了按钮什么都没发生"这条最容易被忽略的路径，判据一直没被量过。
+
+
+def test_nothing_new_reports_zero_counts_and_says_so(conn: SqlConnection) -> None:
+    """正常臂：一条都没新增，报告里的每个计数都是 0，detail 是给用户看的那句话。
+
+    形状归本模块管（宿主不该自己拼一份）：`_report` 的每个键都在，否则前端读
+    `report["added"]` 会 KeyError —— 而这条路径上"没有新内容"本来就是最常见的结果。
+    """
+    mem.add_item(conn, user_id=ME, bucket="elysia", text="用户住在上海")
+
+    report = distill.nothing_new(conn, user_id=ME, bucket="elysia")
+
+    assert report["added"] == 0
+    assert report["updated"] == 0
+    assert report["merged"] == 0
+    assert report["invalidated"] == 0
+    assert report["tokens"] is None, "没调模型就不许编一个成本数字"
+    assert "没有新内容" in str(report["detail"])
+    assert report["similar"] == 0
+
+
+def test_nothing_new_still_counts_similar_pairs(conn: SqlConnection) -> None:
+    """**判据存在的理由**：按钮按下去一条都没加时，界面要说得出"库里有几对看着像同一件事"。
+
+    那才是用户下一步（点「整理记忆」）的依据 —— 所以这条路径**必须**照样算 `similar`，
+    不能因为"什么都没新增"就整份报告给零。两个数字（added=0 / similar>0）同时成立
+    正是这个函数唯一有信息量的形态。
+    """
+    mem.add_item(conn, user_id=ME, bucket="elysia", text="用户喜欢断舍离，清理衣物上瘾")
+    mem.add_item(conn, user_id=ME, bucket="elysia", text="用户喜欢断舍离，清理衣柜上瘾")
+
+    report = distill.nothing_new(conn, user_id=ME, bucket="elysia")
+
+    assert report["added"] == 0
+    assert report["similar"] == 2, "有重复提示时必须报出来，否则用户没有下一步可点"
+
+
+def test_nothing_new_is_read_only(conn: SqlConnection) -> None:
+    """它是**报告**，不是整理：一条都不许改（含失效标记）。"""
+    mem.add_item(conn, user_id=ME, bucket="elysia", text="用户住在上海")
+    mem.add_item(conn, user_id=ME, bucket="elysia", text="用户养了一只猫")
+    before = mem.list_items(conn, user_id=ME, bucket="elysia", include_invalidated=True)
+
+    distill.nothing_new(conn, user_id=ME, bucket="elysia")
+
+    assert mem.list_items(conn, user_id=ME, bucket="elysia", include_invalidated=True) == before
+
+
+def test_nothing_new_on_an_empty_bucket_does_not_raise(conn: SqlConnection) -> None:
+    """边界：桶里一条都没有（第一次点按钮的常见形态）—— 给零报告，不抛。"""
+    report = distill.nothing_new(conn, user_id=ME, bucket="never_used")
+
+    assert report["similar"] == 0 and report["added"] == 0
+    assert "没有新内容" in str(report["detail"])
+
+
 def test_extract_ignores_unparseable_lines_and_counts_them(conn: SqlConnection) -> None:
     out = distill.extract(
         conn,

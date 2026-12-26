@@ -11,6 +11,7 @@ from rolecard_agent.core.model_settings.rows import (
 from rolecard_agent.core.model_settings.rules import (
     _NAME_RE,
     BACKEND_USAGES,
+    MIN_NUM_CTX,
     ModelSettingsError,
     is_keyless_provider,
     normalize_provider,
@@ -74,7 +75,7 @@ class _SaveMixin(_WriteMixin):
                 raise ModelSettingsError(
                     f"模型 {name} 的用途 {usage!r} 不合法（chat/embedding/rerank/ocr）。"
                 )
-            # num_ctx（本地 Ollama 上下文窗口）：None 允许；给了必须是不小于 512 的整数
+            # num_ctx（本地 Ollama 上下文窗口）：None 允许；给了必须是不小于下限的整数
             # ——太小的窗口等于把历史截没，宁可大声拒绝。
             raw_ctx = item.get("num_ctx")
             num_ctx: int | None = None
@@ -85,8 +86,12 @@ class _SaveMixin(_WriteMixin):
                     raise ModelSettingsError(
                         f"模型 {name} 的 num_ctx 必须是整数（tokens）"
                     ) from exc
-                if num_ctx < 512:
-                    raise ModelSettingsError(f"模型 {name} 的 num_ctx 不得小于 512（tokens）")
+                # 下限与 `write.set_num_ctx` 共用 `rules.MIN_NUM_CTX`；文案各留各的 ——
+                # 这条服务"整表保存"入口，要说清是**哪个模型**的那一行错了。
+                if num_ctx < MIN_NUM_CTX:
+                    raise ModelSettingsError(
+                        f"模型 {name} 的 num_ctx 不得小于 {MIN_NUM_CTX}（tokens）"
+                    )
             raw_base = item.get("base_url")
             # 写入即归一：目录外的风格值（如历史 "openai"+硅基流动 URL）折叠成厂商 id。
             provider = normalize_provider(provider, str(raw_base) if raw_base else None)

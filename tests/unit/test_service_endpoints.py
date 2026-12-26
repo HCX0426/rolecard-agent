@@ -16,14 +16,55 @@ import pytest
 
 from rolecard_agent.core.model_settings import ModelSettingsService
 from rolecard_agent.core.models.services import (
+    SERVICE_CATEGORIES,
     ServiceCategoryNotFound,
     ServiceEndpointNotFound,
     ServiceEndpointService,
+    category,
 )
 from rolecard_agent.storage.db import bootstrap, connect
 
 # 引用行解析凭据时的那个主人（M2d）= 这台实例默认那份。
 OWNER = "local-user"
+
+
+# -- `category(key)`：类别键 → 目录项（审计 P1：零直接覆盖的判据，先补这条） ----------
+
+
+def test_category_returns_the_catalog_entry_by_key() -> None:
+    """正常臂：登记过的键拿回**目录里那一项本身**（同一对象，不是复制品）。
+
+    同一对象这件事是承重的：`SERVICE_CATEGORIES` 是前端下拉的单一事实面，
+    返回复制品的话，调用点改了返回值的字段不会回写目录，两处会各说一套。
+    """
+    for entry in SERVICE_CATEGORIES:
+        assert category(entry.key) is entry
+
+
+def test_category_raises_the_same_family_the_registry_maps_to_404() -> None:
+    """边界：没登记的键 → `ServiceCategoryNotFound`，文案点名是哪个键。
+
+    "点名"是 404 唯一有价值的信息（猜 id 不该得到别的答案，而指错键会让用户去改错地方）。
+    """
+    with pytest.raises(ServiceCategoryNotFound) as exc:
+        category("chat")
+    assert "chat" in str(exc.value)
+    assert "未知服务类别" in str(exc.value)
+
+
+def test_category_keys_are_exactly_the_catalog_keys() -> None:
+    """**判据存在的理由**：`category()` 的受理集合必须与 `SERVICE_CATEGORIES` 逐字相等。
+
+    从前 `_CATEGORY_KEYS` 是这份集合的第二份副本（集合推导），于是"目录加了第 4 类、
+    忘了同步某个判断"这种漂移在代码里看不出来。这条按目录现算一遍期望值 ——
+    加一类只改 `SERVICE_CATEGORIES` 一处，这里自动跟着变；若有人把某个键漏进目录外的
+    白名单，这条立刻红。
+    """
+    assert {c.key for c in SERVICE_CATEGORIES} == {category(c.key).key for c in SERVICE_CATEGORIES}
+    # 空串与大小写变体都不许被悄悄接受（键是小写字面量，不是"差不多就算"）
+    for bogus in ("", "OCR", "embeddings", " "):
+        with pytest.raises(ServiceCategoryNotFound):
+            category(bogus)
 
 
 @pytest.fixture

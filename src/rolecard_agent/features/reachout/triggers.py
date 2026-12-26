@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -19,6 +19,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from rolecard_agent.base.identity import resolve_instance_identity
 from rolecard_agent.base.observability import NullTracer, Tracer
 from rolecard_agent.base.text import text_of
+from rolecard_agent.base.timestamps import parse_sqlite_utc
 from rolecard_agent.config import Settings
 from rolecard_agent.core.agent.guard import check
 from rolecard_agent.core.agent.prompts import build_system_prompt
@@ -540,6 +541,10 @@ def trigger_recall(
 
 
 def _parse_reachout_ts(raw: object) -> datetime | None:
-    if not raw:
-        return None
-    return datetime.strptime(str(raw), "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    """`created_at` 列 → 带时区的 UTC 时刻（口径见 `base.timestamps`，那里是唯一实现）。
+
+    这个薄壳留着是因为它被本文件两处调用（`:444` / `:503`）：留着名字比在调用点
+    重复一遍 import 路径更省读者的搜索成本，但**逻辑一行不留** —— 从前它是一份与
+    `proactive_state._parse_ts` 逐字相同的副本（2026-12-27 审计 P2）。
+    """
+    return parse_sqlite_utc(raw)

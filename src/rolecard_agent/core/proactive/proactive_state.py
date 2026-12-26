@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from rolecard_agent.base.timestamps import SQLITE_UTC_FORMAT, parse_sqlite_utc
 from rolecard_agent.storage.db import SqlConnection
 
 # 关系数值到"想聊"阈值的默认；达到即性格·关系数值触发。
@@ -45,9 +46,13 @@ class ProactiveState:
 
 
 def _parse_ts(raw: object) -> datetime | None:
-    if not raw:
-        return None
-    return datetime.strptime(str(raw), "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    """库表时间列 → 带时区的 UTC 时刻（口径见 `base.timestamps`，那里是唯一实现）。
+
+    从前这里是一份与 `features/reachout/triggers._parse_reachout_ts` 逐字相同的副本
+    （2026-12-27 审计 P2）。留薄壳是因为本文件有三处调用（`_row_to_state`），
+    并且 `_fmt_ts` 是它的**写侧对偶**（同一列的格式化），两个名字并排读更清楚。
+    """
+    return parse_sqlite_utc(raw)
 
 
 def _fmt_ts(value: datetime) -> str:
@@ -57,7 +62,7 @@ def _fmt_ts(value: datetime) -> str:
     传进来一个本地时刻（`datetime.now()` 的常见形状）就会让这一列**静默偏移一个时区**
     —— 实测过：`recall_at` 因此跑到 8 小时之后，冷却把回忆档多关了一整天还不报错。
     """
-    return value.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    return value.astimezone(UTC).strftime(SQLITE_UTC_FORMAT)
 
 
 def _row_to_state(row: dict[str, Any]) -> ProactiveState:

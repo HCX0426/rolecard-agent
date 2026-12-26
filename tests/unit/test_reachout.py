@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from rolecard_agent.base.identity import DEFAULT_USER_ID
@@ -2372,6 +2373,58 @@ def test_submit_after_pool_close_returns_the_slot(conn) -> None:
         assert scheduler._queued == set(), f"submit 失败没撤账：{scheduler._queued}"
     finally:
         scheduler._gen_pool.shutdown(wait=True)
+
+
+# -- 时间列解析：两个调用点必须同一条判据（审计 P2，2026-12-27） ---------------------
+
+
+def test_the_two_timestamp_call_sites_agree_on_malformed_input() -> None:
+    """畸形串的行为**必须**一致 —— 这是"挪进 `base/`"存在的理由。
+
+    从前 `features/reachout/triggers._parse_reachout_ts` 与
+    `core/proactive/proactive_state._parse_ts` 是逐字相同的两条语句，分布在两个互不
+    相识的层里：下一轮只改一处完全可能（一边补 `.strip()`、另一边没补），同一个库列
+    就在两个调用点被解释成两种时刻。
+
+    断言"两边都抛 `ValueError`"而不是"两边都给 `None`"：`strptime` 的异常自带"输入
+    是什么形状"，吞成 `None` 会让调用点分不清"这一列是空的"与"这一列的值读不懂"。
+    需要降级的调用点（`core/watch/file_watch.py`、`core/memory/__init__.py`）自己
+    `except ValueError` —— 它们的降级策略本来就不同，所以策略留在调用点。
+    """
+    from rolecard_agent.core.proactive.proactive_state import _parse_ts
+    from rolecard_agent.features.reachout.triggers import _parse_reachout_ts
+
+    for raw in ("", None, 0):
+        assert _parse_ts(raw) is None
+        assert _parse_reachout_ts(raw) is None
+
+    for raw in ("2026-12-27 06:30:00", "2026-01-01 00:00:00"):
+        assert _parse_ts(raw) == _parse_reachout_ts(raw)
+        parsed = _parse_ts(raw)
+        assert parsed is not None and parsed.tzinfo is not None, "必须带时区，否则跨族比较静默算错"
+
+    for raw in ("not-a-time", "2026-12-27", "2026/12/27 06:30:00"):
+        with pytest.raises(ValueError):
+            _parse_ts(raw)
+        with pytest.raises(ValueError):
+            _parse_reachout_ts(raw)
+
+
+def test_parse_and_format_round_trip_through_one_format_constant() -> None:
+    """读侧与写侧引同一个 `SQLITE_UTC_FORMAT`：写进去再读回来必须是同一个时刻。
+
+    这条钉的是 `_fmt_ts` 那句注释记的实测事故：写侧传本地时刻、读侧按 UTC 解，
+    `recall_at` 静默偏移 8 小时、冷却把回忆档多关一整天还不报错。
+    """
+    from rolecard_agent.base.timestamps import parse_sqlite_utc
+    from rolecard_agent.core.proactive.proactive_state import _fmt_ts, _parse_ts
+
+    moment = datetime(2026, 12, 27, 6, 30, 0, tzinfo=UTC)
+    assert _fmt_ts(moment) == "2026-12-27 06:30:00"
+    assert _parse_ts(_fmt_ts(moment)) == moment
+    # 本地时刻先转 UTC：同一个物理时刻不该因为调用方用了 `datetime.now()` 而偏移
+    local = moment.astimezone()
+    assert parse_sqlite_utc(_fmt_ts(local)) == moment
 
 
 def test_generation_job_abandons_before_generating_when_stopped(conn) -> None:

@@ -8,6 +8,7 @@ from rolecard_agent.core.model_settings.migration import _dedupe, _group_id, end
 from rolecard_agent.core.model_settings.read import _ReadMixin
 from rolecard_agent.core.model_settings.rows import _OWNED_MODEL_ROWS, _opt_float
 from rolecard_agent.core.model_settings.rules import (
+    MIN_NUM_CTX,
     ModelNotFound,
     ModelSettingsError,
     client_style,
@@ -22,12 +23,14 @@ class _WriteMixin(_ReadMixin):
     def set_num_ctx(self, name: str, num_ctx: int | None, *, user_id: str) -> None:
         """只改一行的上下文窗口（对话菜单悬浮面板用）—— 名称不存在抛 KeyError（404）。
 
-        num_ctx 语义：None = 用引擎默认；给了必须 >= 512（太小的窗口等于把历史截没）。
+        num_ctx 语义：None = 用引擎默认；给了必须 >= `MIN_NUM_CTX`（太小的窗口等于把历史截没）。
         **别人的那一行也抛 KeyError**：按名改配置这条路上，"不是你的"与"不存在"是同一个回答
         （名字是可枚举的短串，回 403 等于告诉他"这行存在"）。
         """
-        if num_ctx is not None and num_ctx < 512:
-            raise ModelSettingsError("num_ctx 不得小于 512（tokens）")
+        # 下限与 `save.save` 共用 `rules.MIN_NUM_CTX`；文案各留各的 —— 这条服务"逐项改"
+        # 入口，调用方已经知道改的是哪一个模型，多拼一句模型名只是噪音。
+        if num_ctx is not None and num_ctx < MIN_NUM_CTX:
+            raise ModelSettingsError(f"num_ctx 不得小于 {MIN_NUM_CTX}（tokens）")
         cur = self._conn.execute(
             f"UPDATE model_backend SET num_ctx = ? WHERE name = ? AND {_OWNED_MODEL_ROWS}",
             (num_ctx, name, user_id),

@@ -43,7 +43,11 @@ from rolecard_agent.core.common.approvals import (
 )
 from rolecard_agent.core.common.thread_locks import ThreadBusy
 from rolecard_agent.core.domain.domain_data import DomainRecordNotFound
-from rolecard_agent.core.ingest.ingestion import IngestionNotFound
+from rolecard_agent.core.ingest.ingestion import (
+    IngestionBadStatus,
+    IngestionError,
+    IngestionNotFound,
+)
 from rolecard_agent.core.ingest.upload_service import UploadRejected, UploadUnreadable
 from rolecard_agent.core.model_settings import ModelSettingsError
 from rolecard_agent.core.model_settings.rules import ModelNotFound
@@ -130,6 +134,16 @@ _FAMILIES: tuple[tuple[type[Exception], int, str], ...] = (
     ),
     # —— 摄取与上传 ——
     (IngestionNotFound, 404, "摄取任务不存在"),
+    # 这两格**顺序承重**：Starlette 按 `type(exc).__mro__` 找 handler，先命中先赢
+    # （`starlette/_exception_handler._lookup_exception_handler`）。`IngestionBadStatus` 是
+    # `IngestionError` 的子类，泛族写在前面的话两格都会落到 400 —— 404 那格静默失效。
+    (
+        IngestionBadStatus,
+        400,
+        "状态值不合法，是调用方给错了字面量（不在 INGESTION_STATUSES 里，"
+        "或状态机不允许这一步）—— 不是服务端故障，重试同一份请求只会再错一次",
+    ),
+    (IngestionError, 400, "族里其余：摄取的入参不合法（读方给的信息不对）"),
     (UploadRejected, 400, "超限/空文件：什么都没登记，400 让用户改一改再传"),
     (UploadUnreadable, 500, "已登记但读不出来（台账已 failed）—— 要人来看，不是用户能修的"),
     # —— 会话外的"按 id 找不到"三族（2026-12-27，评审 BE-4 收口）——

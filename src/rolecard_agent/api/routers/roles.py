@@ -32,7 +32,6 @@ from rolecard_agent.features.card_import import (
     parse_sillytavern_card,
 )
 from rolecard_agent.roles.models import RoleCard, RoleCardCreate, RoleCardUpdate
-from rolecard_agent.roles.service import RoleNotFound
 
 router = APIRouter()
 
@@ -240,10 +239,13 @@ def export_role_card(
             status_code=400,
             detail="include_memory 只认 pinned_active（记忆出口只有这一档：置顶且未失效）。",
         )
-    try:
-        card = ctx.role_cards.get(role_id)
-    except RoleNotFound as exc:
-        raise HTTPException(status_code=404, detail=f"角色不存在：{role_id}") from exc
+    # 没有 try/except：`RoleNotFound` 已在 `api/errors.py` 的 `_FAMILIES` 里声明为 404，
+    # 再 catch 一遍就是第二份文案 —— 从前这里拼 "角色不存在：x"，而 `/api/session` 那条
+    # 同族路径给的是异常自带的 "role not found: x"（`test_error_contract.py` 钉的是后者）。
+    # 同一个"角色 id 查不到"在同一个 API 上有两种正文，本身就是注册表要消灭的东西。
+    # 删前量过：`role_cards.get` 是只读点查，这段里除了 raise 没有任何副作用
+    # （不写审计、不回滚、不改状态），所以整段删除，行为只有正文一处的差别。
+    card = ctx.role_cards.get(role_id)
     memory_items: list[dict[str, Any]] | None = None
     if include_memory == "pinned_active":
         memory_items = [

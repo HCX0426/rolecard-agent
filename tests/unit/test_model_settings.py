@@ -40,7 +40,7 @@ from rolecard_agent.core.model_settings import (
     unmanaged_backend_columns,
     validate_base_url,
 )
-from rolecard_agent.core.model_settings.rules import ModelNotFound
+from rolecard_agent.core.model_settings.rules import MIN_NUM_CTX, ModelNotFound, mask_key
 from rolecard_agent.core.storage.migrations import MIGRATION_PLAN, SHAPE_TABLES
 from rolecard_agent.storage.db import bootstrap, connect, reconcile_columns
 
@@ -597,6 +597,49 @@ def test_num_ctx_roundtrip_and_validation() -> None:
         svc.set_num_ctx("ghost", 4096, user_id=OWNER)
     with pytest.raises(ModelSettingsError, match="不得小于 512"):
         svc.set_num_ctx("a", 100, user_id=OWNER)
+
+
+def test_both_num_ctx_write_paths_read_the_same_floor_constant() -> None:
+    """两条写路径的阈值必须来自**同一个** `MIN_NUM_CTX` —— 改常量就该两边一起变。
+
+    为什么钉文案而不是只钉常量值：常量存在这件事代码里看得见，但"两处都**引用**它"
+    只有行为断言能证明。漏改一处的后果是一个入口能存进去、另一个入口存不进去的配置
+    （同一份库，两种事实面）。
+
+    文案**故意不合并**（各留各的措辞，见 `rules.MIN_NUM_CTX` 的注释）：整表保存那条
+    要说是哪个模型的行错了，逐项修改那条的调用方已经知道是哪一个。所以这里断言的是
+    "两条文案里都出现 `str(MIN_NUM_CTX)`"，而不是两条文案相等。
+    """
+    assert MIN_NUM_CTX == 512  # 出厂值：改这个数要连下面两条文案一起想
+    svc = ModelSettingsService(_conn())
+    svc.save(
+        default="a",
+        backends=[{"name": "a", "provider": "ollama", "model": "m", "usage": "chat"}],
+        user_id=OWNER,
+    )
+
+    with pytest.raises(ModelSettingsError) as save_err:
+        svc.save(
+            default="a",
+            backends=[
+                {
+                    "name": "a",
+                    "provider": "ollama",
+                    "model": "m",
+                    "num_ctx": MIN_NUM_CTX - 1,
+                }
+            ],
+            user_id=OWNER,
+        )
+    with pytest.raises(ModelSettingsError) as set_err:
+        svc.set_num_ctx("a", MIN_NUM_CTX - 1, user_id=OWNER)
+
+    # 恰好等于下限是**合法**的：阈值是 `<`，不是 `<=`
+    svc.set_num_ctx("a", MIN_NUM_CTX, user_id=OWNER)
+    assert svc.list_backends(user_id=OWNER)[0]["num_ctx"] == MIN_NUM_CTX
+
+    assert str(MIN_NUM_CTX) in str(save_err.value)
+    assert str(MIN_NUM_CTX) in str(set_err.value)
 
 
 def test_capability_flags_roundtrip_and_defaults() -> None:
@@ -1219,3 +1262,55 @@ def test_seed_from_env_writes_the_gateway_name_instead_of_a_null_key() -> None:
     assert group["key_masked"] and group["key_masked"].endswith("card")
     runtime = svc.effective_settings(Settings(), user_id=OWNER).backend("gw")
     assert runtime.api_key == "magpie-rolecard"
+
+
+# -- 凭据掩码：全仓唯一实现（审计 P0，2026-12-27） -----------------------------------
+
+
+def test_mask_key_short_keys_are_all_dots() -> None:
+    """≤8 字符**全打点**：`raw[:3]…raw[-4:]` 对 7 字符的 key 会把整个 key 拼回来。
+
+    这条守的是"宁可少显示一个字符，也不把可用的凭据还原出来"（审查报告 L2）。
+    8 是边界而不是巧合：9 字符的 key 掩码成 3+1+4 = 8 个可见字符，正好比原文短一位。
+    """
+    for raw in ("a", "sk", "abcdefgh"):
+        assert mask_key(raw) == "•" * len(raw), raw
+    # 空串走的是"没配"那一臂（`if not raw`），不是"全打点 0 个" —— 见下面那条 None 的用例。
+    assert mask_key("") is None
+
+
+def test_mask_key_long_keys_keep_three_and_four() -> None:
+    """≥9 字符：首三 + `…` + 尾四（引用行与 model_backend 共用这一份，输出必须逐字相同）。"""
+    assert mask_key("sk-123456") == "sk-…3456"  # 9 字符：最短的"不整把拼回来"那一档
+    assert mask_key("sk-abcdefcret") == "sk-…cret"
+    # 与 `tests/test_model_layers_api.py` 里那条端点级断言（"sk-…cret"）同一个期望值。
+    assert mask_key("sk-super-secret") == "sk-…cret"
+
+
+def test_mask_key_passes_none_through() -> None:
+    """没配 key 的引用行必须是 `None` 而不是空串 —— 前端靠它区分"没配"与"配了空"。"""
+    assert mask_key(None) is None
+
+
+def test_the_two_call_sites_cannot_drift_apart() -> None:
+    """引用行与 model_backend 的掩码**必须**是同一份实现。
+
+    从前它们各有一份函数体逐字相同的副本，两份 docstring 各自写着"与对方同一纪律" ——
+    那正是判据会漂移的告示。掩码是凭据防泄漏的唯一闸门：改一处漏一处 = 密钥回明文。
+    断言 `EndpointConfig.to_api` 与 `mask_key` 对同一输入给出逐字相同的输出，且该模块
+    里**不再有**第二份实现。
+    """
+    from rolecard_agent.core.models import services as services_module
+
+    assert not hasattr(services_module, "_mask_key"), "引用行又长出了第二份掩码实现"
+    cfg = services_module.EndpointConfig(
+        id="e",
+        label="L",
+        kind="cloud",
+        base_url="https://x/v1",
+        api_key="sk-super-secret",
+        model="m",
+        enabled=True,
+        builtin=False,
+    )
+    assert cfg.to_api()["key_masked"] == mask_key("sk-super-secret") == "sk-…cret"

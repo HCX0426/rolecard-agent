@@ -74,7 +74,14 @@ _INGESTION_TRANSITIONS: dict[str, tuple[str, ...]] = {
 
 
 class IngestionError(Exception):
-    """Base for ingestion-domain failures. Never carries a stack trace to the caller."""
+    """Base for ingestion-domain failures. Never carries a stack trace to the caller.
+
+    Registered in `api/errors.py` as 400 (the "caller handed us a literal we do not accept"
+    arm). `IngestionNotFound` and `IngestionBadStatus` are declared **ahead** of it there,
+    because Starlette picks a handler by walking `type(exc).__mro__` — the first class that
+    has one wins, so the family must be listed after its two specific members or both would
+    silently degrade to 400.
+    """
 
 
 class IngestionNotFound(IngestionError):
@@ -82,7 +89,16 @@ class IngestionNotFound(IngestionError):
 
 
 class IngestionBadStatus(IngestionError):
-    """Raised when a transition is not in _INGESTION_TRANSITIONS."""
+    """A status string that is not in `INGESTION_STATUSES`, or a transition the machine forbids.
+
+    Why the text is Chinese and quotes the literal (2026-12-27, audit P0): this exception is
+    now registered in `api/errors.py` as a 400, i.e. its `str()` **is the user-facing detail**
+    (`_FAMILIES` handlers all pass `str(exc)` through). It used to read `unknown status: 'x'`
+    — internals in English — and, because it was not registered, the 500 shell swallowed it
+    anyway. Once the registry exposes it, the wording stops being an internal debug string and
+    becomes the whole answer the caller gets, so it has to name the bad literal and list what
+    is accepted.
+    """
 
 
 def _new_task_id() -> str:
@@ -111,7 +127,7 @@ class IngestionService:
         below, the caller does not pre-check.
         """
         if not file_hash:
-            raise IngestionError("file_hash is required for idempotency")
+            raise IngestionError("缺少文件指纹（file_hash）—— 上传要按字节去重，请重新选择文件。")
         tid = task_id or _new_task_id()
         try:
             self._conn.execute(
@@ -190,12 +206,15 @@ class IngestionService:
         the same state); any other transition must be in _INGESTION_TRANSITIONS.
         """
         if status not in INGESTION_STATUSES:
-            raise IngestionBadStatus(f"unknown status: {status!r}")
+            raise IngestionBadStatus(
+                f"状态 {status!r} 不存在；只能是 {'/'.join(INGESTION_STATUSES)} 之一。"
+            )
         current = str(self.get(task_id)["status"])
         if status != current and status not in _INGESTION_TRANSITIONS.get(current, ()):
             allowed = _INGESTION_TRANSITIONS.get(current, ())
             raise IngestionBadStatus(
-                f"illegal transition {current!r} -> {status!r}; allowed: {allowed or '(none)'}"
+                f"任务 {task_id} 现在是 {current}，不能直接改成 {status}"
+                f"（允许的下一步：{'/'.join(allowed) if allowed else '没有，已是终态'}）。"
             )
         finished = (
             ", finished_at = CURRENT_TIMESTAMP"

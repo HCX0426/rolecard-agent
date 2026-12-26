@@ -26,6 +26,17 @@ class ModelNotFound(ModelSettingsError):
     """
 
 
+#: 上下文窗口（`num_ctx`，tokens）的下限。**两条写路径共用这一个数**：整表保存
+#: （`save.py`）与逐项修改（`write.py` 的 `set_num_ctx`）。
+#:
+#: 为什么抽常量、却**不合并文案**：阈值是判据，文案是入口的话术，两者寿命不同 ——
+#: 改阈值必须两处一起变（一处漏改 = 一个入口能存进去另一个入口存不进去的配置），
+#: 而两条文案服务不同入口（整表保存要说是**哪个模型**的行错了，逐项修改的调用方
+#: 已经知道是哪一个）。**这是真共享 + 假重复**，与"同一句话抄两遍"不是一回事：
+#: 那个要删一份（如掩码 `mask_key`），这个要留两份、只共享那个数。
+MIN_NUM_CTX = 512
+
+
 #: 用户从文档里直接抄来的「完整接口地址」尾巴。base_url 只认到 `/v1` 那一层，带上这些尾巴
 #: 会让客户端再拼一次路径（`…/v1/chat/completions/chat/completions`）。只认**精确后缀**：
 #: 不做模糊匹配，免得把 `/v1/completions-v2` 这种合法自建端点也砍掉。
@@ -248,7 +259,14 @@ def mask_key(raw: str | None) -> str | None:
     """回读的**掩码**密钥（如 `sk-…abcd`）；不足 9 字符全打点。
 
     `raw[:3]…raw[-4:]` 对 7 字符的 key 等于把整个 key 拼回来，掩码就成了回明文
-    （审查报告 L2）。与 `core/services._mask_key` 同一纪律（那里是引用行的快照）。
+    （审查报告 L2）。
+
+    **全仓唯一实现**（2026-12-27 审计 P0）：`core/models/services.py` 曾有一份函数体
+    逐字相同的 `_mask_key`，两份 docstring 各自写着"与对方同一纪律"—— 那本身就是
+    判据会漂移的告示。掩码是**凭据防泄漏**的唯一闸门，改一处漏一处 = 密钥回明文，
+    所以只留这一份，引用行（`EndpointConfig.to_api` 的 `key_masked`）从这里 import。
+    放在 `rules.py` 而不是反过来：`models` 已经依赖 `model_settings`（见
+    `core/models/README.md` 的依赖行），反向会造出环。
     """
     if not raw:
         return None

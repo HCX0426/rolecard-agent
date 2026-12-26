@@ -26,7 +26,7 @@ from rolecard_agent.core.common.approvals import (
     ApprovalAlreadyDecided,
     ApprovalService,
 )
-from rolecard_agent.core.storage.migrations import MIGRATION_PLAN
+from rolecard_agent.core.storage.migrations import MIGRATION_PLAN, dedupe_pending_approvals
 from rolecard_agent.storage.db import bootstrap, connect
 
 THREADS = 4
@@ -318,6 +318,107 @@ def _index_sql(conn: Any) -> str:
     ).fetchone()
     assert row is not None, "待批唯一索引不见了"
     return str(row[0] or "")
+
+
+# -- 清重函数本身的直接判据（2026-12-27 审计：157 个零直接覆盖的公开函数，先补这条）----
+# 上面两条走的是 `bootstrap` 全链路，钉的是"开机不被堵死"；下面直接调函数，钉的是它的
+# **分组键**与**幂等** —— 这两条判据的错法都不会让开机失败（索引照样建得起来），
+# 只会悄悄收掉一条本该留下的待批，全链路测试看不见。
+
+
+def _bootstrap_fresh(path: Path) -> Any:
+    conn = connect(path)
+    bootstrap(conn, enabled_domains=(), plan=MIGRATION_PLAN)
+    conn.execute("DROP INDEX IF EXISTS idx_command_approval_one_pending")
+    conn.commit()
+    return conn
+
+
+def test_dedupe_keeps_one_pending_per_role_not_one_per_command(tmp_path: Path) -> None:
+    """分组键必须是 `(command, COALESCE(role_id, ''))`，**不是** `command` 单列。
+
+    这条是清重函数的核心理由：按 `command` 单独分组会把"两个角色各有一条同命令待批"
+    （新索引下完全合法）当成重复，误收掉其中一条 —— 那是**丢一个角色的人工确认**，
+    而库里没有第二个地方记得这件事。零改动是它该有的答案：返回 0。
+    """
+    conn = _bootstrap_fresh(tmp_path / "app.db")
+    try:
+        for role in ("role_a", "role_b"):
+            conn.execute(
+                "INSERT INTO command_approval (command, role_id, status) "
+                "VALUES ('python same.py', ?, 'pending')",
+                (role,),
+            )
+        conn.commit()
+
+        removed = dedupe_pending_approvals(conn)
+
+        assert removed == 0, "两个角色各一条同命令待批，不是重复"
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM command_approval WHERE status = 'pending'"
+            ).fetchone()[0]
+            == 2
+        )
+    finally:
+        conn.close()
+
+
+def test_dedupe_counts_only_the_rows_it_actually_rejects(tmp_path: Path) -> None:
+    """返回值 = 收成 rejected 的行数（调用方/审计靠它说"这次清掉了几条"）。
+
+    三条同命令 pending + 一条不同命令 pending ⇒ 只收两条，最后一条留着；
+    收掉的那些必须写明理由（`result_json`），否则运维只看到一堆莫名的 rejected。
+    """
+    conn = _bootstrap_fresh(tmp_path / "app.db")
+    try:
+        for _ in range(3):
+            conn.execute(
+                "INSERT INTO command_approval (command, status) VALUES ('python dup.py', 'pending')"
+            )
+        conn.execute(
+            "INSERT INTO command_approval (command, status) VALUES ('python other.py', 'pending')"
+        )
+        conn.commit()
+
+        removed = dedupe_pending_approvals(conn)
+
+        assert removed == 2
+        rows = conn.execute(
+            "SELECT status, result_json FROM command_approval ORDER BY id"
+        ).fetchall()
+        assert [str(r[0]) for r in rows] == ["rejected", "rejected", "pending", "pending"]
+        assert "并发提交产生的重复待批" in str(rows[0][1])
+    finally:
+        conn.close()
+
+
+def test_dedupe_is_idempotent_and_a_noop_on_a_clean_table(tmp_path: Path) -> None:
+    """幂等是硬要求：bootstrap 每次开机都跑它。干净的表 ⇒ 0 条、一个字节不动。"""
+    conn = _bootstrap_fresh(tmp_path / "app.db")
+    try:
+        conn.execute("INSERT INTO command_approval (command, status) VALUES ('x', 'pending')")
+        conn.commit()
+        before = conn.execute("SELECT * FROM command_approval").fetchall()
+
+        assert dedupe_pending_approvals(conn) == 0
+        assert dedupe_pending_approvals(conn) == 0  # 连跑两次也一样
+        assert conn.execute("SELECT * FROM command_approval").fetchall() == before
+    finally:
+        conn.close()
+
+
+def test_dedupe_is_a_noop_when_the_table_does_not_exist_yet() -> None:
+    """新库开机时这张表**还没建**（schema DDL 排在 pre_ddl 之后）—— 不许炸。
+
+    这是 `if not exists: return 0` 那一臂存在的理由：判据写在函数里而不是 `Step.check`，
+    所以"表不在"必须由它自己接住，否则全新安装的第一次开机就死在迁移第 0 步。
+    """
+    conn = connect(":memory:")
+    try:
+        assert dedupe_pending_approvals(conn) == 0
+    finally:
+        conn.close()
 
 
 @pytest.mark.parametrize(

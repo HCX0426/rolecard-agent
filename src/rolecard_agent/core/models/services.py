@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from rolecard_agent.config import Settings
-from rolecard_agent.core.model_settings import ModelSettingsService, client_style
+from rolecard_agent.core.model_settings import ModelSettingsService, client_style, mask_key
 from rolecard_agent.core.telemetry.probes import vision_model_ready
 from rolecard_agent.storage.db import SqlConnection
 
@@ -135,20 +135,6 @@ _CAPABILITY_DEFAULT_MODEL: dict[str, str | None] = {
 }
 
 
-def _mask_key(raw: str | None) -> str | None:
-    """掩码预览（如 `sk-…abcd`）；≤6 字符全 •。与 model_backend.key_masked 同一纪律。
-
-    不足 7 字符时**全打点**：`raw[:3]…raw[-4:]` 对 7 字符的 key 会把整个 key 拼回来
-    （审查报告 L2）。这里宁可少显示一个字符，也不把可用的凭据还原出来。
-    """
-    if not raw:
-        return None
-    text = str(raw)
-    if len(text) <= 8:
-        return "•" * len(text)
-    return f"{text[:3]}…{text[-4:]}"
-
-
 @dataclass(frozen=True, slots=True)
 class EndpointConfig:
     """视图/工厂消费的端点形态：本地实现行，或引用行解析到 model_backend 后的快照。
@@ -182,7 +168,9 @@ class EndpointConfig:
             "builtin": self.builtin,
             "ref_backend": self.ref_backend,
             "stale": self.stale,
-            "key_masked": _mask_key(self.api_key) if self.kind == "cloud" else None,
+            # 与 model_backend 的 `key_masked` 共用 `model_settings.rules.mask_key`：
+            # 凭据掩码只留一份实现（审计 P0 —— 从前这里有一份逐字相同的 `_mask_key`）。
+            "key_masked": mask_key(self.api_key) if self.kind == "cloud" else None,
         }
 
 

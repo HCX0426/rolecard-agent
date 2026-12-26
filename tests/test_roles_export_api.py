@@ -103,4 +103,9 @@ def test_export_opt_in_memory_carries_only_pinned_active(
 
 def test_export_rejects_unknown_opt_in_and_missing_role(client: TestClient) -> None:
     assert client.get("/api/roles/keeper/export?include_memory=all").status_code == 400
-    assert client.get("/api/roles/no-such-role/export").status_code == 404
+    missing = client.get("/api/roles/no-such-role/export")
+    assert missing.status_code == 404
+    # 正文来自 `api/errors._FAMILIES` 的 handler（`str(exc)`），不是路由里手拼的那句
+    # "角色不存在：x" —— 那条 catch 是死代码，2026-12-27 审计 P2 已删。钉住正文来源，
+    # 因为"同一件事两种说法"正是这次要消灭的东西，而 status 码两种实现都一样、断言不出来。
+    assert "role not found" in str(missing.json()["detail"])
