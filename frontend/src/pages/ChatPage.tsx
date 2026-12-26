@@ -13,7 +13,14 @@ import Button from "../components/ui/Button";
 import { Notice } from "../components/ui";
 import { useConfirm } from "../hooks/useConfirm";
 import { useToast, type Tone } from "../components/Toast";
-import { answeredByHint, describeTrim, STOP_HINT, type StreamMeta } from "../lib/stream";
+import {
+  answeredByHint,
+  busyHint,
+  describeTrim,
+  STOP_HINT,
+  type StreamMeta,
+} from "../lib/stream";
+import { ctxPercent, estimateCtxUsed } from "../lib/context";
 import {
   modelNoticeFor,
   type ModelsPayload,
@@ -590,12 +597,9 @@ export default function ChatPage({
   );
 
   // 上下文使用率：已用字符按当前消息估算（展示口径，随消息实时更新），上限来自后端配置。
-    const ctxUsed = useMemo(
-    () =>
-      messages.reduce((n, m) => n + (m.content?.length ?? 0) + (m.reasoning?.length ?? 0), 0),
-    [messages],
-  );
-  const ctxPct = ctxBudget > 0 ? Math.min(100, Math.round((ctxUsed / ctxBudget) * 100)) : 0;
+  // 口径（正文 + 思考、上限为 0 时不除零）在 `lib/context.ts`，那里能单独测。
+  const ctxUsed = useMemo(() => estimateCtxUsed(messages), [messages]);
+  const ctxPct = ctxPercent(ctxUsed, ctxBudget);
 
   /** 增强提示词：一次纯改写模型调用，结果替换草稿（紧凑 IDE 式）。 */
   async function enhance() {
@@ -854,7 +858,7 @@ export default function ChatPage({
         setTempPick={setTempPick}
         onNewSession={() => {
           if (sendingRef.current) {
-            setStatus("这一轮还没生成完 —— 先按「停止」或等它说完再开新话题", "warn");
+            setStatus(busyHint("开新话题"), "warn");
             return;
           }
           void newSession();
@@ -862,7 +866,7 @@ export default function ChatPage({
         onOpenLane={(roleId) => void openLane(roleId)}
         onSelectSession={(threadId) => {
           if (sendingRef.current) {
-            setStatus("这一轮还没生成完 —— 先按「停止」或等它说完再切会话", "warn");
+            setStatus(busyHint("切会话"), "warn");
             return;
           }
           void selectSession(threadId);

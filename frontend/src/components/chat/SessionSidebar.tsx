@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useConfirm } from "../../hooks/useConfirm";
 import Button from "../ui/Button";
 import type { RoleCard, ThreadRow } from "../../api";
+import { BUSY_HINT } from "../../lib/stream";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
 /** 侧栏行的键盘开关：行是 div onClick 时键盘到不了"打开对话"这个主操作 ——
@@ -130,7 +131,7 @@ export default function SessionSidebar({
           <Button
             onClick={onNewSession}
             disabled={busy}
-            disabledHint={busy ? "这一轮还没生成完 —— 先按「停止」或等它说完" : undefined}
+            disabledHint={busy ? BUSY_HINT : undefined}
             title="开一条不带角色的临时话题（试个东西、测张图用）。每个角色那条固定对话不受影响。"
             className="w-full px-3 py-2 text-sm"
           >
