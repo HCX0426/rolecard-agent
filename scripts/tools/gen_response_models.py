@@ -285,43 +285,14 @@ def _build(
         width = sum(2 if ord(ch) > 0x2E80 else 1 for ch in docline)
         if width > 100:
             docline = f'    """自动生成：{model_name}。"""'
+        # 样板只写一份：`_Filled` 基类（见文件头的 BASE_CLASS_SRC）。从前这里逐字
+        # 发 `_fill_missing` + `_drop_filled`，64 个模型 = 64 份同样的 30 行 ——
+        # 生成物 2774 行里 1600 行是这一份被抄了 64 遍。
         lines = [
-            f"class {model_name}(BaseModel):",
+            f"class {model_name}(_Filled):",
             docline,
             "",
             '    model_config = ConfigDict(extra="allow")',
-            "",
-            '    @model_validator(mode="before")',
-            "    @classmethod",
-            "    def _fill_missing(cls, data: Any) -> Any:",
-            '        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。',
-            "",
-            "        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，",
-            "        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。",
-            "",
-            "        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset",
-            "        挡不住它（实测 pets 的 rows 多出 'listening': None）。",
-            '        """',
-            "        if isinstance(data, dict):",
-            "            known = set(cls.model_fields)",
-            "            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}",
-            "            missing = {k: None for k in known if k not in given}",
-            "            merged = {**given, **missing}",
-            "            merged[_GIVEN_KEYS] = set(given)",
-            "            return merged",
-            "        return data",
-            "",
-            '    @model_serializer(mode="wrap")',
-            # **返回注解必须留空**：标 `-> Any` 会让 Pydantic 把序列化 schema 整体
-            # 算成 Any ⇒ openapi 里该模型变成 `{}`（实测全部生成模型在 app.openapi()
-            # 中零字段，前端拿不到契约）。handler 的参数注解不受影响，保留。
-            "    def _drop_filled(self, handler: Any):",
-            '        """把"补出来的键"裁掉 —— 只留端点真给过的。"""',
-            "        data = handler(self)",
-            "        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)",
-            "        if given is None:",
-            "            return data",
-            "        return {k: v for k, v in data.items() if k in given}",
         ]
         for key, sub in value.items():
             annotation = _build(
@@ -1120,6 +1091,49 @@ def _render_models() -> tuple[str, str | None]:
         "",
         "#: 记录「端点真给了哪些键」的内部键名（序列化时按它裁剪）。",
         '_GIVEN_KEYS = "__given_keys__"',
+        "",
+        "",
+        "class _Filled(BaseModel):",
+        '    """所有生成模型的公共基类：缺键补 None + 序列化只吐端点真给过的键。',
+        "",
+        "    从前这段在两个方法里各写一遍、又被 64 个模型逐字继承（生成物 2774 行里",
+        "    1600 行是它）。抽成基类后每个模型只留一行继承 + 自己的字段。",
+        "",
+        "    行为与逐模型复制时**逐字相同**：两个方法都读 `cls.model_fields` /",
+        "    `self.__pydantic_extra__`，不依赖具体类名。",
+        '    """',
+        "",
+        '    @model_validator(mode="before")',
+        "    @classmethod",
+        "    def _fill_missing(cls, data: Any) -> Any:",
+        '        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。',
+        "",
+        "        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，",
+        "        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。",
+        "",
+        "        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset",
+        "        挡不住它（实测 pets 的 rows 多出 'listening': None）。",
+        '        """',
+        "        if isinstance(data, dict):",
+        "            known = set(cls.model_fields)",
+        "            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}",
+        "            missing = {k: None for k in known if k not in given}",
+        "            merged = {**given, **missing}",
+        "            merged[_GIVEN_KEYS] = set(given)",
+        "            return merged",
+        "        return data",
+        "",
+        '    @model_serializer(mode="wrap")',
+        # **返回注解必须留空**：标 `-> Any` 会让 Pydantic 把序列化 schema 整体
+        # 算成 Any ⇒ openapi 里该模型变成 `{}`（实测全部生成模型在 app.openapi()
+        # 中零字段，前端拿不到契约）。handler 的参数注解不受影响，保留。
+        "    def _drop_filled(self, handler: Any):",
+        '        """把"补出来的键"裁掉 —— 只留端点真给过的。"""',
+        "        data = handler(self)",
+        "        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)",
+        "        if given is None:",
+        "            return data",
+        "        return {k: v for k, v in data.items() if k in given}",
         "",
     ]
 

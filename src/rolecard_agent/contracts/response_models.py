@@ -21,10 +21,15 @@ from pydantic import BaseModel, ConfigDict, RootModel, model_serializer, model_v
 _GIVEN_KEYS = "__given_keys__"
 
 
-class RoleListItem(BaseModel):
-    """自动生成：RoleListItem（Item 的对象形状）。"""
+class _Filled(BaseModel):
+    """所有生成模型的公共基类：缺键补 None + 序列化只吐端点真给过的键。
 
-    model_config = ConfigDict(extra="allow")
+    从前这段在两个方法里各写一遍、又被 64 个模型逐字继承（生成物 2774 行里
+    1600 行是它）。抽成基类后每个模型只留一行继承 + 自己的字段。
+
+    行为与逐模型复制时**逐字相同**：两个方法都读 `cls.model_fields` /
+    `self.__pydantic_extra__`，不依赖具体类名。
+    """
 
     @model_validator(mode="before")
     @classmethod
@@ -55,6 +60,11 @@ class RoleListItem(BaseModel):
             return data
         return {k: v for k, v in data.items() if k in given}
 
+
+class RoleListItem(_Filled):
+    """自动生成：RoleListItem（Item 的对象形状）。"""
+
+    model_config = ConfigDict(extra="allow")
     role_id: str | None
     user_id: str | None
     role_name: str | None
@@ -79,77 +89,17 @@ class RoleListItem(BaseModel):
     updated_at: str | None
 
 
-class ServicesViewRoot(BaseModel):
+class ServicesViewRoot(_Filled):
     """自动生成：ServicesViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     services: list[ServicesViewServicesItem] | None
 
 
-class ServicesViewServicesItem(BaseModel):
+class ServicesViewServicesItem(_Filled):
     """自动生成：ServicesViewServicesItem（servicesItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     key: str | None
     title: str | None
     hint: str | None
@@ -162,40 +112,10 @@ class ServicesViewServicesItem(BaseModel):
     order_only: bool | None
 
 
-class ServicesViewServicesItem_candidatesItem(BaseModel):
+class ServicesViewServicesItem_candidatesItem(_Filled):
     """自动生成：ServicesViewServicesItem_candidatesItem。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: str | None
     label: str | None
     kind: str | None
@@ -211,40 +131,10 @@ class ServicesViewServicesItem_candidatesItem(BaseModel):
     order: int | None
 
 
-class PetsViewRoot(BaseModel):
+class PetsViewRoot(_Filled):
     """自动生成：PetsViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     packs: list[PetsViewPacksItem] | None
     skipped: list[PetsViewSkippedItem] | None
     user_dir: str | None
@@ -252,40 +142,10 @@ class PetsViewRoot(BaseModel):
     cubism_core_path: str | None
 
 
-class PetsViewPacksItem(BaseModel):
+class PetsViewPacksItem(_Filled):
     """自动生成：PetsViewPacksItem（packsItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: str | None
     label: str | None
     kind: str | None
@@ -296,266 +156,56 @@ class PetsViewPacksItem(BaseModel):
     sheet_url: str | None
 
 
-class PetsViewPacksItem_rows(BaseModel):
+class PetsViewPacksItem_rows(_Filled):
     """自动生成：PetsViewPacksItem_rows（packsItem_rows 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     listening: int | None
     thinking: int | None
 
 
-class PetsViewPacksItem_motions(BaseModel):
+class PetsViewPacksItem_motions(_Filled):
     """自动生成：PetsViewPacksItem_motions（packsItem_motions 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     pass
 
 
-class PetsViewSkippedItem(BaseModel):
+class PetsViewSkippedItem(_Filled):
     """自动生成：PetsViewSkippedItem（skippedItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: str | None
     reason: str | None
 
 
-class ToolsCatalogRoot(BaseModel):
+class ToolsCatalogRoot(_Filled):
     """自动生成：ToolsCatalogRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     kernel: list[ToolsCatalogKernelItem] | None
     domains: ToolsCatalogDomains | None
 
 
-class ToolsCatalogKernelItem(BaseModel):
+class ToolsCatalogKernelItem(_Filled):
     """自动生成：ToolsCatalogKernelItem（kernelItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     name: str | None
     description: str | None
 
 
-class ToolsCatalogDomains(BaseModel):
+class ToolsCatalogDomains(_Filled):
     """自动生成：ToolsCatalogDomains（domains 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     pass
 
 
-class KnowledgeViewItem(BaseModel):
+class KnowledgeViewItem(_Filled):
     """自动生成：KnowledgeViewItem（Item 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     scope: str | None
     chunks: int | None
     bytes: int | None
@@ -563,77 +213,17 @@ class KnowledgeViewItem(BaseModel):
     embedder: str | None
 
 
-class KnowledgeScopesViewRoot(BaseModel):
+class KnowledgeScopesViewRoot(_Filled):
     """自动生成：KnowledgeScopesViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     scopes: list[str] | None
 
 
-class LocalServiceViewRoot(BaseModel):
+class LocalServiceViewRoot(_Filled):
     """自动生成：LocalServiceViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     base_url: str | None
     running: bool | None
     resident: list[dict[str, Any]] | None
@@ -643,78 +233,18 @@ class LocalServiceViewRoot(BaseModel):
     model: str | None
 
 
-class McpServersViewRoot(BaseModel):
+class McpServersViewRoot(_Filled):
     """自动生成：McpServersViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     servers: list[McpServersViewServersItem] | None
     effective_count: int | None
 
 
-class McpServersViewServersItem(BaseModel):
+class McpServersViewServersItem(_Filled):
     """自动生成：McpServersViewServersItem（serversItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: str | None
     display_name: str | None
     transport: str | None
@@ -723,77 +253,17 @@ class McpServersViewServersItem(BaseModel):
     enabled: bool | None
 
 
-class McpServersViewServersItem_headers(BaseModel):
+class McpServersViewServersItem_headers(_Filled):
     """自动生成：McpServersViewServersItem_headers（serversItem_headers 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     Authorization: str | None
 
 
-class RagMetricsViewRoot(BaseModel):
+class RagMetricsViewRoot(_Filled):
     """自动生成：RagMetricsViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     samples: int | None
     rerank_enabled: bool | None
     embedder: str | None
@@ -802,160 +272,40 @@ class RagMetricsViewRoot(BaseModel):
     p99: RagMetricsViewP99 | None
 
 
-class RagMetricsViewP50(BaseModel):
+class RagMetricsViewP50(_Filled):
     """自动生成：RagMetricsViewP50（p50 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     embed_ms: Any
     vector_ms: Any
     rerank_ms: Any
     total_ms: Any
 
 
-class RagMetricsViewP95(BaseModel):
+class RagMetricsViewP95(_Filled):
     """自动生成：RagMetricsViewP95（p95 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     embed_ms: Any
     vector_ms: Any
     rerank_ms: Any
     total_ms: Any
 
 
-class RagMetricsViewP99(BaseModel):
+class RagMetricsViewP99(_Filled):
     """自动生成：RagMetricsViewP99（p99 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     embed_ms: Any
     vector_ms: Any
     rerank_ms: Any
     total_ms: Any
 
 
-class ReachoutsViewRoot(BaseModel):
+class ReachoutsViewRoot(_Filled):
     """自动生成：ReachoutsViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     items: list[ReachoutsViewItemsItem] | None
     unread: int | None
     unread_by_role: ReachoutsViewUnread_by_role | None
@@ -964,40 +314,10 @@ class ReachoutsViewRoot(BaseModel):
     quiet: list[ReachoutsViewQuietItem] | None
 
 
-class ReachoutsViewItemsItem(BaseModel):
+class ReachoutsViewItemsItem(_Filled):
     """自动生成：ReachoutsViewItemsItem（itemsItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: int | None
     role_id: str | None
     role_name: str | None
@@ -1010,77 +330,17 @@ class ReachoutsViewItemsItem(BaseModel):
     thread_id: str | None
 
 
-class ReachoutsViewUnread_by_role(BaseModel):
+class ReachoutsViewUnread_by_role(_Filled):
     """自动生成：ReachoutsViewUnread_by_role（unread_by_role 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     sample_reachable: int | None
 
 
-class ReachoutsViewQuietItem(BaseModel):
+class ReachoutsViewQuietItem(_Filled):
     """自动生成：ReachoutsViewQuietItem（quietItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     role_id: str | None
     role_name: str | None
     why: str | None
@@ -1089,40 +349,10 @@ class ReachoutsViewQuietItem(BaseModel):
     unread: int | None
 
 
-class SessionsViewItem(BaseModel):
+class SessionsViewItem(_Filled):
     """自动生成：SessionsViewItem（Item 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     thread_id: str | None
     title: str | None
     role_id: str | None
@@ -1134,40 +364,10 @@ class SessionsViewItem(BaseModel):
     is_blank: bool | None
 
 
-class SettingsMemoryViewRoot(BaseModel):
+class SettingsMemoryViewRoot(_Filled):
     """自动生成：SettingsMemoryViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     enabled: bool | None
     role_id: Any
     category: Any
@@ -1180,40 +380,10 @@ class SettingsMemoryViewRoot(BaseModel):
     extract_turns: int | None
 
 
-class SettingsMemoryViewItemsItem(BaseModel):
+class SettingsMemoryViewItemsItem(_Filled):
     """自动生成：SettingsMemoryViewItemsItem（itemsItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: int | None
     user_id: str | None
     uid: str | None
@@ -1230,117 +400,27 @@ class SettingsMemoryViewItemsItem(BaseModel):
     created_at: str | None
 
 
-class SettingsMemoryViewCounts(BaseModel):
+class SettingsMemoryViewCounts(_Filled):
     """自动生成：SettingsMemoryViewCounts（counts 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     longterm: int | None
     session: int | None
     project: int | None
     self: int | None
 
 
-class ModelProvidersViewRoot(BaseModel):
+class ModelProvidersViewRoot(_Filled):
     """自动生成：ModelProvidersViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     providers: list[ModelProvidersViewProvidersItem] | None
 
 
-class ModelProvidersViewProvidersItem(BaseModel):
+class ModelProvidersViewProvidersItem(_Filled):
     """自动生成：ModelProvidersViewProvidersItem（providersItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: str | None
     label: str | None
     needs_key: bool | None
@@ -1350,79 +430,19 @@ class ModelProvidersViewProvidersItem(BaseModel):
     api_key_hint: str | None
 
 
-class ModelSettingsViewRoot(BaseModel):
+class ModelSettingsViewRoot(_Filled):
     """自动生成：ModelSettingsViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     default: str | None
     providers: list[ModelSettingsViewProvidersItem] | None
     fallbacks: list[str] | None
 
 
-class ModelSettingsViewProvidersItem(BaseModel):
+class ModelSettingsViewProvidersItem(_Filled):
     """自动生成：ModelSettingsViewProvidersItem（providersItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: str | None
     provider: str | None
     label: str | None
@@ -1434,40 +454,10 @@ class ModelSettingsViewProvidersItem(BaseModel):
     models: list[ModelSettingsViewProvidersItem_modelsItem] | None
 
 
-class ModelSettingsViewProvidersItem_modelsItem(BaseModel):
+class ModelSettingsViewProvidersItem_modelsItem(_Filled):
     """自动生成：ModelSettingsViewProvidersItem_modelsItem。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     name: str | None
     model: str | None
     num_ctx: int | None
@@ -1480,117 +470,27 @@ class ModelSettingsViewProvidersItem_modelsItem(BaseModel):
     is_default: bool | None
 
 
-class RuntimeSettingsViewRoot(BaseModel):
+class RuntimeSettingsViewRoot(_Filled):
     """自动生成：RuntimeSettingsViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     note: str | None
     groups: list[RuntimeSettingsViewGroupsItem] | None
 
 
-class RuntimeSettingsViewGroupsItem(BaseModel):
+class RuntimeSettingsViewGroupsItem(_Filled):
     """自动生成：RuntimeSettingsViewGroupsItem（groupsItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     key: str | None
     label: str | None
     items: list[RuntimeSettingsViewGroupsItem_itemsItem] | None
 
 
-class RuntimeSettingsViewGroupsItem_itemsItem(BaseModel):
+class RuntimeSettingsViewGroupsItem_itemsItem(_Filled):
     """自动生成：RuntimeSettingsViewGroupsItem_itemsItem（groupsItem_itemsItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     key: str | None
     field: str | None
     label: str | None
@@ -1604,78 +504,18 @@ class RuntimeSettingsViewGroupsItem_itemsItem(BaseModel):
     note: str | None
 
 
-class ShellReleaseViewRoot(BaseModel):
+class ShellReleaseViewRoot(_Filled):
     """自动生成：ShellReleaseViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     available: bool | None
     configured: bool | None
 
 
-class UpdateCheckViewRoot(BaseModel):
+class UpdateCheckViewRoot(_Filled):
     """自动生成：UpdateCheckViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     current: str | None
     latest: Any
     has_update: bool | None
@@ -1687,40 +527,10 @@ class UpdateCheckViewRoot(BaseModel):
     notes: Any
 
 
-class OrphanUploadsViewRoot(BaseModel):
+class OrphanUploadsViewRoot(_Filled):
     """自动生成：OrphanUploadsViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     orphans: list[OrphanUploadsViewOrphansItem] | None
     total_bytes: int | None
     scanned: int | None
@@ -1728,196 +538,46 @@ class OrphanUploadsViewRoot(BaseModel):
     dangling: list[str] | None
 
 
-class OrphanUploadsViewOrphansItem(BaseModel):
+class OrphanUploadsViewOrphansItem(_Filled):
     """自动生成：OrphanUploadsViewOrphansItem（orphansItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     name: str | None
     size: int | None
     companion: bool | None
 
 
-class WorkspaceDirViewRoot(BaseModel):
+class WorkspaceDirViewRoot(_Filled):
     """自动生成：WorkspaceDirViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     path: str | None
     overridden: bool | None
 
 
-class WorkspaceTreeViewRoot(BaseModel):
+class WorkspaceTreeViewRoot(_Filled):
     """自动生成：WorkspaceTreeViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     path: str | None
     parent: str | None
     entries: list[WorkspaceTreeViewEntriesItem] | None
     truncated: bool | None
 
 
-class WorkspaceTreeViewEntriesItem(BaseModel):
+class WorkspaceTreeViewEntriesItem(_Filled):
     """自动生成：WorkspaceTreeViewEntriesItem（entriesItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     name: str | None
     is_dir: bool | None
     size: int | None
 
 
-class HealthViewRoot(BaseModel):
+class HealthViewRoot(_Filled):
     """自动生成：HealthViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     status: str | None
     version: str | None
     auth_mode: str | None
@@ -1928,308 +588,68 @@ class HealthViewRoot(BaseModel):
     max_image_bytes: int | None
 
 
-class HealthViewBuild(BaseModel):
+class HealthViewBuild(_Filled):
     """自动生成：HealthViewBuild（build 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     sha: str | None
     built: str | None
     dirty: bool | None
 
 
-class HealthDeepViewRoot(BaseModel):
+class HealthDeepViewRoot(_Filled):
     """自动生成：HealthDeepViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     status: str | None
     checks: HealthDeepViewChecks | None
 
 
-class HealthDeepViewChecks(BaseModel):
+class HealthDeepViewChecks(_Filled):
     """自动生成：HealthDeepViewChecks（checks 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     sqlite: HealthDeepViewChecks_sqlite | None
     chroma: HealthDeepViewChecks_chroma | None
     models: HealthDeepViewChecks_models | None
 
 
-class HealthDeepViewChecks_sqlite(BaseModel):
+class HealthDeepViewChecks_sqlite(_Filled):
     """自动生成：HealthDeepViewChecks_sqlite（checks_sqlite 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     ok: bool | None
     detail: str | None
 
 
-class HealthDeepViewChecks_chroma(BaseModel):
+class HealthDeepViewChecks_chroma(_Filled):
     """自动生成：HealthDeepViewChecks_chroma（checks_chroma 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     ok: bool | None
     detail: str | None
 
 
-class HealthDeepViewChecks_models(BaseModel):
+class HealthDeepViewChecks_models(_Filled):
     """自动生成：HealthDeepViewChecks_models（checks_models 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     ok: bool | None
     detail: str | None
 
 
-class ApprovalsViewRoot(BaseModel):
+class ApprovalsViewRoot(_Filled):
     """自动生成：ApprovalsViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     items: list[ApprovalsViewItemsItem] | None
     pending: int | None
 
 
-class ApprovalsViewItemsItem(BaseModel):
+class ApprovalsViewItemsItem(_Filled):
     """自动生成：ApprovalsViewItemsItem（itemsItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: int | None
     command: str | None
     cwd: str | None
@@ -2245,80 +665,20 @@ class ApprovalsViewItemsItem(BaseModel):
     decide_token: str | None
 
 
-class ApprovalsViewItemsItem_result(BaseModel):
+class ApprovalsViewItemsItem_result(_Filled):
     """自动生成：ApprovalsViewItemsItem_result（itemsItem_result 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     exit_code: int | None
     output: str | None
     output_bytes: int | None
     duration_ms: int | None
 
 
-class AuditViewItem(BaseModel):
+class AuditViewItem(_Filled):
     """自动生成：AuditViewItem（Item 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: int | None
     ts: str | None
     actor: str | None
@@ -2327,80 +687,20 @@ class AuditViewItem(BaseModel):
     detail_json: str | None
 
 
-class RoleTimelineViewRoot(BaseModel):
+class RoleTimelineViewRoot(_Filled):
     """自动生成：RoleTimelineViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     role_id: str | None
     items: list[RoleTimelineViewItemsItem] | None
     next_cursor: str | None
     truncated: bool | None
 
 
-class RoleTimelineViewItemsItem(BaseModel):
+class RoleTimelineViewItemsItem(_Filled):
     """自动生成：RoleTimelineViewItemsItem（itemsItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     kind: str | None
     at: str | None
     text: str | None
@@ -2410,77 +710,17 @@ class RoleTimelineViewItemsItem(BaseModel):
     ref_id: int | None
 
 
-class ChannelsViewRoot(BaseModel):
+class ChannelsViewRoot(_Filled):
     """自动生成：ChannelsViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     channels: list[ChannelsViewChannelsItem] | None
 
 
-class ChannelsViewChannelsItem(BaseModel):
+class ChannelsViewChannelsItem(_Filled):
     """自动生成：ChannelsViewChannelsItem（channelsItem 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     id: str | None
     label: str | None
     enabled: bool | None
@@ -2491,40 +731,10 @@ class ChannelsViewChannelsItem(BaseModel):
     messages_sent: int | None
 
 
-class SessionThreadViewRoot(BaseModel):
+class SessionThreadViewRoot(_Filled):
     """自动生成：SessionThreadViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     thread_id: str | None
     user_id: str | None
     role_id: str | None
@@ -2533,77 +743,17 @@ class SessionThreadViewRoot(BaseModel):
     agent_mode: str | None
 
 
-class SessionTurnViewRoot(BaseModel):
+class SessionTurnViewRoot(_Filled):
     """自动生成：SessionTurnViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     inflight: Any
 
 
-class SessionMessagesViewRoot(BaseModel):
+class SessionMessagesViewRoot(_Filled):
     """自动生成：SessionMessagesViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     messages: list[dict[str, Any]] | None
     total: int | None
     limit: int | None
@@ -2611,40 +761,10 @@ class SessionMessagesViewRoot(BaseModel):
     inflight: Any
 
 
-class SessionContextViewRoot(BaseModel):
+class SessionContextViewRoot(_Filled):
     """自动生成：SessionContextViewRoot（ 的对象形状）。"""
 
     model_config = ConfigDict(extra="allow")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _fill_missing(cls, data: Any) -> Any:
-        """缺键补 None —— 必填字段遇到响应里没有的键时不该炸。
-
-        同时记下**端点真给了哪些键**（_GIVEN_KEYS）：序列化时按它裁剪，
-        于是响应与端点真返回逐字一致（补出来的键不会被吐出去）。
-
-        为什么不用 exclude_unset：补的键进了 __fields_set__ ⇒ exclude_unset
-        挡不住它（实测 pets 的 rows 多出 'listening': None）。
-        """
-        if isinstance(data, dict):
-            known = set(cls.model_fields)
-            given = {k: v for k, v in data.items() if k != _GIVEN_KEYS}
-            missing = {k: None for k in known if k not in given}
-            merged = {**given, **missing}
-            merged[_GIVEN_KEYS] = set(given)
-            return merged
-        return data
-
-    @model_serializer(mode="wrap")
-    def _drop_filled(self, handler: Any):
-        """把"补出来的键"裁掉 —— 只留端点真给过的。"""
-        data = handler(self)
-        given = (self.__pydantic_extra__ or {}).get(_GIVEN_KEYS)
-        if given is None:
-            return data
-        return {k: v for k, v in data.items() if k in given}
-
     trimmed: int | None
     kept: int | None
     budget: int | None
