@@ -405,7 +405,7 @@ export function ExtensionPanel() {
 
         {servers.length === 0 && (
           <p className="rounded-lg border border-dashed border-slate-200 px-3 py-6 text-center text-xs text-slate-400">
-            还没有接入任何 MCP server。点「＋ 接入」填一条 http 端点，或「粘贴 JSON」批量导入。
+            还没有接入任何 MCP server。点「＋ 接入 MCP server」填一条 http 端点，或「粘贴 JSON」批量导入。
           </p>
         )}
 

@@ -29,6 +29,9 @@ CHECKS = (
     checks_install.check_dependency_parity,
     checks_install.check_spec_runtime_vs_requirements,
     checks_docs.check_promised_artifacts,
+    # 前端目录清单是生成物：手抄那张漏过 12+ 个文件，文档只好自称"别信"。这条钉住它
+    # 与 `frontend/src` 一致，改了目录忘了重生成就在这里红。
+    checks_docs.check_frontend_map_in_sync,
     checks_domain.check_core_no_domain_token,
     checks_domain.check_api_domain_seams,
     checks_meta.check_identity_implicit_reads_are_registered,

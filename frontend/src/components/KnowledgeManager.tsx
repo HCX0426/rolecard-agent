@@ -95,7 +95,7 @@ export function KnowledgeManager() {
       await api.post<{ scope: string }>("/api/knowledge/scopes", { name });
       setNewScope("");
       say("ok", `已创建知识库 ${name} —— 在角色卡勾选作用域即可授权检索`);
-      setRefreshErr((await load()) ? "" : "已创建，但列表没刷新出来 —— 点「重试」重读");
+      setRefreshErr((await load()) ? "" : "已创建，但列表没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
       say("error", `创建失败：${describeError(e)}`);
     } finally {
@@ -151,7 +151,7 @@ export function KnowledgeManager() {
           say("warn", `导入仍在后台处理，稍后刷新查看（已提交 ${tasks.length} 个文档到 ${scope}）`);
         }
       }
-      setRefreshErr((await load()) ? "" : "导入已提交，但概览没刷新出来 —— 点「重试」重读");
+      setRefreshErr((await load()) ? "" : "导入已提交，但概览没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
       say("error", `导入失败：${describeError(e)}`);
     } finally {
@@ -167,7 +167,7 @@ export function KnowledgeManager() {
         `/api/knowledge/${encodeURIComponent(scope)}`,
       );
       say("ok", `已清空作用域 ${scope}（移除 ${r.removed_chunks} 段，写入审计）`);
-      setRefreshErr((await load()) ? "" : "已清空，但概览没刷新出来 —— 点「重试」重读");
+      setRefreshErr((await load()) ? "" : "已清空，但概览没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
       say("error", `清空失败：${describeError(e)}`);
     }
@@ -184,7 +184,7 @@ export function KnowledgeManager() {
         `/api/knowledge/${encodeURIComponent(scope)}/documents/${encodeURIComponent(name)}`,
       );
       say("ok", `已删除 ${name}（移除 ${r.removed_chunks} 段，写入审计）`);
-      setRefreshErr((await load()) ? "" : "已删除，但概览没刷新出来 —— 点「重试」重读");
+      setRefreshErr((await load()) ? "" : "已删除，但概览没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
       say("error", `删除失败：${describeError(e)}`);
     }

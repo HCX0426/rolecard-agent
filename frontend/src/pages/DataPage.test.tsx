@@ -160,6 +160,48 @@ describe("通用域分页（2026-10-30 交互审计的回归钉）", () => {
       (screen.getByRole("button", { name: "下一页" }) as HTMLButtonElement).disabled,
     ).toBe(true);
   });
+
+  it("末页最后一条删掉：退回第 1 页并重读，不残留「第 21–20 条」这种空页读数", async () => {
+    // 钉的是末页删空后的落点：回到第 1 页、真的把那一页读回来，
+    // 而不是停在一页空表上（分页器也不许出现「第 21–20 条」这种倒挂读数）。
+    apiMock.get.mockImplementation(async (url: string) => {
+      if (url === "/api/domains") return [{ id: "notes", display_name: "笔记" }];
+      return {};
+    });
+    // 第 21 条是"末页唯一那条"。删除后第 1 页仍会读到它 —— 这正是不重读时
+    // 屏幕上会一直挂着它的原因（真实后端下一次读才会消失，而这里钉的是**这次**有没有重读）。
+    apiMock.listDomainRecords.mockImplementation(
+      async (_domain: string, q?: { offset?: number; limit?: number }) => {
+        const off = q?.offset ?? 0;
+        const total = 21;
+        const end = Math.min(off + (q?.limit ?? 20), total);
+        return Array.from({ length: Math.max(0, end - off) }, (_, i) => ({
+          id: `r${off + i}`,
+          domain: "notes",
+          label: `第 ${off + i} 条`,
+          value_text: null,
+          value_num: off + i,
+          unit: null,
+          note: null,
+          created_at: "2026-01-01 00:00:00",
+        }));
+      },
+    );
+    apiMock.deleteDomainRecord.mockResolvedValue({});
+    const { fireEvent } = await import("@testing-library/react");
+    render(<DataPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第 20 条")).toBeTruthy();
+
+    // 末页只剩这一条：删完必须回到第 1 页，并真的把那一页读回来（不能停在空页上）。
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(await screen.findByText("确认删除"));
+    await waitFor(() =>
+      expect(apiMock.listDomainRecords).toHaveBeenLastCalledWith("notes", { limit: 21, offset: 0 }),
+    );
+    await waitFor(() => expect(screen.queryByText("第 20 条")).toBeNull());
+    expect(screen.queryByText(/第 21–20 条/)).toBeNull();
+  });
 });
 
 describe("DataPage 域本身的增删（用户自己决定有哪些域）", () => {

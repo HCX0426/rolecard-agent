@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime
 import pathlib
 import re
+import sys
 
 # 跨族共享助手：唯一定义在别的族模块，按「谁在用谁 import」接线（不复制定义）。
 from .checks_audit import (  # noqa: F401 - 共享助手，定义在那边
@@ -474,6 +475,35 @@ def _head_commit_info() -> tuple[set[str], str] | None:
     if not iso:
         return None
     return files, iso
+
+
+def check_frontend_map_in_sync() -> None:
+    """`docs/前端设计.md` 里的目录清单必须与 `frontend/src` 一致。
+
+    那张表从前是手抄的，实测漏了 12+ 个真实文件，文档只好自己写一句"别信这张表"——
+    等于把整份文档的可信度让掉。现在由 `scripts/tools/build_frontend_map.py` 生成，
+    这条尺子保证它不再漂：改了前端目录却忘了重生成，这里就红。
+    """
+    import subprocess  # noqa: PLC0415 - 尺子自己的进程出钱
+
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "tools" / "build_frontend_map.py"), "--check"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    detail = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()
+    ok = proc.returncode == 0
+    out(
+        "frontend map in sync",
+        ok,
+        detail[-1] if detail else ("前端目录清单与源码一致" if ok else "生成器没有输出"),
+    )
+    if not ok:
+        fails.append(f"frontend map in sync: {detail[-1] if detail else '未知失败'}")
 
 
 def check_doc_header_matches_last_touch() -> None:

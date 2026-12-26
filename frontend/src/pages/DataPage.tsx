@@ -360,7 +360,7 @@ function GenericDomainData({
       await api.patchDomainRecord(domain, id, changes);
       setEditId(null);
       setStatus({ ok: true, msg: "已保存" });
-      setRefreshErr((await load()) ? "" : "保存已写入，但列表没刷新出来 —— 点「重试」重读这一页");
+      setRefreshErr((await load()) ? "" : "保存已写入，但列表没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
       setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
     } finally {
@@ -374,10 +374,14 @@ function GenericDomainData({
     try {
       await api.deleteDomainRecord(domain, id);
       setStatus({ ok: true, msg: "已删除" });
-      if (records.length <= 1 && page > 0) setPage((p) => p - 1);
-      else {
-        setRefreshErr((await load()) ? "" : "删除已提交，但列表没刷新出来 —— 点「重试」重读这一页");
+      // 末页只剩这一条：回上一页（页码一变，下面那条 `useEffect([load])` 就会重读，
+      // `load` 依赖 `page`）。这里的 `return` 只是省掉一次多余的整页重读 —— 不 return
+      // 也会靠页码变化重读，两种写法都不残留旧行；留着是因为少一次网络往返。
+      if (records.length <= 1 && page > 0) {
+        setPage((p) => p - 1);
+        return;
       }
+      setRefreshErr((await load()) ? "" : "删除已提交，但列表没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
       setStatus({ ok: false, msg: `删除失败：${describeError(e)}` });
     } finally {
@@ -394,7 +398,7 @@ function GenericDomainData({
       setAdding(false);
       setDraft({ label: "", value_text: "", value_num: "", unit: "", note: "" });
       setStatus({ ok: true, msg: "已新增" });
-      setRefreshErr((await load()) ? "" : "新增已写入，但列表没刷新出来 —— 点「重试」重读这一页");
+      setRefreshErr((await load()) ? "" : "新增已写入，但列表没刷新出来 —— 点「重新读取列表」");
     } catch (e) {
       setStatus({ ok: false, msg: `保存失败：${describeError(e)}` });
     } finally {
