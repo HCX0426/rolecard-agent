@@ -10,7 +10,7 @@
  *     所以编辑框那个计数器是"再打下去要被切掉"的唯一提示。
  */
 
-export type CategoryMeta = {
+type CategoryMeta = {
   key: string;
   label: string;
   hint: string;
@@ -45,11 +45,11 @@ export const CATEGORY_META: CategoryMeta[] = [
   },
 ];
 
-export const CATEGORY_LABEL: Record<string, string> = Object.fromEntries(
+const CATEGORY_LABEL: Record<string, string> = Object.fromEntries(
   CATEGORY_META.map((c) => [c.key, c.label]),
 );
 
-export const SOURCE_LABEL: Record<string, string> = {
+const SOURCE_LABEL: Record<string, string> = {
   manual: "手动",
   chat: "对话",
   proactive: "主动",
@@ -58,7 +58,7 @@ export const SOURCE_LABEL: Record<string, string> = {
 };
 
 /** 显著性三档的界面名。**"要紧"这个词是后端渲染注入文本时用的那一个**（见文件头）。 */
-export const IMPORTANCE_LABEL: Record<number, string> = { 0: "次要", 1: "一般", 2: "要紧" };
+const IMPORTANCE_LABEL: Record<number, string> = { 0: "次要", 1: "一般", 2: "要紧" };
 
 /** 界面上给的自动提取档位（"0" = 关）。env 里设成别的数仍会原样回显，不假装是这些档之一。 */
 export const CADENCES = ["0", "6", "12", "24"];

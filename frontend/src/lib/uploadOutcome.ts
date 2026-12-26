@@ -74,7 +74,11 @@ export function describeUpload(r: UploadResponse): Outcome | null {
       text: `「${r.file}」已解析，但没有提取到文本（可能是扫描件），暂未入检索${suffix}`,
     };
   }
-  return null; // indexed → 交给 describeExtract
+  // indexed → 这里不说什么，抽取那一段的措辞在 `describeExtract`。
+  // **注意：它当前没有生产调用方**（`UploadResponse` 里没有抽取结果字段，接不上）。
+  // 留着是因为它连同 8 条测试一起钉住了"抽取结局该怎么讲"，等后端把抽取结果并进
+  // 上传响应就能直接用；别把它当成已经在跑的代码。
+  return null;
 }
 
 const SKIP_REASON: Record<string, string> = {
@@ -83,7 +87,16 @@ const SKIP_REASON: Record<string, string> = {
   no_model: "当前没有可用的模型",
 };
 
-/** 抽取阶段的结局。`extractError` 非空 = 抽取请求本身失败（上传仍然算成功）。 */
+/** 抽取阶段的结局。`extractError` 非空 = 抽取请求本身失败（上传仍然算成功）。
+ *
+ *  **当前无生产调用方**（2026-12-27 审计实测：`rg describeExtract src` 只命中本文件
+ *  与它自己的测试）。原因是 `UploadResponse` 只回 `task_id/reused/file/status/parsed`，
+ *  没有"抽取结果"这一段 —— 上传那一刻还没抽，抽取是后台任务。要接上得先让上传响应
+ *  或进度轮询带上 `written/conflicts/skipped/notes`。
+ *
+ *  留着而不是删掉：这段措辞（"AI 已提取 N 项指标"/"识别出 N 项存疑指标"/"没有可用的
+ *  模型"）是产品已经想清楚的结论，8 条测试把每条分支钉住了。删掉等于下次重写一遍。
+ */
 export function describeExtract(
   result: ExtractLike | null,
   extractError: string,

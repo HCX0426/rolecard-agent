@@ -20,7 +20,7 @@ export type DistillReport = {
   detail?: string | null;
 };
 
-export type StatusTone = "info" | "ok" | "warn";
+type StatusTone = "info" | "ok" | "warn";
 
 /** 一条都没写进去时的兜底话。 */
 export const DISTILL_EMPTY = "这段对话里没有值得新记的事实。";

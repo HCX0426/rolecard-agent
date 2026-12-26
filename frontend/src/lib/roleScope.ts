@@ -9,7 +9,7 @@
  * 数字与下划线，且首字符必须是字母 —— 中文角色名不能直接当作用域名。
  */
 
-export const SCOPE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
+const SCOPE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** 不合法时给用户看的那句话（与 `SCOPE_PATTERN` 是同一份约束的两种说法）。 */
 export const SCOPE_HINT = "作用域名不合法：小写字母开头，只含小写字母/数字/下划线（如 notes）。";

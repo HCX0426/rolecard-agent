@@ -64,8 +64,4 @@ function hslToHex(h: number, s: number, l: number): string {
   return `#${toHex(f(0))}${toHex(f(8))}${toHex(f(4))}`;
 }
 
-/** 把强调色写进文档根的 CSS 变量（材质层据此派生雾底/玻璃/墨色）。 */
-export function applyAccent(accent: string): void {
-  const root = document.documentElement;
-  root.style.setProperty("--accent", accent);
-}
+

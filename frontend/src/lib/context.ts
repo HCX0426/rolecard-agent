@@ -9,7 +9,7 @@
  */
 
 /** 只读这两项：正文与思考内容。其它字段不占额度。 */
-export type CtxSized = { content?: string | null; reasoning?: string | null };
+type CtxSized = { content?: string | null; reasoning?: string | null };
 
 /** 已用字符数：正文 + 思考内容。 */
 export function estimateCtxUsed(messages: readonly CtxSized[]): number {

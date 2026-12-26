@@ -12,7 +12,7 @@
 
 export type ModelsPayload = { default?: string | null };
 
-export type ServiceCandidate = { kind: string; available: boolean; label: string };
+type ServiceCandidate = { kind: string; available: boolean; label: string };
 
 export type ServicesPayload = {
   services?: { key: string; candidates?: ServiceCandidate[] }[];
