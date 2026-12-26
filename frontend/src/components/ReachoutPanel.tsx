@@ -168,6 +168,9 @@ export default function ReachoutPanel({
   useEffect(() => {
     if (!open) return;
     void reload();
+    // `reload` 是普通函数（不是 useCallback），每次渲染都是新的 —— 把它写进依赖会让
+    // 这个 effect 每次渲染都重跑一次请求。真正决定"要不要重读"的只有 `open`（抽屉开了
+    // 才读）和 `roleFilter`（筛选变了要换一份数据），两者都在下面列着。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, roleFilter]);
 

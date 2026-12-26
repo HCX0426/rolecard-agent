@@ -548,6 +548,44 @@ def check_frontend_map_in_sync() -> None:
         fails.append(f"frontend map in sync: {detail[-1] if detail else '未知失败'}")
 
 
+def check_exhaustive_deps_exemptions_say_why() -> None:
+    """`exhaustive-deps` 的豁免必须**当场写理由**（口径见 `docs/前端设计.md` §1）。
+
+    为什么要一把尺子：2026-12-27 实测全仓 9 处豁免，口径有三种写法 —— 有的写了
+    "稳定 ref，写进依赖只会每拍重建"，有的只留一句"deps 由调用方传入"，还有一处
+    **一个字的理由都没有**。没有理由的豁免最贵：下一个人不知道它为什么在，只能要么
+    照抄、要么花半天重推一遍；而它保护的往往是一条真不变式（写错了就是每渲染重跑
+    一次请求/量一次布局）。
+
+    判据只查**有没有中文理由**，不判理由对不对 —— 对错要人看代码，机器判不了。
+    扫上面 6 行：注释通常紧挨着 `eslint-disable` 那行，个别写在 effect 正文里。
+    """
+    offenders: list[str] = []
+    for path in iter_files(".ts", ".tsx"):
+        if "frontend" not in path.parts:
+            continue
+        if path.name.endswith((".test.ts", ".test.tsx")):
+            continue
+        lines = read_text(path).splitlines()
+        for i, line in enumerate(lines):
+            if "eslint-disable" not in line or "exhaustive-deps" not in line:
+                continue
+            window = "\n".join(lines[max(0, i - 6) : i + 1])
+            # 中文理由：窗口里出现汉字即可（注释体例是中文，这里不额外规定措辞）。
+            if not re.search(r"[\u4e00-\u9fff]", window):
+                rel = path.relative_to(ROOT).as_posix()
+                offenders.append(f"{rel}:{i + 1}")
+    out(
+        "exhaustive-deps exemptions say why",
+        not offenders,
+        "每处豁免都写了理由" if not offenders else f"缺理由：{offenders}",
+    )
+    if offenders:
+        fails.append(
+            f"exhaustive-deps exemptions say why: {offenders}（口径见 docs/前端设计.md §1）"
+        )
+
+
 def check_doc_header_matches_last_touch() -> None:
     """带「最后更新」的活文档，头部日期必须等于触碰它的那笔提交的当日（R1031-35）。
 

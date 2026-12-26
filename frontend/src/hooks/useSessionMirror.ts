@@ -164,6 +164,13 @@ export function useSessionMirror({
       window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
     };
+    // 依赖只有 `sessionId`：这一整个 effect 就是"给某一条会话开一个轮询器"。
+    // 它内部的 `heavyProbe` / `tick` / `onVisible` 全是 effect 里**自己定义的函数**，
+    // 每次重跑都会重新定义一遍；`ticks` / `inFlight` / `timer` 是 effect 内的局部可变
+    // 状态，不是 React state。把它们写进依赖没有意义（lint 推断不到局部变量），而
+    // 把外部入参 `selectSession` / `reloadMessages` 写进去会让轮询器在它们每次重建时
+    // 从零开始 —— 那等于"页面一动，倒数就重来"，正是这个 hook 要避免的。
+    // 真要重建轮询器的唯一理由是换了会话（`sessionId`）。
   }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return { mirror, seenTotalRef, reloadMessages };
