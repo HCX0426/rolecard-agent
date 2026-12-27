@@ -199,6 +199,71 @@ def record_reachout(
     return int(cur.lastrowid or 0)
 
 
+#: 随卡走的收件箱列。`role_name` 一起带：角色被删后收件箱仍可读，靠的就是它。
+#: **不带 `id`**：那是本机自增主键，导进另一台机器后与目标库的序列无关。
+_EXPORT_COLUMNS = (
+    "role_name",
+    "text",
+    "state",
+    "created_at",
+    "read_at",
+    "dismissed_at",
+    "fired_by",
+    "seen_at",
+    "delivered_at",
+    "repeat_score",
+)
+
+
+def exportable_inbox(conn: SqlConnection, role_id: str, *, user_id: str) -> list[dict[str, Any]]:
+    """这个角色的收件箱 → 可随卡走的形状（按时间正序，导回去时先后一致）。
+
+    为什么收件箱也要随卡走（2026-12-27 全面检查补的第五样）：`agent_reachout` 是
+    **她主动找你说过的话**。实测某张卡 68 条里只有 22 条能在会话历史里找到 ——
+    剩下 46 条只存在于这张表。不带走，换台机器后她会"忘记自己说过什么"，
+    而主动开口的去重与重复度评分也跟着从零开始。
+    """
+    rows = conn.execute(
+        f"SELECT {', '.join(_EXPORT_COLUMNS)} FROM agent_reachout"
+        " WHERE role_id = ? AND user_id = ? ORDER BY created_at, id",
+        (role_id, user_id),
+    ).fetchall()
+    return [{name: row[name] for name in _EXPORT_COLUMNS} for row in rows]
+
+
+def restore_inbox(
+    conn: SqlConnection, role_id: str, entries: list[dict[str, Any]], *, user_id: str
+) -> int:
+    """把收件箱写回去，返回写入条数。
+
+    **不复用 `record_reachout`**：那个入口会顺手按 `reachout_keep` 修剪，而导入是
+    "把历史放回去"，不该在放回的过程中删掉刚放进去的旧条目。
+    逐条按 `(role_id, text, created_at)` 判重 —— 同机重导同一张卡不会长出重复行。
+    """
+    written = 0
+    for entry in entries:
+        text = str(entry.get("text") or "")
+        created_at = entry.get("created_at")
+        if not text:
+            continue
+        exists = conn.execute(
+            "SELECT 1 FROM agent_reachout WHERE role_id = ? AND user_id = ? AND text = ?"
+            " AND created_at IS ?",
+            (role_id, user_id, text, created_at),
+        ).fetchone()
+        if exists is not None:
+            continue
+        cols = [c for c in _EXPORT_COLUMNS if c in entry]
+        conn.execute(
+            f"INSERT INTO agent_reachout (role_id, user_id, {', '.join(cols)})"
+            f" VALUES (?, ?, {', '.join('?' * len(cols))})",
+            (role_id, user_id, *(entry[c] for c in cols)),
+        )
+        written += 1
+    conn.commit()
+    return written
+
+
 def mark_delivered(conn: SqlConnection, reachout_id: int) -> None:
     """记下"这一句真的落进她的主动会话了"（`R26-40` ②）。
 

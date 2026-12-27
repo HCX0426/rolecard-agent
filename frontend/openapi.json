@@ -8140,7 +8140,7 @@
   },
   "/api/roles/{role_id}/export": {
    "get": {
-    "description": "导出一张角色卡为 ST V2 JSON（设计稿 §3「隐私出口」的实现，R1031-13）。\n\n**记忆默认不随卡走**；`?include_memory=pinned_active` 显式勾选后只带\npinned 且 active 的那几行（失效/被取代/未置顶的一律不出门）——借卡、分享、\n换机三种场景里，\"她记得什么\"永远是你亲手放行的。\n\n**`?include_memory=all_active`**（2026-12-27）是给**换机 / 重装**这一种场景加的：\n那两档之间从前没有路 —— `pinned_active` 在一条都没置顶的卡上导出 0 条，而换机的\n人恰恰是\"想把记忆带走\"的那个。这一档带**全部未失效**的条目（仍然不带已失效/被\n取代的：那些留着是为了能查、能撤销，不是\"她记得的事\"）。\n\n两档都带 `pinned` / `source` / `importance` / `category`：从前只带后三项，\n于是置顶这条**人工信号**在往返里丢掉了 —— 导出再导入，用户亲手钉过的那几条\n变回普通条目。判据见 `tests/role_memory_export_roundtrip.py`。\n\n**`include_relationship` / `include_sessions`**（2026-12-27）补的是换机的最后两格：\n好感度这类关系数值（`role_proactive_state`）与对话历史（该角色的会话 + 消息）。\n两个都默认关，与记忆同一条隐私口径 —— 这三样都是\"关于你和她的私事\"，\n导出/分享不该顺手把它们送出去。开关各自独立，想只要其中一样就只开那一样。",
+    "description": "导出一张角色卡为 ST V2 JSON（设计稿 §3「隐私出口」的实现，R1031-13）。\n\n**记忆默认不随卡走**；`?include_memory=pinned_active` 显式勾选后只带\npinned 且 active 的那几行（失效/被取代/未置顶的一律不出门）——借卡、分享、\n换机三种场景里，\"她记得什么\"永远是你亲手放行的。\n\n**`?include_memory=all_active`**（2026-12-27）是给**换机 / 重装**这一种场景加的：\n那两档之间从前没有路 —— `pinned_active` 在一条都没置顶的卡上导出 0 条，而换机的\n人恰恰是\"想把记忆带走\"的那个。这一档带**全部未失效**的条目（仍然不带已失效/被\n取代的：那些留着是为了能查、能撤销，不是\"她记得的事\"）。\n\n两档都带 `pinned` / `source` / `importance` / `category`：从前只带后三项，\n于是置顶这条**人工信号**在往返里丢掉了 —— 导出再导入，用户亲手钉过的那几条\n变回普通条目。判据见 `tests/role_memory_export_roundtrip.py`。\n\n**`include_relationship` / `include_sessions`**（2026-12-27）补的是换机的最后两格：\n好感度这类关系数值（`role_proactive_state`）与对话历史（该角色的会话 + 消息）。\n两个都默认关，与记忆同一条隐私口径 —— 这三样都是\"关于你和她的私事\"，\n导出/分享不该顺手把它们送出去。开关各自独立，想只要其中一样就只开那一样。\n`include_inbox` 是第五样：她主动找你说过的那些话（`agent_reachout`）。\n实测一张卡 68 条里只有 22 条能在会话历史里找到，剩下 46 条只存在于这张表 ——\n不带走，换台机器后她会忘记自己说过什么。",
     "operationId": "export_role_card_api_roles__role_id__export_get",
     "parameters": [
      {
@@ -8186,6 +8186,16 @@
       "schema": {
        "default": false,
        "title": "Include Sessions",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "include_inbox",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Include Inbox",
        "type": "boolean"
       }
      }

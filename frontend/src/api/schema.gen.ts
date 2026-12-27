@@ -951,6 +951,9 @@ export interface paths {
          *     好感度这类关系数值（`role_proactive_state`）与对话历史（该角色的会话 + 消息）。
          *     两个都默认关，与记忆同一条隐私口径 —— 这三样都是"关于你和她的私事"，
          *     导出/分享不该顺手把它们送出去。开关各自独立，想只要其中一样就只开那一样。
+         *     `include_inbox` 是第五样：她主动找你说过的那些话（`agent_reachout`）。
+         *     实测一张卡 68 条里只有 22 条能在会话历史里找到，剩下 46 条只存在于这张表 ——
+         *     不带走，换台机器后她会忘记自己说过什么。
          */
         get: operations["export_role_card_api_roles__role_id__export_get"];
         put?: never;
@@ -5626,6 +5629,7 @@ export interface operations {
                 include_memory?: string | null;
                 include_relationship?: boolean;
                 include_sessions?: boolean;
+                include_inbox?: boolean;
             };
             header?: never;
             path: {

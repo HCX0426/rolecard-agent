@@ -67,6 +67,26 @@ def _seed(client: TestClient, db_path: Path, *, role_id: str = "elysia") -> None
         " calibration_json) VALUES (?, ?, ?, ?, ?)",
         (DEFAULT_USER_ID, role_id, 5.0, "2026-12-27 03:04:48", "{}"),
     )
+    # 收件箱：她主动找你说过的话。`agent_reachout` 是第五样私事 —— 实测一张卡 68 条里
+    # 只有 22 条能在会话历史里找到，剩下那些只存在于这张表。
+    for text, state, fired in (
+        ("今天晨跑时看到朝霞特别漂亮♪", "read", "affection"),
+        ("我猜你肯定又直接瘫在沙发上了♪", "dismissed", "affection"),
+    ):
+        conn.execute(
+            "INSERT INTO agent_reachout (role_id, user_id, role_name, text, state, fired_by,"
+            " created_at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                role_id,
+                DEFAULT_USER_ID,
+                "爱莉希雅",
+                text,
+                state,
+                fired,
+                f"2026-12-2{1 + len(text) % 5} 09:00:00",
+                "2026-12-21 09:05:00" if state == "read" else None,
+            ),
+        )
     conn.commit()
     conn.close()
 
@@ -87,7 +107,7 @@ def _chat(client: TestClient, role_id: str, texts: list[str]) -> str:
 
 EXPORT_ALL = (
     "/api/roles/elysia/export"
-    "?include_memory=all_active&include_relationship=true&include_sessions=true"
+    "?include_memory=all_active&include_relationship=true&include_sessions=true&include_inbox=true"
 )
 
 
@@ -100,6 +120,7 @@ def test_full_export_carries_all_three(client: TestClient, tmp_path: Path) -> No
     assert ext["relationship"]["affinity"] == 5.0
     assert ext["sessions"], "对话历史没进卡文件"
     assert sum(len(s["messages"]) for s in ext["sessions"]) >= 2
+    assert len(ext["inbox"]) == 2, "她主动说过的话没进卡文件"
 
 
 def test_default_export_carries_none_of_them(client: TestClient, tmp_path: Path) -> None:
@@ -109,7 +130,7 @@ def test_default_export_carries_none_of_them(client: TestClient, tmp_path: Path)
     ext = json.loads(client.get("/api/roles/elysia/export").text)["data"]["extensions"][
         "rolecard_agent"
     ]
-    for key in ("memory", "relationship", "sessions"):
+    for key in ("memory", "relationship", "sessions", "inbox"):
         assert key not in ext, f"{key} 默认不该随卡走"
 
 
@@ -146,6 +167,15 @@ def test_import_restores_relationship_and_history(tmp_path: Path) -> None:
         _seed(c, src_db)
         thread_id = _chat(c, "elysia", ["今天有点累", "晚安"])
         before_msgs = _messages_of(src_db, thread_id)
+        conn = connect(src_db)
+        before_inbox = [
+            {k: r[k] for k in ("text", "state", "fired_by", "created_at", "read_at")}
+            for r in conn.execute(
+                "SELECT text, state, fired_by, created_at, read_at FROM agent_reachout"
+                " WHERE role_id = 'elysia' ORDER BY created_at"
+            ).fetchall()
+        ]
+        conn.close()
         card = c.get(EXPORT_ALL).content
 
     dst_db = tmp_path / "dst.db"
@@ -161,6 +191,7 @@ def test_import_restores_relationship_and_history(tmp_path: Path) -> None:
         assert report["relationship_restored"] is True
         assert report["sessions_restored"] == 1
         assert report["messages_restored"] == len(before_msgs)
+        assert report["inbox_restored"] == 2
 
     # 好感度
     conn = connect(dst_db)
@@ -181,6 +212,17 @@ def test_import_restores_relationship_and_history(tmp_path: Path) -> None:
     conn.close()
     # 消息：与源库逐条相等（含 id —— 前端编辑/删除历史靠它）
     assert _messages_of(dst_db, thread_id) == before_msgs
+    # 收件箱：内容、状态、由头、时间逐项相等（id 不比较 —— 那是本机自增主键）
+    conn = connect(dst_db)
+    after_inbox = [
+        {k: r[k] for k in ("text", "state", "fired_by", "created_at", "read_at")}
+        for r in conn.execute(
+            "SELECT text, state, fired_by, created_at, read_at FROM agent_reachout"
+            " WHERE role_id = 'elysia' ORDER BY created_at"
+        ).fetchall()
+    ]
+    conn.close()
+    assert after_inbox == before_inbox, f"收件箱没能原样回来：{after_inbox} vs {before_inbox}"
 
 
 def _messages_of(db_path: Path, thread_id: str) -> list[dict[str, object]]:
@@ -213,6 +255,7 @@ def test_import_without_these_fields_is_still_fine(client: TestClient, tmp_path:
     assert report["memory_items_written"] == 0
     assert report["relationship_restored"] is False
     assert report.get("sessions_restored", 0) == 0
+    assert report.get("inbox_restored", 0) == 0
     conn = connect(tmp_path / "app.db")
     assert conn.execute("SELECT 1 FROM session_thread").fetchone() is None
     conn.close()

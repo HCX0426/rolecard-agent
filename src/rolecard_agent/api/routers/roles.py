@@ -39,6 +39,7 @@ from rolecard_agent.features.card_import import (
     load_card_bytes,
     parse_sillytavern_card,
 )
+from rolecard_agent.features.reachout import inbox as inbox_store
 from rolecard_agent.roles.models import RoleCard, RoleCardCreate, RoleCardUpdate
 
 router = APIRouter()
@@ -171,6 +172,13 @@ def import_role_card(
             done_s = done_m = 0
         result.report["sessions_restored"] = done_s
         result.report["messages_restored"] = done_m
+    if result.inbox:
+        try:
+            result.report["inbox_restored"] = inbox_store.restore_inbox(
+                ctx.conn, created.role_id, result.inbox, user_id=ctx.current_user()
+            )
+        except Exception as exc:  # noqa: BLE001 - 卡已经建好了，收件箱没写进去要如实说
+            result.report["inbox_error"] = str(exc)[:200]
     ctx.audit.log(
         actor=actor.id,
         action="import_role_card",
@@ -181,6 +189,7 @@ def import_role_card(
             "memory_items": written,
             "relationship": restored_relationship,
             "sessions": result.report.get("sessions_restored", 0),
+            "inbox": result.report.get("inbox_restored", 0),
         },
     )
     return {"role": created.model_dump(mode="json"), "report": result.report}
@@ -424,6 +433,7 @@ def export_role_card(
     include_memory: Annotated[str | None, Query(max_length=32)] = None,
     include_relationship: Annotated[bool, Query()] = False,
     include_sessions: Annotated[bool, Query()] = False,
+    include_inbox: Annotated[bool, Query()] = False,
     ctx: AppContext = Depends(get_context),
     actor: Actor = Depends(get_actor),
 ) -> Response:
@@ -446,6 +456,9 @@ def export_role_card(
     好感度这类关系数值（`role_proactive_state`）与对话历史（该角色的会话 + 消息）。
     两个都默认关，与记忆同一条隐私口径 —— 这三样都是"关于你和她的私事"，
     导出/分享不该顺手把它们送出去。开关各自独立，想只要其中一样就只开那一样。
+    `include_inbox` 是第五样：她主动找你说过的那些话（`agent_reachout`）。
+    实测一张卡 68 条里只有 22 条能在会话历史里找到，剩下 46 条只存在于这张表 ——
+    不带走，换台机器后她会忘记自己说过什么。
     """
     if include_memory not in (None, "pinned_active", "all_active"):
         raise HTTPException(
@@ -480,7 +493,12 @@ def export_role_card(
         ]
     relationship = _export_relationship(ctx, role_id) if include_relationship else None
     sessions = _export_sessions(ctx, role_id) if include_sessions else None
-    payload = build_st_v2_card(card, memory_items, relationship, sessions)
+    inbox = (
+        inbox_store.exportable_inbox(ctx.conn, role_id, user_id=ctx.current_user())
+        if include_inbox
+        else None
+    )
+    payload = build_st_v2_card(card, memory_items, relationship, sessions, inbox)
     ctx.audit.log(
         actor=actor.id,
         action="export_role_card",
@@ -490,6 +508,7 @@ def export_role_card(
             "memory_items": len(memory_items or []),
             "relationship": bool(relationship),
             "sessions": len(sessions or []),
+            "inbox": len(inbox or []),
         },
     )
     return Response(

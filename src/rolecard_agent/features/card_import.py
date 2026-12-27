@@ -79,6 +79,8 @@ class CardImportResult:
     relationship: dict[str, Any] | None = None
     #: 会话与消息。空列表 = 这份卡没带历史。
     sessions: list[dict[str, Any]] = field(default_factory=list)
+    #: 她主动说过的话（收件箱）。空列表 = 这份卡没带。
+    inbox: list[dict[str, Any]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- 载体层（PNG / JSON）
@@ -331,6 +333,7 @@ def parse_sillytavern_card(data: dict[str, Any]) -> CardImportResult:
         memory=_envelope_memory(envelope, report),
         relationship=_envelope_relationship(envelope, report),
         sessions=_envelope_sessions(envelope, report),
+        inbox=_envelope_inbox(envelope, report),
     )
 
 
@@ -358,6 +361,44 @@ def _envelope_relationship(
         else:
             report.setdefault("relationship_rejected", []).append(key)
     return out or None
+
+
+#: 收件箱里认的列（与 `features/reachout/inbox._EXPORT_COLUMNS` 同一份口径）。
+_INBOX_FIELDS = (
+    "role_name",
+    "text",
+    "state",
+    "created_at",
+    "read_at",
+    "dismissed_at",
+    "fired_by",
+    "seen_at",
+    "delivered_at",
+    "repeat_score",
+)
+
+
+def _envelope_inbox(envelope: dict[str, Any], report: dict[str, Any]) -> list[dict[str, Any]]:
+    """信封里的 `inbox`：她主动说过的话。形状不对的计数，不硬塞。
+
+    只收有 `text` 的条目 —— 空文本的行在收件箱里没有意义（界面上就是一行空白）。
+    `id` 不收：那是本机自增主键，导进另一台机器后与目标库的序列无关。
+    """
+    raw = envelope.get("inbox")
+    if not isinstance(raw, list):
+        return []
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for entry in raw:
+        if not isinstance(entry, dict) or not str(entry.get("text") or "").strip():
+            dropped += 1
+            continue
+        kept.append({name: entry[name] for name in _INBOX_FIELDS if name in entry})
+    if dropped:
+        report["inbox_dropped"] = dropped
+    if kept:
+        report["inbox_entries"] = len(kept)
+    return kept
 
 
 def _envelope_sessions(envelope: dict[str, Any], report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -463,6 +504,7 @@ def build_st_v2_card(
     memory_items: list[dict[str, Any]] | None = None,
     relationship: dict[str, Any] | None = None,
     sessions: list[dict[str, Any]] | None = None,
+    inbox: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """本仓的卡 → ST V2 形状（`spec: "chara_card_v2"`），设计稿 §3 那条"隐私出口"的落地。
 
@@ -484,6 +526,7 @@ def build_st_v2_card(
       * **关系状态与对话历史**（2026-12-27）：`relationship`（好感度等关系数值）与
         `sessions`（该角色的会话与消息）同样只在调用方显式给出时才写。两者都是
         "关于你和她的私事"，与记忆同一条隐私口径 —— 默认一个都不带。
+        `inbox`（她主动说过的话）同一条口径。
     """
     data: dict[str, Any] = {
         "name": card.role_name,
@@ -514,5 +557,7 @@ def build_st_v2_card(
         envelope["relationship"] = relationship
     if sessions:
         envelope["sessions"] = sessions
+    if inbox:
+        envelope["inbox"] = inbox
     data["extensions"] = extensions
     return {"spec": "chara_card_v2", "spec_version": "2.0", "data": data}
