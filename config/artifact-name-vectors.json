@@ -39,6 +39,7 @@
     { "name": "installer.exe", "version": null },
     { "name": "rolecard-agent-backup-x64.exe", "version": null },
     { "name": "", "version": null },
-    { "name": "rolecard-agent-0.7.6-x64.exe", "version": "0.7.6", "arch": "x64" }
+    { "name": "rolecard-agent-0.7.6-x64.exe", "version": "0.7.6", "arch": "x64" },
+    { "name": "rolecard-agent-0.7.7-x64.exe", "version": "0.7.7", "arch": "x64" }
   ]
 }
