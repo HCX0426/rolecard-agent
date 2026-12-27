@@ -344,9 +344,16 @@ def probe_vision_with_image(target: ProbeTarget) -> tuple[bool | None, str]:
     """云端视觉：**会向该供应商上传一张 16×16 纯色测试图**（图片离开本机）。
 
     只在调用方显式要求时执行（`POST /api/settings/models/probe` 的 `test_vision=true`，
-    界面上是确认卡里的第二个按钮，不是默认）。判据只有两条硬事实：端点**收不收** image
-    （不收 = HTTP 4xx，确定的否），收了之后**有没有回话**（回了 = 大概率能看，`True`）。
+    界面上是确认卡里的第二个按钮，不是默认）。判据只有一条硬事实：收了之后**有没有回话**
+    （回了 = 大概率能看，`True`；沉默 = `False`）。
     不判"答得对不对"：16 像素纯色图谁都答得对，判对错只会把"能收图"误标成"不能看"。
+
+    **4xx 也返回 `None`，不是 `False`**（2026-12-27 对拍实测，此前这里写的是"不收 = HTTP 4xx，
+    确定的否"，与实现不符）。理由是分不清：`_chat_completion` 的 error 分支把 4xx、5xx、
+    超时、非 JSON 一律折成一句 error 文本，这一层拿不到状态码。把"端点拒收图片"与"网络不通"
+    都判成 `False` 等于替用户下结论 —— 前者是能力缺失，后者只是这次没问成。所以宁可留 `None`
+    （未知，`probe()` 只往 `notes` 里记一句），也不写回 `vision=False` 把能力位钉死。
+    要真的区分拒收，得让 `_chat_completion` 把状态码带出来 —— 那是另一件事。
     """
     first, error = _chat_completion(
         target,
