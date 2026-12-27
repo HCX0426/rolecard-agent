@@ -109,3 +109,53 @@ def test_export_rejects_unknown_opt_in_and_missing_role(client: TestClient) -> N
     # "角色不存在：x" —— 那条 catch 是死代码，2026-12-27 审计 P2 已删。钉住正文来源，
     # 因为"同一件事两种说法"正是这次要消灭的东西，而 status 码两种实现都一样、断言不出来。
     assert "role not found" in str(missing.json()["detail"])
+
+
+def test_export_then_import_restores_the_card_through_http(client: TestClient) -> None:
+    """换机场景：导出的文件导回本服务，卡要一模一样。
+
+    这条走的是真实路由（不是 `parse_sillytavern_card` 直调）：导出与导入是两段代码，
+    它们各自的用例都能绿，而"中间那份文件"才是唯一的事实 —— 2026-12-27 之前它承载不住参数，
+    于是导回去的 `elysia` 变成 `st_27c11479`、0.8 变 0.7、桌宠与主动消息消失。
+    """
+    body = {
+        "role_id": "elysia",
+        "role_name": "爱莉希雅",
+        "system_prompt": "你是爱莉希雅。\n\n第二段。",
+        "description": "粉色妖精小姐",
+        "temperature": 0.8,
+        "tool_whitelist": ["search_knowledge", "web_search"],
+        "knowledge_scopes": ["elysia_lore"],
+        "pet_pack": "hiyori",
+        "accent": "#ff9ec4",
+        "greeting_at": "08:30",
+        "reachout_keep": 20,
+        "reachout_enabled": True,
+    }
+    original = client.post("/api/roles", json=body).json()
+    exported = client.get("/api/roles/elysia/export").content
+    assert client.delete("/api/roles/elysia").status_code == 204
+
+    imported = client.post(
+        "/api/roles/import",
+        files={"file": ("elysia.card.v2.json", exported, "application/json")},
+    )
+    assert imported.status_code == 201, imported.text[:200]
+    restored = imported.json()["role"]
+    for field in (
+        "role_id",
+        "role_name",
+        "system_prompt",
+        "description",
+        "temperature",
+        "tool_whitelist",
+        "knowledge_scopes",
+        "pet_pack",
+        "accent",
+        "greeting_at",
+        "reachout_keep",
+        "reachout_enabled",
+    ):
+        assert restored[field] == original[field], f"{field} 没能通过文件往返"
+    # 同一个 id 导回，不再是 slug 化出来的另一个角色
+    assert imported.json()["report"]["role_id_source"] == "extensions"

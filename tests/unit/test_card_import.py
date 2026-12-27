@@ -20,9 +20,11 @@ from fastapi.testclient import TestClient
 from rolecard_agent.api.main import create_app
 from rolecard_agent.features.card_import import (
     CardImportError,
+    build_st_v2_card,
     load_card_bytes,
     parse_sillytavern_card,
 )
+from rolecard_agent.roles.models import RoleCard
 
 V1_CARD: dict[str, Any] = {
     "name": "Alice-4B",
@@ -147,6 +149,155 @@ def test_role_id_slug_rules(name: str, expected: str | None) -> None:
         assert card.card.role_id == expected
     else:
         assert re.fullmatch(r"st_[0-9a-f]{8}", card.card.role_id)
+
+
+# ---------------------------------------------------------------- 往返（导出 → 导入）
+
+#: 一张"参数全都非默认"的卡：往返测试的价值全在非默认值上 —— 拿默认值造卡，
+#: 丢了参数也照样相等，那就成了一条永远绿的尺子。
+FULL_CARD = RoleCard(
+    role_id="elysia",
+    role_name="爱莉希雅",
+    system_prompt="你是爱莉希雅。\n\n第二段。",
+    description="粉色妖精小姐",
+    temperature=0.8,
+    model_name="ofm-free",
+    tool_whitelist=["search_knowledge", "web_search", "run_command"],
+    knowledge_scopes=["elysia_lore"],
+    pet_pack="hiyori",
+    accent="#ff9ec4",
+    greeting_at="08:30",
+    reachout_keep=20,
+    reachout_enabled=True,
+)
+
+#: 往返必须逐字相等的字段。`role_memory` / 好感度 / 会话这些本来就不随卡走，
+#: 它们不在这张单子上不是遗漏 —— 那是设计稿 §3 的隐私口径。
+_ROUNDTRIP_FIELDS = (
+    "role_id",
+    "role_name",
+    "system_prompt",
+    "description",
+    "temperature",
+    "model_name",
+    "tool_whitelist",
+    "knowledge_scopes",
+    "pet_pack",
+    "accent",
+    "workspace_dir",
+    "greeting_at",
+    "reachout_keep",
+    "reachout_enabled",
+    "recall_enabled",
+    "time_pattern_enabled",
+    "affinity_enabled",
+    "file_watch_enabled",
+)
+
+
+def test_export_then_import_restores_every_field() -> None:
+    """导出再导入，参数一个不许丢。
+
+    从前这条链是断的（2026-12-27 实测）：导出只往 `extensions.rolecard_agent` 写三个键，
+    导入又只读 ST 的七个正文字段 —— `elysia` 变 `st_27c11479`、温度 0.8 变 0.7、
+    桌宠与主动消息整批消失，而两侧各自的测试都是绿的。这条用例就是那条缺着的桥。
+    """
+    exported = build_st_v2_card(FULL_CARD)
+    result = parse_sillytavern_card(exported)
+    for field_name in _ROUNDTRIP_FIELDS:
+        assert getattr(result.card, field_name) == getattr(FULL_CARD, field_name), (
+            f"{field_name} 没能往返"
+        )
+
+
+def test_roundtrip_keeps_the_prompt_verbatim() -> None:
+    """正文不许因为过一次卡文件就多长一层【人设】标签。
+
+    那层标签是把 ST 的散字段拼成一整段人设时的段落记号，我们自己的卡本来就是整段正文 ——
+    套上去等于每往返一次涨几个字，而"涨了几个字"没有任何测试会红。
+    """
+    result = parse_sillytavern_card(build_st_v2_card(FULL_CARD))
+    assert result.card.system_prompt == FULL_CARD.system_prompt
+    assert not result.card.system_prompt.startswith("【")
+    assert result.report["system_prompt_source"] == "extensions"
+
+
+def test_envelope_role_id_is_used_and_bad_one_falls_back() -> None:
+    """信封里的 `role_id` 沿用；形状不合退回 slug 化并如实记账 —— 坏 id 不该废掉整张卡。"""
+    good = {
+        "data": {
+            "name": "爱莉希雅",
+            "description": "x",
+            "extensions": {"rolecard_agent": {"role_id": "elysia"}},
+        }
+    }
+    assert parse_sillytavern_card(good).card.role_id == "elysia"
+    assert parse_sillytavern_card(good).report["role_id_source"] == "extensions"
+
+    bad = {
+        "data": {
+            "name": "爱莉希雅",
+            "description": "x",
+            "extensions": {"rolecard_agent": {"role_id": "Not-A-Slug!"}},
+        }
+    }
+    result = parse_sillytavern_card(bad)
+    assert re.fullmatch(r"st_[0-9a-f]{8}", result.card.role_id), "坏 id 退回 slug 化"
+    assert result.report["role_id_rejected"] == "Not-A-Slug!"
+
+
+def test_foreign_extensions_are_still_not_imported() -> None:
+    """别家的扩展字段照旧不认 —— 信封只认 `rolecard_agent` 那一层。
+
+    这条防的是把"读自家信封"放宽成"读 extensions 顶层"：ST 生态里那里是公共地盘
+    （`depth_prompt` / `talkativeness` / `fav`），抢别人的语义比少导几个字段更糟。
+    """
+    card = {
+        "data": {
+            "name": "外人卡",
+            "description": "x",
+            "extensions": {
+                "depth_prompt": {"prompt": "y", "depth": 4},
+                "talkativeness": "0.5",
+                "temperature": 0.2,
+                "role_id": "hijacked",
+            },
+        }
+    }
+    result = parse_sillytavern_card(card)
+    assert result.card.temperature == 0.7, "顶层 temperature 不是我们的，不许读"
+    assert result.card.role_id != "hijacked"
+
+
+def test_envelope_rejects_wrong_typed_values() -> None:
+    """类型对不上的信封值丢回默认，并留下键名。
+
+    别家手改过的卡仍能导进来，但不许被悄悄换成另一个值。
+    """
+    card = {
+        "data": {
+            "name": "怪卡",
+            "description": "x",
+            "extensions": {
+                "rolecard_agent": {
+                    "temperature": "热一点",
+                    "pet_pack": ["不是字符串"],
+                    "reachout_enabled": "yes",
+                    "model_name": "ok-model",
+                }
+            },
+        }
+    }
+    result = parse_sillytavern_card(card)
+    assert result.card.temperature == 0.7
+    assert result.card.pet_pack == ""
+    assert result.card.reachout_enabled is False
+    assert result.card.model_name == "ok-model", "同一张卡里合规的键照旧生效"
+    assert result.report["envelope_rejected"] == [
+        "pet_pack",
+        "reachout_enabled",
+        "temperature",
+    ]
 
 
 def test_nameless_card_is_rejected() -> None:

@@ -20,6 +20,27 @@
                                                        卡导入不该悄悄建向量库
   tags / extensions / 其它    → report 计数，不导入
 
+**例外：`extensions.rolecard_agent` 是自家信封，读**（2026-12-27）。上面那条"extensions 不导入"
+说的是 ST 生态里各家自定的扩展字段 —— 那些没有对应物，只能计数。但本仓自己写的
+`extensions.rolecard_agent` 不是第三方扩展，它是**导出侧为往返保留的那半张卡**：光靠 ST 的七个
+正文字段，`role_id` / `temperature` / `model_name` / 工具白名单 / 知识作用域 / 桌宠包 / 主动消息
+这一批参数全落在路上 —— 实测导出再导入，`elysia` 变 `st_27c11479`、0.8 变 0.7、桌宠与主动消息
+直接消失。所以信封**只读不认的字段仍然计数**，认的字段按下面的表恢复：
+
+  extensions.rolecard_agent.role_id          → role_id（形状不合 `ROLE_ID_PATTERN` 就退回 slug）
+  extensions.rolecard_agent.system_prompt    → system_prompt（逐字，不再套【人设】段落标签）
+  extensions.rolecard_agent.temperature      → temperature（0..1 之外退回默认）
+  extensions.rolecard_agent.model_name       → model_name
+  extensions.rolecard_agent.tool_whitelist   → tool_whitelist（None = 全开，与库里的语义一致）
+  extensions.rolecard_agent.knowledge_scopes → knowledge_scopes
+  extensions.rolecard_agent.pet_pack         → pet_pack
+  extensions.rolecard_agent.accent           → accent
+  extensions.rolecard_agent.workspace_dir    → workspace_dir
+  extensions.rolecard_agent.greeting_at      → greeting_at
+  extensions.rolecard_agent.reachout_* 等五个开关 → 同名字段
+
+信封里**没有**的键一律走原来的默认值 —— 别家产的 ST 卡不带这个信封，那条老路一个字没变。
+
 PNG 卡：tEXt 块 keyword `chara`（V1/V2）或 `ccv3`（V3）+ base64(JSON)。**ccv3 优先**
 （ST 规范要求读取方在两块并存时优先 ccv3，且 ccv3 的 `data` 与 V2 同构，落同一张
 映射表；report 的 `spec` 字段如实记来路）。
@@ -124,6 +145,110 @@ def _section(label: str, body: str) -> str:
     return f"【{label}】\n{body.strip()}" if body.strip() else ""
 
 
+#: 自家信封里认的键 → `RoleCardCreate` 上的同名字段。**这张表就是全部例外**：
+#: 不在这张表里的信封键（含第三方写进 `rolecard_agent` 的私货）照旧只计数、不导入。
+_ENVELOPE_FIELDS = (
+    "temperature",
+    "model_name",
+    "tool_whitelist",
+    "knowledge_scopes",
+    "pet_pack",
+    "accent",
+    "workspace_dir",
+    "greeting_at",
+    "reachout_enabled",
+    "recall_enabled",
+    "time_pattern_enabled",
+    "affinity_enabled",
+    "file_watch_enabled",
+    "reachout_keep",
+)
+
+
+def _own_envelope(inner: dict[str, Any]) -> dict[str, Any]:
+    """取 `extensions.rolecard_agent` 这个信封；没有、或不是个对象，就回空字典。
+
+    为什么不去 `extensions` 顶层找：ST 生态里 `extensions` 是各家扩展的公共地盘（`depth_prompt`、
+    `talkativeness`、`fav` 之类），把那里的键当自家的读，等于把别人的语义抢过来。
+    """
+    extensions = inner.get("extensions")
+    if not isinstance(extensions, dict):
+        return {}
+    envelope = extensions.get("rolecard_agent")
+    return envelope if isinstance(envelope, dict) else {}
+
+
+def _envelope_role_id(envelope: dict[str, Any], name: str, report: dict[str, Any]) -> str:
+    """信封里带了 `role_id` 就沿用它，**形状不合就退回 slug 化**并如实记一笔。
+
+    为什么不再校验一遍就写进库里：`RoleCardCreate` 后面还会校验，但那时抛出来的是一句
+    形状错误 —— 卡本身是好的，人只是想让同一个角色回到同一个 id。坏 id 退回 slug 化，
+    是"这份卡还能用"，而不是"这份卡废了"。
+    """
+    from rolecard_agent.roles.models import ROLE_ID_PATTERN
+
+    wanted = envelope.get("role_id")
+    if isinstance(wanted, str) and re.fullmatch(ROLE_ID_PATTERN, wanted):
+        report["role_id_source"] = "extensions"
+        return wanted
+    if wanted is not None:
+        report["role_id_rejected"] = str(wanted)[:64]
+    report["role_id_source"] = "slug"
+    return _slugify_role_id(name)
+
+
+def _envelope_kwargs(envelope: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
+    """信封里认的参数字段 → `RoleCardCreate` 的关键字参数，顺带把丢掉的记进对账单。
+
+    单值字段**只收对得上类型的**（`temperature` 要数字、开关要布尔、其余要字符串或 null）；
+    对不上的丢回默认值，并在 `report["envelope_rejected"]` 里留下键名 —— 别家手改过的卡
+    不该让整张卡导不进来，但也不许悄悄换成另一个值。
+
+    列表字段（`tool_whitelist` / `knowledge_scopes`）单独一格：它们存进库时是 JSON 列，
+    这里给的是解开的 Python 列表，由 `RoleCardCreate` 自己的校验器管形状。
+    """
+    kwargs: dict[str, Any] = {}
+    rejected: list[str] = []
+    for key in _ENVELOPE_FIELDS:
+        if key not in envelope:
+            continue
+        value = envelope[key]
+        if key in ("tool_whitelist", "knowledge_scopes"):
+            if value is None or (
+                isinstance(value, list) and all(isinstance(item, str) for item in value)
+            ):
+                kwargs[key] = value
+            else:
+                rejected.append(key)
+        elif key.endswith("_enabled"):
+            # 开关只收真布尔。`"yes"` / `1` 一律不收 —— 从前这类宽松解析会把
+            # 别人写的 `"false"`（非空字符串，真值）当成"开着"。
+            if isinstance(value, bool):
+                kwargs[key] = value
+            else:
+                rejected.append(key)
+        elif key == "reachout_keep":
+            # bool 是 int 的子类，先排掉，别让 True 被当成"留 1 条"
+            if isinstance(value, int) and not isinstance(value, bool):
+                kwargs[key] = value
+            else:
+                rejected.append(key)
+        elif key == "temperature":
+            # bool 同上：True 不是 1.0 的温度
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                kwargs[key] = float(value)
+            else:
+                rejected.append(key)
+        elif value is None or isinstance(value, str):
+            # null 是"没配过"的合法写法（accent / greeting_at / workspace_dir 都以 null 为默认）
+            kwargs[key] = value
+        else:
+            rejected.append(key)
+    if rejected:
+        report["envelope_rejected"] = sorted(rejected)
+    return kwargs
+
+
 def parse_sillytavern_card(data: dict[str, Any]) -> CardImportResult:
     """ST 卡 JSON（V2 嵌套 / V1 平铺都认）→ 可创建的卡 + 对账单。"""
     inner = data.get("data") if isinstance(data.get("data"), dict) else data
@@ -134,7 +259,8 @@ def parse_sillytavern_card(data: dict[str, Any]) -> CardImportResult:
         raise CardImportError("卡里没有 name —— 没有名字的卡没法挂进角色列表")
 
     report: dict[str, Any] = {"spec": str(data.get("spec") or "v1"), "source_name": name}
-    role_id = _slugify_role_id(name)
+    envelope = _own_envelope(inner)
+    role_id = _envelope_role_id(envelope, name, report)
 
     description = str(inner.get("description") or "").strip()
     personality = str(inner.get("personality") or "").strip()
@@ -151,6 +277,13 @@ def parse_sillytavern_card(data: dict[str, Any]) -> CardImportResult:
     if first_mes:
         prompt_parts.append(_section("开场白（首次问候可参考）", first_mes))
     system_prompt = "\n\n".join(p for p in prompt_parts if p).strip()
+    # 自家信封带着逐字原文时以它为准：那层【人设】标签是为了把 ST 的散字段拼成一整段人设而加的
+    # 段落记号，不是人设的一部分。我们自己的卡本来就是一整段正文，再套一层标签就是"往返一次长一点"。
+    # 别家产的卡没有这个键，照旧走上面的拼装。
+    verbatim = envelope.get("system_prompt")
+    if isinstance(verbatim, str) and verbatim.strip():
+        system_prompt = verbatim.strip()
+        report["system_prompt_source"] = "extensions"
     if not system_prompt:
         raise CardImportError(
             "卡里没有可用的正文（description / personality / scenario / first_mes 全空）"
@@ -177,6 +310,7 @@ def parse_sillytavern_card(data: dict[str, Any]) -> CardImportResult:
             role_name=name,
             system_prompt=system_prompt,
             description=creator_notes or None,
+            **_envelope_kwargs(envelope, report),
         )
     except Exception as exc:  # noqa: BLE001 - 形状校验失败要给人话，不能 500
         raise CardImportError(f"卡数据过了映射但没过本仓的形状校验：{exc}") from exc
@@ -200,6 +334,11 @@ def build_st_v2_card(
         ST 侧的对话示例；
       * creator_notes 放回 `data.creator_notes`；description（本仓的备注字段）以
         `extensions.rolecard_agent.description` 随行，不在 ST 侧占位置；
+      * **参数随信封走**（2026-12-27）：ST 那七个正文字段装不下 `model_name`、工具白名单、
+        知识作用域、桌宠包、主动消息这些参数，而 `extensions.rolecard_agent` 本来就在文件里 ——
+        从前的导出只往里写三个键，导入又只认正文字段，于是"导出再导入"会把这些参数整批丢掉
+        （实测 `elysia` → `st_27c11479`、0.8 → 0.7、桌宠与主动消息消失）。现在把
+        `RoleCardCreate` 那批字段原样写进信封，正向解析按同一张表读回来，往返才是闭环；
       * **记忆默认不随卡走**：调用方显式给了 `memory_items`（pinned+active，见路由层
         `?include_memory=pinned_active`）才写进 `data.extensions.rolecard_agent.memory`。
         这是设计稿 §3 的原话口径 —— 导出/分享是卡文件的出口，不是记忆的出口。
@@ -213,14 +352,21 @@ def build_st_v2_card(
         "mes_example": "",
         "creator_notes": card.description or "",
     }
-    extensions: dict[str, Any] = {
-        "rolecard_agent": {
-            "role_id": card.role_id,
-            "temperature": card.temperature,
-            "description": card.description,
-        }
+    envelope: dict[str, Any] = {
+        "role_id": card.role_id,
+        "description": card.description,
+        # 正文同时写一份**逐字原文**：正向解析优先读它，往返才不会有【人设】那层段落标签。
+        # 保留 `data.description` 里的同一份是为了 ST 侧照样拿得到完整人格载体 —— 两处各一个用途，
+        # 不是同一件事写两遍。
+        "system_prompt": card.system_prompt,
     }
+    # 参数按 `_ENVELOPE_FIELDS` 逐项照抄（同一张表管两侧）：新增一个字段只改那张表，
+    # 导出与导入不会各自漂。`temperature` 不在表里（它是必填有默认值，正向单独认）。
+    # `temperature` 也在这张表里 —— 它与其余参数一视同仁，导出与导入共用同一份键名清单。
+    for key in _ENVELOPE_FIELDS:
+        envelope[key] = getattr(card, key, None)
+    extensions: dict[str, Any] = {"rolecard_agent": envelope}
     if memory_items:
-        extensions["rolecard_agent"]["memory"] = memory_items
+        envelope["memory"] = memory_items
     data["extensions"] = extensions
     return {"spec": "chara_card_v2", "spec_version": "2.0", "data": data}
