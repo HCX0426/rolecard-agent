@@ -15,6 +15,12 @@ perf/refactor→变更，其余前缀不进草稿但计数），起点是 `CHANG
 （没有 tag 时），所以"这一版改了什么"不用人去翻 `git log`。草稿是给发布者省事的，
 **不是**给使用者看的成品 —— 提交信息写给改动者，发布说明写给用的人。
 
+还有一处是**产物的名字**：`config/artifact-name-vectors.json`。它是 Python 与 TS 两份解析
+实现（`core/artifacts.py` 与 `shell/main/updateCacheCleanup.ts`）唯一的共同判据，其中一条
+断言是"现网产物名必须在表里"。那条尺子 0.7.5 之前一直是发布者手工补行维持绿的 ——
+手工补意味着"忘了补"等于"这条判据在本次版本上没被走到"，而它仍然是绿的。现在这一行由
+本命令一起写（名字用 `artifacts.artifact_name()` 拼，与 `electron-builder.yml` 同一条式子）。
+
 用法：
 
     python scripts/tools/bump_version.py --check        # 四处是不是同一个号（只读）
@@ -35,6 +41,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+#: 产物名向量表（相对仓库根）。改号时顺带登记本次安装包名，见模块 docstring。
+VECTORS = "config/artifact-name-vectors.json"
 
 #: Keep a Changelog 的六节（顺序即渲染顺序）；草稿只用得上其中三节。
 _SECTIONS = ("新增", "变更", "弃用", "移除", "修复", "安全")
@@ -217,6 +226,57 @@ def changelog_path(root: Path) -> Path:
     return root / _CHANGELOG
 
 
+def _artifacts_module(root: Path) -> Any:
+    """按 `root` 解析出的源码树导入 `core.artifacts` —— 安装包名不许在这份脚本里再写一遍式子。
+
+    第二份式子就是这条链上的老病：名字的形状一旦有两处写法，改一处漏一处等于有一侧静默失效。
+    这里刻意 import 而不是照抄 f-string；`root` 可注入，所以假仓库里同样能测。
+    """
+    src = str(root / "src")
+    if src not in sys.path:
+        sys.path.insert(0, src)
+    from rolecard_agent.core import artifacts  # noqa: PLC0415 - 路径按注入的 root 现拼
+
+    return artifacts
+
+
+def register_vector(root: Path, version: str, *, dry_run: bool = False) -> bool:
+    """把本次的安装包名登记进向量表；返回是否真的加了（幂等：已在表里就 False）。
+
+    **整表读改写**，不做文本替换：这张表的 `_why` 说明里本来就有「0.5.1-beta.1」这类
+    **与条目同形**的字符串，按文本找锚点迟早会插到说明里去 —— 那不会红，只会让说明被悄悄改坏。
+    `ensure_ascii=False` + `indent=2` 保持原样式，末尾补一个换行。
+
+    表不在就抛：静默跳过等于"这次版本的判据又没被走到"，而它仍然是绿的 —— 正是要防的形状。
+    """
+    import json
+
+    path = root / VECTORS
+    if not path.exists():
+        raise VersionPlaceMissing(f"产物名向量表不见了：{VECTORS}")
+    table = json.loads(path.read_text(encoding="utf-8"))
+    vectors = table.get("vectors")
+    if not isinstance(vectors, list) or not vectors:
+        raise VersionPlaceMissing(f"{VECTORS} 里没有 vectors 那一串条目")
+
+    artifacts = _artifacts_module(root)
+    name = artifacts.artifact_name(version)
+    parsed = artifacts.parse_artifact_name(name)
+    if parsed is None:
+        # 拼出来的名字自己都读不出 ⇒ 登进去只会让"两侧同口径"这条判据失去意义
+        raise VersionPlaceMissing(f"拼出的产物名 {name} 解析不回来 —— 式子与向量表形状对不上")
+    if any(entry.get("name") == name for entry in vectors):
+        return False
+    if dry_run:
+        return True
+
+    vectors.append({"name": name, "version": parsed[0], "arch": parsed[1]})
+    path.write_text(
+        json.dumps(table, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline=""
+    )
+    return True
+
+
 def ensure_changelog(root: Path) -> str:
     path = changelog_path(root)
     if not path.exists():
@@ -254,7 +314,18 @@ def bump(
         if updated != text:
             changelog_path(root).write_text(updated, encoding="utf-8", newline="")
             changed.append(_CHANGELOG)
-    return {"changed": changed, "version": new, "already": False, "sections": sections}
+    # 名字由 `new` 现拼，与四处写入的先后无关；放最后只是让"四处写成功了才谈产物名"读起来顺。
+    vector_added = register_vector(root, new, dry_run=dry_run)
+    if vector_added and not dry_run:
+        changed.append(VECTORS)
+    return {
+        "changed": changed,
+        "version": new,
+        "already": False,
+        "sections": sections,
+        "vector_added": vector_added,
+        "vector_name": _artifacts_module(root).artifact_name(new),
+    }
 
 
 def main(argv: list[str] | None = None, root: Path | None = None) -> int:
@@ -289,6 +360,10 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     print(f"{verb}：{args.version}（原 {current}）")
     for name in result["changed"]:
         print(f"  - {name}")
+    if result.get("vector_added"):
+        print(f"  {'会加' if args.dry_run else '已加'}：{VECTORS} 登记 {result['vector_name']}")
+    else:
+        print(f"  {VECTORS} 里已有本次产物名，未重复登记")
     for section, items in (result["sections"] or {}).items():
         print(f"  CHANGELOG 草稿 · {section}：{len(items)} 条")
     if not args.dry_run:

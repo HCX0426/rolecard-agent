@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
+import shutil
 import sys
 
 import pytest
@@ -30,12 +32,33 @@ _CHANGELOG = """# 变更史
 - 旧的一节
 """
 
+_VECTORS = {
+    "_why": ["安装包名的解析口径，仓库里有**两份实现**……", "同一天还量出第二处分叉：0.5.1-beta.1"],
+    "vectors": [
+        {"name": "rolecard-agent-0.3.0-x64.exe", "version": "0.3.0", "arch": "x64"},
+        {"name": "rolecard-agent-0.5.1-beta.1-x64.exe", "version": "0.5.1-beta.1", "arch": "x64"},
+        {"name": "rolecard-agent-0.4.2.exe", "version": None},
+    ],
+}
+
 
 def _fake_repo(root: pathlib.Path, version: str = "0.3.0") -> pathlib.Path:
-    """最小可判的假仓库：四处声明 + 一份 CHANGELOG。"""
+    """最小可判的假仓库：四处声明 + 一份 CHANGELOG + 产物名向量表（带真的 `core/artifacts.py`）。
+
+    向量登记那条路径 import 的是 `core/artifacts.py`（名字的式子只许有一处），所以假仓库里
+    得有一份真的源码 —— 复制而不是照抄，照抄出来的式子就不再是"同一个事实"了。
+    """
     (root / "src/rolecard_agent/api").mkdir(parents=True)
+    (root / "src/rolecard_agent/core").mkdir(parents=True)
+    shutil.copy(
+        _SCRIPT.parents[2] / "src/rolecard_agent/core/artifacts.py",
+        root / "src/rolecard_agent/core",
+    )
+    (root / "src/rolecard_agent/__init__.py").write_text("", encoding="utf-8")
+    (root / "src/rolecard_agent/core/__init__.py").write_text("", encoding="utf-8")
     (root / "shell").mkdir(parents=True)
     (root / "frontend").mkdir(parents=True)
+    (root / "config").mkdir(parents=True)
     (root / "pyproject.toml").write_text(
         f'[project]\nname = "rolecard-agent"\nversion = "{version}"\n', encoding="utf-8"
     )
@@ -51,6 +74,9 @@ def _fake_repo(root: pathlib.Path, version: str = "0.3.0") -> pathlib.Path:
         encoding="utf-8",
     )
     (root / "CHANGELOG.md").write_text(_CHANGELOG, encoding="utf-8")
+    (root / bv.VECTORS).write_text(
+        json.dumps(_VECTORS, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     return root
 
 
@@ -64,6 +90,7 @@ def test_一条命令把四处声明一起改掉(tmp_path: pathlib.Path) -> None
             "shell/package.json",
             "frontend/package.json",
             "CHANGELOG.md",
+            bv.VECTORS,
         ]
     )
     assert set(bv.collect(repo).values()) == {"0.4.0"}, "四处必须都跟着走"
@@ -72,6 +99,44 @@ def test_一条命令把四处声明一起改掉(tmp_path: pathlib.Path) -> None
     assert "app = FastAPI(version=API_VERSION)" in (
         repo / "src/rolecard_agent/api/main.py"
     ).read_text(encoding="utf-8")
+
+
+def test_本次产物名被登记进向量表(tmp_path: pathlib.Path) -> None:
+    """向量表里那条"现网产物名必须在表里"的断言，从前靠发布者手补 —— 忘了补等于判据没走到。"""
+    repo = _fake_repo(tmp_path)
+    bv.bump(repo, "0.4.0", date="2026-10-07", sections={"新增": ["feat: 一"]})
+    table = json.loads((repo / bv.VECTORS).read_text(encoding="utf-8"))
+    names = [v["name"] for v in table["vectors"]]
+    assert "rolecard-agent-0.4.0-x64.exe" in names
+    entry = next(v for v in table["vectors"] if v["name"] == "rolecard-agent-0.4.0-x64.exe")
+    assert (entry["version"], entry["arch"]) == ("0.4.0", "x64")
+    # 原条目一条不许丢，说明段也不许被碰 —— `_why` 里本来就有与条目同形的字符串
+    assert len(names) == len(_VECTORS["vectors"]) + 1
+    assert table["_why"] == _VECTORS["_why"]
+    assert names[: len(_VECTORS["vectors"])] == [v["name"] for v in _VECTORS["vectors"]]
+
+
+def test_向量登记是幂等的(tmp_path: pathlib.Path) -> None:
+    repo = _fake_repo(tmp_path)
+    bv.bump(repo, "0.4.0", date="2026-10-07", sections={"新增": ["feat: 一"]})
+    assert bv.register_vector(repo, "0.4.0") is False, "第二次不许再塞一行"
+    table = json.loads((repo / bv.VECTORS).read_text(encoding="utf-8"))
+    assert [v["name"] for v in table["vectors"]].count("rolecard-agent-0.4.0-x64.exe") == 1
+
+
+def test_dry_run_不落盘(tmp_path: pathlib.Path) -> None:
+    repo = _fake_repo(tmp_path)
+    before = (repo / bv.VECTORS).read_text(encoding="utf-8")
+    result = bv.bump(repo, "0.4.0", date="2026-10-07", sections={}, dry_run=True)
+    assert result["vector_added"] is True, "预演也要报出'这次会加一行'"
+    assert (repo / bv.VECTORS).read_text(encoding="utf-8") == before
+
+
+def test_向量表不在就当场报错而不是跳过(tmp_path: pathlib.Path) -> None:
+    repo = _fake_repo(tmp_path)
+    (repo / bv.VECTORS).unlink()
+    with pytest.raises(bv.VersionPlaceMissing):
+        bv.register_vector(repo, "0.4.0")
 
 
 def test_新节插在_Unreleased_之后且在旧节之前(tmp_path: pathlib.Path) -> None:
