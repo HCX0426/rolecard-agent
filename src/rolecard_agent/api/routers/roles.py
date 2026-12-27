@@ -23,7 +23,15 @@ from rolecard_agent.api.deps import (
     get_context,
 )
 from rolecard_agent.contracts.response_models import RoleTimelineView, ToolsCatalog
-from rolecard_agent.core.memory import list_items as memory_list_items
+from rolecard_agent.core.memory import (
+    add_item as memory_add_item,
+)
+from rolecard_agent.core.memory import (
+    list_items as memory_list_items,
+)
+from rolecard_agent.core.memory import (
+    set_pinned as memory_set_pinned,
+)
 from rolecard_agent.core.proactive import timeline
 from rolecard_agent.features.card_import import (
     CardImportError,
@@ -118,12 +126,45 @@ def import_role_card(
     except CardImportError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     created = ctx.role_cards.create(result.card)
+    # 记忆随卡落地（2026-12-27）：解析器只把条目交出来，落库在这里做 —— 用
+    # `memory.add_item` 这个唯一写入入口，它自带"完全相同文本不重复插入"。
+    # 一条都写不进去不该让整张卡报废（卡已经建好了），所以逐条兜住并如实记账。
+    written = 0
+    if result.memory:
+        for entry in result.memory:
+            try:
+                stored = memory_add_item(
+                    ctx.conn,
+                    user_id=ctx.current_user(),
+                    bucket=created.role_id,
+                    text=entry["text"],
+                    source=entry["source"],
+                    importance=entry["importance"],
+                    category=entry["category"] or "longterm",
+                )
+            except Exception as exc:  # noqa: BLE001 - 单条坏掉不连累整张卡
+                result.report.setdefault("memory_errors", []).append(str(exc)[:200])
+                continue
+            if stored is None:
+                continue
+            written += 1
+            if entry["pinned"]:
+                # `add_item` 不带置顶（那是另一件事：用户亲手钉的）。导出时带了就得还原，
+                # 否则往返一趟，用户钉过的那几条会悄悄降回普通条目。
+                memory_set_pinned(
+                    ctx.conn, user_id=ctx.current_user(), item_id=stored["id"], pinned=True
+                )
     ctx.audit.log(
         actor=actor.id,
         action="import_role_card",
         target=created.role_id,
-        detail={"source_name": result.report.get("source_name"), "spec": result.report.get("spec")},
+        detail={
+            "source_name": result.report.get("source_name"),
+            "spec": result.report.get("spec"),
+            "memory_items": written,
+        },
     )
+    result.report["memory_items_written"] = written
     return {"role": created.model_dump(mode="json"), "report": result.report}
 
 
@@ -233,11 +274,23 @@ def export_role_card(
     **记忆默认不随卡走**；`?include_memory=pinned_active` 显式勾选后只带
     pinned 且 active 的那几行（失效/被取代/未置顶的一律不出门）——借卡、分享、
     换机三种场景里，"她记得什么"永远是你亲手放行的。
+
+    **`?include_memory=all_active`**（2026-12-27）是给**换机 / 重装**这一种场景加的：
+    那两档之间从前没有路 —— `pinned_active` 在一条都没置顶的卡上导出 0 条，而换机的
+    人恰恰是"想把记忆带走"的那个。这一档带**全部未失效**的条目（仍然不带已失效/被
+    取代的：那些留着是为了能查、能撤销，不是"她记得的事"）。
+
+    两档都带 `pinned` / `source` / `importance` / `category`：从前只带后三项，
+    于是置顶这条**人工信号**在往返里丢掉了 —— 导出再导入，用户亲手钉过的那几条
+    变回普通条目。判据见 `tests/role_memory_export_roundtrip.py`。
     """
-    if include_memory not in (None, "pinned_active"):
+    if include_memory not in (None, "pinned_active", "all_active"):
         raise HTTPException(
             status_code=400,
-            detail="include_memory 只认 pinned_active（记忆出口只有这一档：置顶且未失效）。",
+            detail=(
+                "include_memory 只认 pinned_active（置顶且未失效）"
+                "或 all_active（全部未失效，给换机/重装用）。"
+            ),
         )
     # 没有 try/except：`RoleNotFound` 已在 `api/errors.py` 的 `_FAMILIES` 里声明为 404，
     # 再 catch 一遍就是第二份文案 —— 从前这里拼 "角色不存在：x"，而 `/api/session` 那条
@@ -247,22 +300,27 @@ def export_role_card(
     # （不写审计、不回滚、不改状态），所以整段删除，行为只有正文一处的差别。
     card = ctx.role_cards.get(role_id)
     memory_items: list[dict[str, Any]] | None = None
-    if include_memory == "pinned_active":
+    if include_memory in ("pinned_active", "all_active"):
+        active = memory_list_items(ctx.conn, user_id=ctx.current_user(), bucket=role_id)
+        picked = [item for item in active if include_memory == "all_active" or item["pinned"]]
         memory_items = [
             {
                 "text": item["text"],
                 "importance": item["importance"],
                 "category": item.get("category"),
+                # 置顶是**用户亲手给的信号**，不是模型的判断：往返时丢了它，
+                # 用户钉过的那几条会悄悄降回普通条目（2026-12-27 补上）。
+                "pinned": bool(item["pinned"]),
+                "source": item.get("source") or "manual",
             }
-            for item in memory_list_items(ctx.conn, user_id=ctx.current_user(), bucket=role_id)
-            if item["pinned"]
+            for item in picked
         ]
     payload = build_st_v2_card(card, memory_items)
     ctx.audit.log(
         actor=actor.id,
         action="export_role_card",
         target=role_id,
-        detail={"include_memory": include_memory == "pinned_active"},
+        detail={"include_memory": include_memory, "memory_items": len(memory_items or [])},
     )
     return Response(
         content=json.dumps(payload, ensure_ascii=False, indent=2),

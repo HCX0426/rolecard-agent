@@ -65,10 +65,16 @@ class CardImportError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class CardImportResult:
-    """解析产物：可创建的卡 + 一份"哪些东西去了哪 / 哪些被丢了"的对账单。"""
+    """解析产物：可创建的卡 + 一份"哪些东西去了哪 / 哪些被丢了"的对账单。
+
+    `memory` 是**随卡带来的记忆条目**（只有自家信封带得出它），解析器只负责把它原样
+    交出来、不碰数据库 —— 落库由路由层用 `memory.add_item` 做，那是记忆模块的唯一
+    写入入口（它自带"完全相同文本不重复插入"）。空列表 = 这份卡没带记忆，是默认形状。
+    """
 
     card: RoleCardCreate
     report: dict[str, Any] = field(default_factory=dict)
+    memory: list[dict[str, Any]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- 载体层（PNG / JSON）
@@ -315,7 +321,64 @@ def parse_sillytavern_card(data: dict[str, Any]) -> CardImportResult:
     except Exception as exc:  # noqa: BLE001 - 形状校验失败要给人话，不能 500
         raise CardImportError(f"卡数据过了映射但没过本仓的形状校验：{exc}") from exc
     report["role_id"] = role_id
-    return CardImportResult(card=card, report=report)
+    return CardImportResult(card=card, report=report, memory=_envelope_memory(envelope, report))
+
+
+def _envelope_memory(envelope: dict[str, Any], report: dict[str, Any]) -> list[dict[str, Any]]:
+    """把信封里的 `memory` 规整成可落库的条目；形状不对的丢进对账单，不硬塞。
+
+    从前这条**根本没有反向路径**：导出能把记忆写进文件（`?include_memory=...`），
+    导入却只读正文与参数，于是"带着记忆导出 → 导入"这一步记忆全掉 —— 而"换机"恰恰
+    是唯一需要它的场景（2026-12-27 实测：8 条记忆导回 0 条）。
+
+    只收有 `text` 的条目；`importance` 越界、`category` 不认识这类都由
+    `memory.add_item` 自己归一（它对未知层名回 longterm），这里不重写那份口径。
+
+    ⚠ `source` 有 CHECK 约束（`manual`/`chat`/`proactive`/`extract`/`seed` 五选一，
+    见 `core/schema.sql`）。从前这里给的是 `"import"` —— 那不是合法值，于是**每一条
+    都写不进去**（实测报 `CHECK constraint failed`，卡建成了、记忆一条没有）。
+    导进来的条目归 `manual`：`source` 的读法是"这条是谁写的"，而导入是用户亲手
+    按下的那一下，不是模型抽出来的。
+    """
+    raw = envelope.get("memory")
+    if not isinstance(raw, list):
+        return []
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for entry in raw:
+        if not isinstance(entry, dict):
+            dropped += 1
+            continue
+        text = str(entry.get("text") or "").strip()
+        if not text:
+            dropped += 1
+            continue
+        kept.append(
+            {
+                "text": text,
+                "importance": entry.get("importance", 1),
+                "category": entry.get("category"),
+                "pinned": bool(entry.get("pinned", False)),
+                # 认白名单里的值，其余一律 manual —— 别家卡里的 `source` 是自由文本，
+                # 照抄进来会撞 CHECK 约束（那会让**整条记忆**写不进去）。
+                "source": _memory_source(entry.get("source")),
+            }
+        )
+    if dropped:
+        report["memory_entries_dropped"] = dropped
+    if kept:
+        report["memory_entries"] = len(kept)
+    return kept
+
+
+#: `role_memory_item.source` 的 CHECK 约束允许的五个值（`core/schema.sql`）。
+_MEMORY_SOURCES = ("manual", "chat", "proactive", "extract", "seed")
+
+
+def _memory_source(raw: object) -> str:
+    """记忆来源归一：白名单外的值一律当 `manual`（导入是用户亲手按下的那一下）。"""
+    text = str(raw or "").strip()
+    return text if text in _MEMORY_SOURCES else "manual"
 
 
 # ---------------------------------------------------------------- 反向映射（本仓 → ST V2）
