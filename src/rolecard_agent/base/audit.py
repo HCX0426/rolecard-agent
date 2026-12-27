@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from rolecard_agent.base.observability import logline
 from rolecard_agent.storage.db import SqlConnection
 
 #: 审计动作词表的唯一出处。每一项都必须能在 `src/` 里被引用到（反向差集由门禁看着）。
@@ -101,7 +102,14 @@ AGENT_ACTOR = "agent"
 
 
 def action_is_known(action: str) -> bool:
-    """这个词在词表里吗（含动态前缀族）。"""
+    """这个词在词表里吗（含动态前缀族）。
+
+    **谁在用**：`AuditTrail.log` 每次写入前问一次。它从前是个零调用的死代码
+    （2026-12-27 实测：`rg action_is_known` 全仓只有定义行），而门禁那条
+    「审计动作词表」只做**静态**差分（`src/` 里的字面量 vs 清单）—— 它看不见
+    运行时拼出来的名字：`f"mcp:{sid}__{tool}"` 拼错一个下划线，差分照样绿，
+    审计表里却多出一条永远查不到的动作。
+    """
     return action in AUDIT_ACTIONS or action.startswith(tuple(DYNAMIC_ACTION_PREFIXES))
 
 
@@ -129,6 +137,12 @@ class AuditTrail:
         conn = self._conn
         if conn is None:
             return
+        # 词表外的动作名**照样写**，只留一句警告。取舍：审计是「这件事发生过」的证据，
+        # 名字拼错了该被修，但先得让它留下痕迹 —— 拒写等于把一个已发生的动作从历史里
+        # 抹掉，那是比「名字不在词表里」重得多的错。静态差分（门禁的 audit action
+        # vocabulary）兜的是字面量那一半；这里兜的是运行时拼出来的那一半。
+        if not action_is_known(action):
+            logline("warning", "audit", f"动作名不在词表里，仍照常留痕：{action!r}")
         conn.execute(
             "INSERT INTO audit_log (actor, action, target, detail_json) VALUES (?, ?, ?, ?)",
             (
