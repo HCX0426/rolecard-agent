@@ -22,6 +22,7 @@ docstring 与调用点），这里只把**理由对应的那一臂**钉成可失
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -30,14 +31,22 @@ from rolecard_agent.base.identity import DEFAULT_TENANT_ID, DEFAULT_USER_ID
 from rolecard_agent.core.storage.checkpointer import make_checkpointer
 from rolecard_agent.storage.db import bootstrap, connect
 from rolecard_agent.storage.threads import (
+    bump_message_count,
     create_thread,
     ensure_thread,
+    message_count,
+    record_message_count,
+    rename_thread_id,
     session_list_rows,
     set_distilled_seq,
     set_mode,
+    set_model,
+    set_title,
+    thread_display_state,
     thread_exists,
     thread_row,
     touch_thread,
+    touch_user_activity,
 )
 
 ME = DEFAULT_USER_ID
@@ -351,3 +360,434 @@ def test_has_state_is_a_flag_not_a_count(list_conn) -> None:
 
 def test_empty_table_gives_an_empty_list(list_conn) -> None:
     assert session_list_rows(list_conn, ME) == []
+
+
+# ---------------------------------------------------------------- touch_user_activity
+
+
+def _activity(conn, thread_id: str):
+    return conn.execute(
+        "SELECT created_at, updated_at, user_activity_at FROM session_thread WHERE thread_id = ?",
+        (thread_id,),
+    ).fetchone()
+
+
+def test_touch_user_activity_writes_both_clocks_in_milliseconds(conn) -> None:
+    """用户动消息 = 侧栏要"刚刚"，退避锚点要**用户侧**的那个时刻：两列一起刷。
+
+    毫秒不是装饰：`R102-62` 说秒级精度下"同一秒的两次改动"分不出先后，而这里
+    两列落在**同一条语句**里，差一拍就等于把"他刚回过话"算在"她刚说过话"之前。
+    """
+    create_thread(conn, thread_id="s_act", user_id=ME, role_id="girl", tool_epoch=1)
+    conn.execute(
+        "UPDATE session_thread SET updated_at = '2000-01-01 00:00:00.000', "
+        "user_activity_at = '2000-01-01 00:00:00.000' WHERE thread_id = 's_act'"
+    )
+    conn.commit()
+    before = _activity(conn, "s_act")
+
+    touch_user_activity(conn, "s_act")
+
+    after = _activity(conn, "s_act")
+    assert after["updated_at"] > before["updated_at"]
+    assert after["user_activity_at"] > before["user_activity_at"]
+    assert after["user_activity_at"] == after["updated_at"], "两列同一条语句写，不许各取一次 now"
+    assert "." in str(after["user_activity_at"]), "毫秒精度：侧栏排序与退避都吃这一列"
+    assert after["created_at"] == before["created_at"], "created_at 是线建立那刻，动消息不许改它"
+
+
+def test_touch_user_activity_commits_on_the_spot(tmp_path) -> None:
+    """**当场提交是这条判据的一半**，而且理由不是"省一次 commit"：
+
+    ① 它排在 chat 流式响应**之前**，挂在请求连接的事务里就是整条流期间持着写锁，
+       后台提取线程开新连接直接 `database is locked`（改时实测）；
+    ② 退出请求时的隐式 rollback 会把这次 touch 一起丢掉 —— 症状是"他回过话，可退避
+       还当他没回"，而她连着冒话。
+
+    用另一条**同形状**的连接来读（`connect` 对已存在的库会跑 `auto_vacuum`，那要排他锁，
+    所以先关掉本连接 —— 真实启动链上这两步不会同时发生）。
+    """
+    c = connect(tmp_path / "app.db")
+    bootstrap(c, enabled_domains=())
+    c.execute(
+        "INSERT OR IGNORE INTO tenant (tenant_id, display_name) VALUES (?, '本地演示')",
+        (DEFAULT_TENANT_ID,),
+    )
+    c.execute(
+        "INSERT OR IGNORE INTO app_user (user_id, tenant_id, display_name) VALUES (?, ?, ?)",
+        (ME, DEFAULT_TENANT_ID, "本地用户"),
+    )
+    c.commit()
+    create_thread(c, thread_id="s_commit", user_id=ME, role_id="girl", tool_epoch=1)
+
+    touch_user_activity(c, "s_commit")
+    assert c.in_transaction is False, "当场提交：不许把写锁留给整条流"
+    c.close()
+
+    second = connect(tmp_path / "app.db")
+    try:
+        seen = second.execute(
+            "SELECT user_activity_at FROM session_thread WHERE thread_id = 's_commit'"
+        ).fetchone()
+    finally:
+        second.close()
+    assert seen is not None and seen["user_activity_at"] is not None, "别的连接必须已经看得见"
+
+
+def test_touch_user_activity_overwrites_instead_of_appending(conn) -> None:
+    """退避读的是"最近一次"，不是"第一次"：`quiet.py` 用 `COALESCE(user_activity_at, created_at)`
+    取一个时刻，第二次动消息必须**盖掉**第一次（追加/保留旧值会让"他刚回过话"永远不生效）。
+
+    不断言"第二次 > 第一次"：这一列是毫秒，两次背靠背的调用可以落在同一毫秒里
+    （实测就是这么撞上的），断言会被时钟骗。改成钉形状：还是一条 `YYYY-MM-DD HH:MM:SS.mmm`
+    （24 个字符）的时刻 —— 拼接 / 追加写法的结果不会是这个形状。"""
+    create_thread(conn, thread_id="s_twice", user_id=ME, role_id="girl", tool_epoch=1)
+    conn.execute(
+        "UPDATE session_thread SET user_activity_at = '2000-01-01 00:00:00.000' "
+        "WHERE thread_id = 's_twice'"
+    )
+    conn.commit()
+
+    touch_user_activity(conn, "s_twice")
+    first = str(_activity(conn, "s_twice")["user_activity_at"])
+    touch_user_activity(conn, "s_twice")
+    second = str(_activity(conn, "s_twice")["user_activity_at"])
+
+    assert second > "2000-01-01 00:00:00.000", "旧值必须被盖掉（保留旧值 = 他刚回过话也不生效）"
+    assert second == second.strip() and len(second) == len(first) == 23, (
+        "还是一条时刻，不是被拼成两条"
+    )
+
+
+def test_touch_user_activity_only_moves_the_named_line_and_creates_nothing(conn) -> None:
+    """主动会话按 (主人, role_id) 推 id：拿错 id 去 touch 不许顺手建一行空会话。"""
+    create_thread(conn, thread_id="s_a", user_id=ME, role_id="girl", tool_epoch=1)
+    create_thread(conn, thread_id="s_b", user_id=ME, role_id="girl", tool_epoch=1)
+    touch_user_activity(conn, "s_ghost")
+    assert conn.execute("SELECT COUNT(*) FROM session_thread").fetchone()[0] == 2
+    assert _activity(conn, "s_b")["user_activity_at"] is None
+    touch_user_activity(conn, "s_a")
+    assert _activity(conn, "s_b")["user_activity_at"] is None, "只动点名那一条"
+
+
+# ---------------------------------------------------------------- message_count / bump / record
+#
+# **三条路径的口径**（实现读出来的，不是猜的；`_reads.py:81` 真读一遍后 `record` 校准）：
+#   * `message_count` 读的列就是 `bump` / `record` 写的同一列（NULL = 从未对账）；
+#   * `bump` 是**相对**（`COALESCE(col,0) + delta`），`record` 是**绝对**（`col = ?`）；
+#   * `bump` / `record` 都**不自己提交** —— 提交归调用方（chat 收尾、`_history` 的
+#     `ctx.conn.commit()`、qq 与 proactive 的 `conn.commit()`），因为它们要与检查点改动
+#     同锁同批。所以下面跨连接读之前，要么先 `commit()`，要么关掉本连接。
+
+
+def test_message_count_is_none_until_someone_reconciles(conn) -> None:
+    """NULL = 从未对账（旧会话 / 升级上来的库）：探针靠这个 NULL 决定"这一趟照旧真读、
+    顺手校准"，写成 0 就等于告诉探针"这条线一条消息都没有"（那是一条永远显示 0 的会话）。"""
+    create_thread(conn, thread_id="s_null", user_id=ME, role_id="girl", tool_epoch=1)
+    assert message_count(conn, "s_null") is None
+
+
+def test_message_count_is_none_for_a_missing_line(conn) -> None:
+    """缺行不是 0：0 是"对过账，真的是空的"。"""
+    assert message_count(conn, "s_nope") is None
+    assert message_count(conn, "") is None
+
+
+def test_record_then_bump_is_the_same_as_record_alone(conn) -> None:
+    """**先 `record` 再 `bump(+2)`，与只 `record(5)` 结果相同** —— 实测结论。
+
+    为什么重要：`_reads` 的 `?limit=1` 探针真读过一遍就 `record(truth)`；紧随其后那一轮
+    收尾 `bump(+appended)`。若 `bump` 写成"从 0 起加"或 `record` 写成"加而不是设"，
+    这两个口径会在同一条会话上来回拉，而症状只是"探针报的 total 不对"。
+    第二条断言钉住"`bump` 绝不清掉对过账的值"（清掉 = 探针又退回全量反序列化）。
+    """
+    create_thread(conn, thread_id="s_a", user_id=ME, role_id="girl", tool_epoch=1)
+    create_thread(conn, thread_id="s_b", user_id=ME, role_id="girl", tool_epoch=1)
+
+    record_message_count(conn, "s_a", 3)
+    bump_message_count(conn, "s_a", 2)
+    record_message_count(conn, "s_b", 5)
+    conn.commit()
+
+    assert message_count(conn, "s_a") == 5
+    assert message_count(conn, "s_a") == message_count(conn, "s_b")
+
+    record_message_count(conn, "s_a", 4)
+    assert message_count(conn, "s_a") == 4, "record 是绝对值：不许在旧值上加"
+
+
+def test_bump_starts_from_zero_on_an_never_reconciled_line(conn) -> None:
+    """NULL + 2 = 2，不是 NULL（`COALESCE(col, 0)` 那一半）：第一轮 chat 就该有数，
+    否则探针要等到某一次全量 `/messages` 才有得读。"""
+    create_thread(conn, thread_id="s_bump", user_id=ME, role_id="girl", tool_epoch=1)
+    bump_message_count(conn, "s_bump", 2)
+    conn.commit()
+    assert message_count(conn, "s_bump") == 2
+
+
+def test_bump_takes_negative_deltas_for_deletes(conn) -> None:
+    """删消息 / 编辑重发作废后面那一段走的是**负增量**（`-len(doomed)`）：
+    写成 `abs` / 截到 0 的实现会让"删完还是那么多条"。"""
+    create_thread(conn, thread_id="s_del", user_id=ME, role_id="girl", tool_epoch=1)
+    record_message_count(conn, "s_del", 6)
+    bump_message_count(conn, "s_del", -2)
+    conn.commit()
+    assert message_count(conn, "s_del") == 4
+
+
+def test_bump_is_relative_so_the_reader_tracks_its_own_truth(conn) -> None:
+    """`bump` 两次 = 两次增量之和（相对语义）；`record` 一次就把它整个盖掉（绝对语义）。
+    两条路径**同列不同口径**，这正是必须钉住"谁覆盖谁"的地方。"""
+    create_thread(conn, thread_id="s_rel", user_id=ME, role_id="girl", tool_epoch=1)
+    bump_message_count(conn, "s_rel", 1)
+    bump_message_count(conn, "s_rel", 1)
+    conn.commit()
+    assert message_count(conn, "s_rel") == 2
+    record_message_count(conn, "s_rel", 10)
+    conn.commit()
+    assert message_count(conn, "s_rel") == 10
+
+
+def test_the_writes_are_visible_to_another_connection_after_commit(tmp_path) -> None:
+    """两个写口都不自己提交（要与检查点同批），但**提交之后必须真的落库**：
+    探针/侧栏是另一条连接来读的，只写进本连接的事务等于没写。"""
+    c = connect(tmp_path / "app.db")
+    bootstrap(c, enabled_domains=())
+    c.execute(
+        "INSERT OR IGNORE INTO tenant (tenant_id, display_name) VALUES (?, '本地演示')",
+        (DEFAULT_TENANT_ID,),
+    )
+    c.execute(
+        "INSERT OR IGNORE INTO app_user (user_id, tenant_id, display_name) VALUES (?, ?, ?)",
+        (ME, DEFAULT_TENANT_ID, "本地用户"),
+    )
+    c.commit()
+    create_thread(c, thread_id="s_vis", user_id=ME, role_id="girl", tool_epoch=1)
+    record_message_count(c, "s_vis", 7)
+    bump_message_count(c, "s_vis", 1)
+    c.commit()
+    c.close()
+
+    second = connect(tmp_path / "app.db")
+    try:
+        assert message_count(second, "s_vis") == 8
+    finally:
+        second.close()
+
+
+def test_the_count_writes_never_create_a_row(conn) -> None:
+    """计数是"顺手维护"，不是"顺手建会话"：缺行时两条 UPDATE 都影响 0 行。"""
+    bump_message_count(conn, "s_ghost", 3)
+    record_message_count(conn, "s_ghost", 3)
+    conn.commit()
+    assert conn.execute("SELECT COUNT(*) FROM session_thread").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("writer", ["bump", "record"])
+def test_the_count_writes_leave_committing_to_the_caller(tmp_path, writer) -> None:
+    """**两条计数路径都不许自己提交**（`-> None` 的函数，没有第二处兜底）：
+
+    调用点把计数与检查点改动放在**同一个事务**里（`_history.py` 的 `thread_write` 段、
+    `_after_turn_chat`、qq、proactive），函数里多一次 commit 就等于把别人的半截事务
+    提前落盘 —— 症状是"删了一半的消息作废了，另一半没作废"。这里用一条同事务的
+    兄弟写入当探针：它提交前必须对另一条连接**不可见**。
+    """
+    c = connect(tmp_path / "app.db")
+    bootstrap(c, enabled_domains=())
+    c.execute(
+        "INSERT OR IGNORE INTO tenant (tenant_id, display_name) VALUES (?, '本地演示')",
+        (DEFAULT_TENANT_ID,),
+    )
+    c.execute(
+        "INSERT OR IGNORE INTO app_user (user_id, tenant_id, display_name) VALUES (?, ?, ?)",
+        (ME, DEFAULT_TENANT_ID, "本地用户"),
+    )
+    c.commit()
+    create_thread(c, thread_id="s_tx", user_id=ME, role_id="girl", tool_epoch=1)
+    # 同事务的兄弟写入：计数函数若自己提交，这行会跟着提前落盘。
+    c.execute(
+        "INSERT INTO role_card (role_id, user_id, role_name, system_prompt) "
+        "VALUES ('sibling', ?, '兄弟行', '')",
+        (ME,),
+    )
+    if writer == "bump":
+        bump_message_count(c, "s_tx", 1)
+    else:
+        record_message_count(c, "s_tx", 1)
+
+    path = c.execute("PRAGMA database_list").fetchone()[2]
+    second = sqlite3.connect(path)
+    try:
+        seen = second.execute(
+            "SELECT COUNT(*) FROM role_card WHERE role_id = 'sibling'"
+        ).fetchone()[0]
+    finally:
+        second.close()
+    c.rollback()
+    c.close()
+    assert seen == 0, f"{writer} 不许自己提交：同事务的兄弟写入被提前落盘了"
+
+
+# ---------------------------------------------------------------- rename_thread_id
+
+
+def _put_approval(conn, thread_id: str) -> None:
+    conn.execute(
+        "INSERT INTO command_approval (command, thread_id, status) VALUES ('ls', ?, 'pending')",
+        (thread_id,),
+    )
+
+
+def _put_channel(conn, thread_id: str) -> None:
+    conn.execute(
+        "INSERT INTO channel_session (channel, peer, thread_id, user_id) VALUES ('qq', 'p1', ?, ?)",
+        (thread_id, ME),
+    )
+
+
+def test_rename_keeps_the_line_and_everything_hanging_on_it(conn) -> None:
+    """主键级操作：改的是 id，不是"把消息挪走"。行还是那一行（`created_at` 都不许变），
+    挂在旧 id 上的审批与渠道绑定必须跟着走 —— 漏一张就是"命令的上下文没了"
+    （`command_approval.thread_id` 正是从前写死名单漏掉的那张）。"""
+    create_thread(conn, thread_id="s_old", user_id=ME, role_id="girl", tool_epoch=1, title="旧标题")
+    set_distilled_seq(conn, thread_id="s_old", message_count=9)
+    _put_approval(conn, "s_old")
+    _put_channel(conn, "s_old")
+    conn.commit()
+    before = conn.execute(
+        "SELECT created_at, title, distilled_at_seq FROM session_thread WHERE thread_id = 's_old'"
+    ).fetchone()
+
+    rename_thread_id(conn, old="s_old", new="s_new")
+    conn.commit()
+
+    after = conn.execute(
+        "SELECT thread_id, created_at, title, distilled_at_seq FROM session_thread "
+        "WHERE thread_id = 's_new'"
+    ).fetchone()
+    assert after is not None, "消息还挂在新 id 下"
+    assert after["thread_id"] == "s_new"
+    assert tuple(after)[1:] == tuple(before), "改的是 id，标题/游标/建线时刻都不许动"
+    assert thread_exists(conn, "s_old") is False, "旧 id 查不到"
+    assert thread_row(conn, "s_old") is None
+    assert message_count(conn, "s_old") is None
+
+    carriers = dict(
+        conn.execute(
+            "SELECT 'approval', thread_id FROM command_approval UNION ALL "
+            "SELECT 'channel', thread_id FROM channel_session"
+        ).fetchall()
+    )
+    assert carriers == {"approval": "s_new", "channel": "s_new"}
+
+
+def test_rename_does_not_leave_a_copy_behind(conn) -> None:
+    """一次改名只该有**一行**：写成"插新行 + 删旧行"而漏了删，用户就会在侧栏看到两条
+    同名会话，其中一条点进去是空的。"""
+    create_thread(conn, thread_id="s_one", user_id=ME, role_id="girl", tool_epoch=1)
+    rename_thread_id(conn, old="s_one", new="s_renamed")
+    conn.commit()
+    ids = [r["thread_id"] for r in conn.execute("SELECT thread_id FROM session_thread")]
+    assert ids == ["s_renamed"]
+
+
+def test_rename_of_a_missing_id_is_a_silent_no_op(conn) -> None:
+    """**不给返回值**（`-> None`），调用点也不查 rowcount —— 所以它的契约只能是
+    "不存在就什么也不做"：迁移步骤对一批 id 逐个改名，中间某个已经不在了不许把整段重建打断。
+    另一臂同样钉住：不许顺手建出一行 `s_x`。"""
+    create_thread(conn, thread_id="s_keep", user_id=ME, role_id="girl", tool_epoch=1)
+    rename_thread_id(conn, old="s_nope", new="s_x")
+    conn.commit()
+    ids = [r["thread_id"] for r in conn.execute("SELECT thread_id FROM session_thread")]
+    assert ids == ["s_keep"]
+
+
+def test_rename_onto_an_existing_id_raises_and_changes_nothing(conn) -> None:
+    """撞主键 = `IntegrityError`，**不是**悄悄覆盖另一条会话。异常交给调用方的显式事务
+    去回滚（本函数刻意不提交）：这里断言"库里什么都没变"，因为迁移那一步失败时整段重建
+    必须能原样退回。"""
+    create_thread(conn, thread_id="s_a", user_id=ME, role_id="girl", tool_epoch=1)
+    create_thread(conn, thread_id="s_b", user_id=ME, role_id="girl", tool_epoch=1)
+
+    with pytest.raises(sqlite3.IntegrityError):
+        rename_thread_id(conn, old="s_a", new="s_b")
+    conn.rollback()
+
+    ids = sorted(r["thread_id"] for r in conn.execute("SELECT thread_id FROM session_thread"))
+    assert ids == ["s_a", "s_b"], "两条都还在、都还是原名"
+
+
+def test_rename_does_not_commit_so_the_caller_owns_atomicity(conn) -> None:
+    """docstring 明写"不 commit"：整段重建（删表、换名、插回）由调用方的显式事务包起来，
+    这里先提交一次就是给崩溃留一个"表换了一半"的现场。"""
+    create_thread(conn, thread_id="s_tx", user_id=ME, role_id="girl", tool_epoch=1)
+    rename_thread_id(conn, old="s_tx", new="s_tx2")
+    assert conn.in_transaction is True
+    conn.rollback()
+    assert thread_exists(conn, "s_tx") is True and thread_exists(conn, "s_tx2") is False
+
+
+# ---------------------------------------------------------------- thread_display_state
+
+
+def test_display_state_is_the_three_columns_the_ui_echoes(conn) -> None:
+    """PATCH 的回显源：只取 `title` / `model_name` / `agent_mode`。多带一列（比如 `user_id`）
+    就等于把"这一处也读整行"的错觉留给下一个改代码的人 —— 归属判定是 HTTP 语义。"""
+    create_thread(conn, thread_id="s_d", user_id=ME, role_id="girl", tool_epoch=1, title="标题")
+    set_model(conn, "s_d", "m-1")
+    set_mode(conn, "s_d", "agent")
+
+    row = thread_display_state(conn, "s_d")
+    assert row is not None
+    assert _cols(row) == {"title", "model_name", "agent_mode"}
+    assert (row["title"], row["model_name"], row["agent_mode"]) == ("标题", "m-1", "agent")
+
+
+def test_display_state_of_a_fresh_line_is_all_null(conn) -> None:
+    """**空白那一态**：`create_thread` 只落 id/主人/角色/epoch，标题与两档覆盖都还没有 ——
+    界面上"未命名 + 跟随默认"，回显必须如实给 NULL，不许兜成空串或 'chat' 文本
+    （回落是 `resolve_agent_mode` 在 service 层做的，不是这里）。"""
+    create_thread(conn, thread_id="s_blank", user_id=ME, role_id="girl", tool_epoch=1)
+    row = thread_display_state(conn, "s_blank")
+    assert row is not None
+    assert (row["title"], row["model_name"], row["agent_mode"]) == (None, None, None)
+
+
+def test_display_state_tracks_the_explicit_clear_of_both_overrides(conn) -> None:
+    """两档覆盖的**显式清除**也要回显成 NULL（`None` = 回落默认，不是空串/文本 'None'）。"""
+    create_thread(conn, thread_id="s_clear", user_id=ME, role_id="girl", tool_epoch=1, title="t")
+    set_model(conn, "s_clear", "m-1")
+    set_mode(conn, "s_clear", "agent")
+    set_model(conn, "s_clear", None)
+    set_mode(conn, "s_clear", None)
+    row = thread_display_state(conn, "s_clear")
+    assert (row["title"], row["model_name"], row["agent_mode"]) == ("t", None, None)
+
+
+def test_display_state_of_a_line_whose_role_is_gone(conn) -> None:
+    """**角色已删那一臂**：角色 CRUD 的常规后果。这一处必须照旧回显 —— PATCH 端点靠它
+    在 `role_name_of` 降级（`RoleNotFound` → `None`）之后仍然把标题回给用户；
+    从前缺那份降级，于是"只改个标题"撞上这条会话就 500（审查报告 M1，已复现）。
+    降级本身不在这里测（它读 `role_card`，不读本列集），这里钉的是"本列集不受影响"。"""
+    _seed_role(conn, "gone", "已删的角色")
+    create_thread(conn, thread_id="s_orphan", user_id=ME, role_id="gone", tool_epoch=1)
+    set_title(conn, "s_orphan", "改过标题")
+    conn.execute("DELETE FROM role_card WHERE role_id = 'gone'")
+    conn.commit()
+
+    row = thread_display_state(conn, "s_orphan")
+    assert row is not None
+    assert _cols(row) == {"title", "model_name", "agent_mode"}
+    assert row["title"] == "改过标题"
+    assert (
+        conn.execute("SELECT COUNT(*) FROM session_thread WHERE thread_id = 's_orphan'").fetchone()[
+            0
+        ]
+        == 1
+    ), "会话本身还在"
+
+
+def test_display_state_is_none_for_a_missing_line(conn) -> None:
+    """缺行 = None，让 PATCH 端点的 `if row else None` 那条降级生效。"""
+    assert thread_display_state(conn, "s_nope") is None
+    assert thread_display_state(conn, "") is None
