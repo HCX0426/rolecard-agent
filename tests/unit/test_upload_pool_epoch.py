@@ -91,3 +91,126 @@ def test_submit_processing_propagates_request_epoch(monkeypatch: pytest.MonkeyPa
 
 class _NullTracer:
     def emit(self, *_a: Any, **_k: Any) -> None: ...
+
+
+# ---------------------------------------------------------------- 登记与提交的先后（2026-12-27）
+
+
+def _upload_piece(task_id: str) -> Any:
+    """最小 `PersistedUpload` 替身：只带 `submit_processing` 会摸的几个字段。"""
+    from typing import cast
+
+    from rolecard_agent.core.ingest.upload_service import PersistedUpload
+
+    class _P:
+        reused = False
+        safe_name = "a.txt"
+        target = None
+        parseable = True
+
+    _P.task_id = task_id
+    return cast(PersistedUpload, _P())
+
+
+def _submit(upload: Any, ing: Any) -> bool:
+    from typing import cast
+
+    from rolecard_agent.core.ingest.ingestion import IngestionService
+    from rolecard_agent.rag.retriever import KnowledgeBase
+
+    return upload_service.submit_processing(
+        upload,
+        thread_id="s_t",
+        ingestion=cast(IngestionService, ing),
+        knowledge=cast(KnowledgeBase, object()),
+        knowledge_scope="default",
+        ocr_candidates=None,
+        tracer=_NullTracer(),
+        sink=lambda _o: None,
+    )
+
+
+class _RecordingIng:
+    def __init__(self) -> None:
+        self.errors: list[str] = []
+
+    def record_failure(self, _tid: str, err: str) -> None:
+        self.errors.append(err)
+
+
+def test_task_is_visible_as_running_the_instant_submit_returns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """提交返回的那一刻，任务必须已经**读得到在跑**。
+
+    从前是 `_RUNNING[id] = submit_with_context(...)`：提交先发生、登记后执行，
+    中间那一刻 `is_running` 回 False，而进度端点把 `running=False && status=pending`
+    读成"终局"。门禁实测读到 `{'status': 'pending', 'running': False}`，任务其实
+    已经受理、正在池里排队 —— 那是一次"状态与事实背离"，只是它长得像正常终局。
+    """
+    import threading
+    import time
+
+    gate = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="upload-race-t")
+    monkeypatch.setattr(upload_service, "_UPLOAD_POOL", pool)
+
+    def slow_process(*_a: Any, **_k: Any) -> Any:
+        gate.wait(10)  # 卡住 worker，让"刚受理"那一刻可被观测
+        raise RuntimeError("收工")
+
+    monkeypatch.setattr(upload_service, "process_upload", slow_process)
+    upload = _upload_piece("ing_race_visible")
+    try:
+        assert _submit(upload, _RecordingIng()) is True
+        assert upload_service.is_running("ing_race_visible") is True, (
+            "提交已返回却读不到在跑 —— 进度端点会把'刚受理'读成'终局 pending'"
+        )
+    finally:
+        gate.set()
+        pool.shutdown(wait=True)
+        with upload_service._RUNNING_GUARD:  # noqa: SLF001 - 判据本身要问那本账
+            upload_service._RUNNING.pop("ing_race_visible", None)  # noqa: SLF001
+    # 等 worker 收尾，别把线程留给下一个用例
+    deadline = time.monotonic() + 10
+    while upload_service.is_running("ing_race_visible") and time.monotonic() < deadline:
+        threading.Event().wait(0.02)
+
+
+def test_a_worker_that_finishes_immediately_leaves_no_dead_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """worker 跑得比主线程登记还快时，账上不许残留一条已完成的死记录。
+
+    那个形状有两个后果，都实测复现过：`is_running` 永远 False（读起来像"跑完了"，
+    实际是"登记坏了"），而 `_RUNNING` 里永久留着一条永不回收的 future —— 每次上传
+    漏一条，进程活得越久漏得越多。
+    """
+    import threading
+    import time
+
+    pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="upload-fast-t")
+    monkeypatch.setattr(upload_service, "_UPLOAD_POOL", pool)
+
+    def instant_fail(*_a: Any, **_k: Any) -> Any:
+        raise RuntimeError("秒失败")
+
+    monkeypatch.setattr(upload_service, "process_upload", instant_fail)
+    ing = _RecordingIng()
+    try:
+        for i in range(20):
+            tid = f"ing_fast_{i}"
+            assert _submit(_upload_piece(tid), ing) is True
+        deadline = time.monotonic() + 10
+        while len(ing.errors) < 20 and time.monotonic() < deadline:
+            threading.Event().wait(0.02)
+        assert len(ing.errors) == 20, "兜底没把每一次失败都记下来"
+        # 全部跑完之后，账本必须回到空 —— 残留一条就是漏一条
+        with upload_service._RUNNING_GUARD:  # noqa: SLF001
+            leftovers = [k for k in upload_service._RUNNING if k.startswith("ing_fast_")]  # noqa: SLF001
+        assert leftovers == [], f"账上残留已完成的死记录：{leftovers}"
+    finally:
+        pool.shutdown(wait=True)
+        with upload_service._RUNNING_GUARD:  # noqa: SLF001
+            for i in range(20):
+                upload_service._RUNNING.pop(f"ing_fast_{i}", None)  # noqa: SLF001

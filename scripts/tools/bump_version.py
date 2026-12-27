@@ -243,9 +243,15 @@ def _artifacts_module(root: Path) -> Any:
 def register_vector(root: Path, version: str, *, dry_run: bool = False) -> bool:
     """把本次的安装包名登记进向量表；返回是否真的加了（幂等：已在表里就 False）。
 
-    **整表读改写**，不做文本替换：这张表的 `_why` 说明里本来就有「0.5.1-beta.1」这类
-    **与条目同形**的字符串，按文本找锚点迟早会插到说明里去 —— 那不会红，只会让说明被悄悄改坏。
-    `ensure_ascii=False` + `indent=2` 保持原样式，末尾补一个换行。
+    **读表是为了判重与校验，写盘是往 `vectors` 数组末尾插一行** —— 不是整表重排。
+    整表 `json.dumps` 会把每条压成六行的展开式，一跑就 diff 一百多行（2026-12-27 实测
+    `0.7.6` 那次 `config/artifact-name-vectors.json` 变了 131 行，全是排版）；这张表是
+    给人读的，条目一行一条正是它的样子。
+
+    为什么不做**全文**文本替换：`_why` 那几段说明里本来就有「0.5.1-beta.1」这类
+    **与条目同形**的字符串，按文本找锚点迟早会插到说明里去 —— 那不会红，只会让说明被
+    悄悄改坏。所以插点只认 `"vectors": [` 之后那一串、最后一个 `}` 的位置，用
+    `json` 解析出来的条目数对账：插入前后解析结果必须正好多一条。
 
     表不在就抛：静默跳过等于"这次版本的判据又没被走到"，而它仍然是绿的 —— 正是要防的形状。
     """
@@ -270,11 +276,46 @@ def register_vector(root: Path, version: str, *, dry_run: bool = False) -> bool:
     if dry_run:
         return True
 
-    vectors.append({"name": name, "version": parsed[0], "arch": parsed[1]})
-    path.write_text(
-        json.dumps(table, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline=""
-    )
+    text = path.read_text(encoding="utf-8")
+    new_line = f'    {{ "name": "{name}", "version": "{parsed[0]}", "arch": "{parsed[1]}" }}'
+    updated = _insert_vector_line(text, new_line, expected_count=len(vectors) + 1)
+    path.write_text(updated, encoding="utf-8", newline="")
     return True
+
+
+def _insert_vector_line(text: str, new_line: str, *, expected_count: int) -> str:
+    """往 `vectors` 数组末尾插一行单行条目；插入后解析回来对账，数目不对就抛。
+
+    判据放在"解析回来数一数"上而不是"字符串改对了没有"：后者只能证明我改了自己想改的
+    那一处，证明不了这张表还是一张能读的表。
+    """
+    import json
+
+    start = text.find('"vectors"')
+    if start < 0:
+        raise VersionPlaceMissing(f"{VECTORS} 里找不到 vectors 那一串条目")
+    # 数组的闭括号：从 `"vectors"` 往后第一个顶格 `]` —— 说明段里没有顶格 `]`。
+    end = text.find("\n  ]", start)
+    if end < 0:
+        raise VersionPlaceMissing(f"{VECTORS} 的 vectors 数组找不到结尾")
+    body = text[start:end]
+    # 最后一条的结尾：最后一个 `}`。原最后一条**没有**尾逗号（它是 JSON 数组的末尾），
+    # 新条目要成为新的末尾 —— 所以给原末尾补逗号，新条目不带逗号。
+    last = body.rfind("}")
+    if last < 0:
+        raise VersionPlaceMissing(f"{VECTORS} 的 vectors 是空数组，没有可接的位置")
+    head = text[: start + last + 1]
+    if not head.rstrip().endswith(","):
+        head = head.rstrip() + ","
+    updated = head + "\n" + new_line + text[start + last + 1 :]
+
+    parsed = json.loads(updated)
+    if len(parsed["vectors"]) != expected_count:
+        raise VersionPlaceMissing(
+            f"往 {VECTORS} 插了一行，但解析回来是 {len(parsed['vectors'])} 条"
+            f"（应为 {expected_count}）—— 插入位置不对，别让它静默坏掉"
+        )
+    return updated
 
 
 def ensure_changelog(root: Path) -> str:

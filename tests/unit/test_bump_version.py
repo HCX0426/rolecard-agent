@@ -32,14 +32,22 @@ _CHANGELOG = """# 变更史
 - 旧的一节
 """
 
-_VECTORS = {
-    "_why": ["安装包名的解析口径，仓库里有**两份实现**……", "同一天还量出第二处分叉：0.5.1-beta.1"],
-    "vectors": [
-        {"name": "rolecard-agent-0.3.0-x64.exe", "version": "0.3.0", "arch": "x64"},
-        {"name": "rolecard-agent-0.5.1-beta.1-x64.exe", "version": "0.5.1-beta.1", "arch": "x64"},
-        {"name": "rolecard-agent-0.4.2.exe", "version": None},
-    ],
+#: 向量表的**真实排版**：条目一行一条，最后一条没有尾逗号。照抄成 `json.dumps(indent=2)`
+#: 的话，夹具与真文件不是一个形状 —— 而"登记只多一行"这条判据恰恰只在真排版下成立。
+_VECTORS_TEXT = """{
+  "_why": [
+    "安装包名的解析口径，仓库里有**两份实现**……",
+    "同一天还量出第二处分叉：0.5.1-beta.1"
+  ],
+  "vectors": [
+    { "name": "rolecard-agent-0.3.0-x64.exe", "version": "0.3.0", "arch": "x64" },
+    { "name": "rolecard-agent-0.5.1-beta.1-x64.exe", "version": "0.5.1-beta.1", "arch": "x64" },
+    { "name": "rolecard-agent-0.4.2.exe", "version": null }
+  ]
 }
+"""
+
+_VECTORS = json.loads(_VECTORS_TEXT)
 
 
 def _fake_repo(root: pathlib.Path, version: str = "0.3.0") -> pathlib.Path:
@@ -74,9 +82,7 @@ def _fake_repo(root: pathlib.Path, version: str = "0.3.0") -> pathlib.Path:
         encoding="utf-8",
     )
     (root / "CHANGELOG.md").write_text(_CHANGELOG, encoding="utf-8")
-    (root / bv.VECTORS).write_text(
-        json.dumps(_VECTORS, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    (root / bv.VECTORS).write_text(_VECTORS_TEXT, encoding="utf-8")
     return root
 
 
@@ -130,6 +136,36 @@ def test_dry_run_不落盘(tmp_path: pathlib.Path) -> None:
     result = bv.bump(repo, "0.4.0", date="2026-10-07", sections={}, dry_run=True)
     assert result["vector_added"] is True, "预演也要报出'这次会加一行'"
     assert (repo / bv.VECTORS).read_text(encoding="utf-8") == before
+
+
+def test_向量登记只多一行_不重排整张表(tmp_path: pathlib.Path) -> None:
+    """登记一个新版本只该多一行，不该把整张表重排。
+
+    从前的写法是整表 `json.loads` + `json.dumps(indent=2)`：一跑就把每条单行条目压成
+    六行展开式。2026-12-27 实测 `0.7.6` 那次 `config/artifact-name-vectors.json` 变了
+    131 行，全是排版 —— 表是给人读的，条目一行一条正是它的样子。
+    """
+    repo = _fake_repo(tmp_path)
+    path = repo / bv.VECTORS
+    before = path.read_text(encoding="utf-8")
+    assert bv.register_vector(repo, "0.4.0") is True
+    after = path.read_text(encoding="utf-8")
+
+    before_lines = before.splitlines()
+    after_lines = after.splitlines()
+    assert len(after_lines) == len(before_lines) + 1, "只该多一行"
+    # 除"数组最后一条"（它要补尾逗号）与收尾两行外，原有每一行逐字还在、顺序也没变
+    keep = len(before_lines) - 3
+    assert after_lines[:keep] == before_lines[:keep], "原有条目被重排了"
+    assert after_lines[keep] == before_lines[keep] + ",", "原最后一条应补上尾逗号"
+    # 新条目紧接在原最后一条之后（不带尾逗号 —— 它成了新的末尾）
+    assert after_lines[keep + 1].strip() == (
+        '{ "name": "rolecard-agent-0.4.0-x64.exe", "version": "0.4.0", "arch": "x64" }'
+    )
+    assert after_lines[-2].strip() == "]"
+    assert after_lines[-1].strip() == "}"
+    # 说明段一个字符都不许动
+    assert json.loads(after)["_why"] == json.loads(before)["_why"]
 
 
 def test_向量表不在就当场报错而不是跳过(tmp_path: pathlib.Path) -> None:

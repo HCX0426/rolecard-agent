@@ -490,61 +490,102 @@ def submit_processing(
     只是从请求头挪进了轮询）；**投送说明失败不许把成功记成失败**（索引已建成、台账
     indexed 是真相），只在轨迹里留痕。
     """
+    # ⚠ **整段都在锁外**（2026-12-27）。`ThreadPoolExecutor.submit` 可能同步把任务跑完
+    # （单 worker 池、任务极短时就是），worker 一进 finally 就要 `_RUNNING_GUARD` ——
+    # 持着这把锁去 submit 等于让 worker 在同一把锁上死等，整条池永久卡死。
+    # 实测现场：一次改动让 `test_submit_processing_propagates_request_epoch` 挂到超时。
     with _RUNNING_GUARD:
         existing = _RUNNING.get(p.task_id)
         if existing is not None and not existing.done():
             return False
 
+        # **先占位、再提交**（2026-12-27）。反过来写有两个竞态，都实测复现过：
+        #
+        #   ① 提交先返回、登记后执行 —— 中间那一刻 `_RUNNING` 里没有这个 id，
+        #      `is_running` 回 False，进度端点据此把"刚起"读成"终局 pending"。
+        #      门禁就是撞在这上面：读到 `{'status': 'pending', 'running': False}`，
+        #      而任务其实已经受理、正在池里排队。
+        #   ② worker 跑得极快、在主线程登记之前就跑完并摘牌 —— 那次 pop 落空，
+        #      随后主线程把一个**已完成**的 future 写进去，于是 `is_running` 永远
+        #      False，`_RUNNING` 里永久残留一条死记录。
+        #
+        # 占位用一枚"还没提交"的 future：它在提交那一刻之前既不 done、也不会被误摘。
+        # ⚠ 提交**必须放到锁外**（见下面 `submit_with_context` 那行）：持着
+        # `_RUNNING_GUARD` 去 submit，worker 若立刻跑进 finally 就会在同一把锁上死等 ——
+        # 单 worker 池里那就是整条池永久卡死（2026-12-27 实测：一次改动让
+        # `test_submit_processing_propagates_request_epoch` 直接挂到超时）。
+        placeholder: Future[None] = Future()
+        _RUNNING[p.task_id] = placeholder
+        # worker 可能抢在 `submitted` 绑定之前跑进 finally —— 先给个初值，摘牌判据
+        # 自然落在"占位"那一支上，不会抛 UnboundLocalError（那会把一次成功的上传记成 failed）。
+        submitted: Future[None] | None = None
+
         def _run() -> None:
+            # **摘牌挂在最外层的 finally 上**（2026-12-27）：从前它挂在 `sink(outcome)` 那个
+            # try 上，而解析硬失败与兜底两条路都是 `return` 出去的 —— `finally` 根本轮不到，
+            # 于是账上永久留一条死记录（实测 5 次上传漏 5 条）。凡是要摘牌的路径都必须经过这里。
             try:
-                outcome = process_upload(
-                    p,
-                    thread_id=thread_id,
-                    ingestion=ingestion,
-                    knowledge=knowledge,
-                    knowledge_scope=knowledge_scope,
-                    ocr_candidates=ocr_candidates,
-                    tracer=tracer,
-                )
-            except UploadUnreadable:
-                return  # 台账已 failed：进度端点读得到
-            except Exception as exc:  # noqa: BLE001 — 后台兜底：编程错也要落成 failed，
-                # 不留"running 永远 True、台账永远 pending"的悬空形状。
-                # 连记账都失败就留 pending：重传这条路会自愈（既有语义），这里只管别悬空。
-                # **留 pending 但不许无声**（2026-10-26 CI 现场定案）：CI 上出现过
-                # "pending 34 秒不终局"的悬空（run 40379234206），轨迹里一行都没有 ——
-                # record_failure 自己炸（DB 连接代际/锁）就是当年的现场。兜底失败至少
-                # 落一条 trace，进度端点读不到的"为什么"轨迹里必须读得到。
-                recorded = False
-                with contextlib.suppress(Exception):
-                    ingestion.record_failure(p.task_id, f"{type(exc).__name__}: {exc}")
-                    recorded = True
-                if not recorded:
+                try:
+                    outcome = process_upload(
+                        p,
+                        thread_id=thread_id,
+                        ingestion=ingestion,
+                        knowledge=knowledge,
+                        knowledge_scope=knowledge_scope,
+                        ocr_candidates=ocr_candidates,
+                        tracer=tracer,
+                    )
+                except UploadUnreadable:
+                    return  # 台账已 failed：进度端点读得到
+                except Exception as exc:  # noqa: BLE001 — 后台兜底：编程错也要落成 failed，
+                    # 不留"running 永远 True、台账永远 pending"的悬空形状。
+                    # 连记账都失败就留 pending：重传这条路会自愈（既有语义），这里只管别悬空。
+                    # **留 pending 但不许无声**（2026-10-26 CI 现场定案）：CI 上出现过
+                    # "pending 34 秒不终局"的悬空（run 40379234206），轨迹里一行都没有 ——
+                    # record_failure 自己炸（DB 连接代际/锁）就是当年的现场。兜底失败至少
+                    # 落一条 trace，进度端点读不到的"为什么"轨迹里必须读得到。
+                    recorded = False
+                    with contextlib.suppress(Exception):
+                        ingestion.record_failure(p.task_id, f"{type(exc).__name__}: {exc}")
+                        recorded = True
+                    if not recorded:
+                        tracer.emit(
+                            TraceEvent(
+                                event="upload_task_stuck_pending",
+                                thread_id=thread_id,
+                                error=f"{type(exc).__name__}: {exc}",
+                                detail={"task_id": p.task_id, "record_failure": "failed-too"},
+                            )
+                        )
+                    return
+                try:
+                    sink(outcome)
+                except Exception as exc:  # noqa: BLE001
                     tracer.emit(
                         TraceEvent(
-                            event="upload_task_stuck_pending",
+                            event="upload_completion_note_failed",
                             thread_id=thread_id,
                             error=f"{type(exc).__name__}: {exc}",
-                            detail={"task_id": p.task_id, "record_failure": "failed-too"},
+                            detail={"task_id": p.task_id},
                         )
                     )
-                return
-            try:
-                sink(outcome)
-            except Exception as exc:  # noqa: BLE001
-                tracer.emit(
-                    TraceEvent(
-                        event="upload_completion_note_failed",
-                        thread_id=thread_id,
-                        error=f"{type(exc).__name__}: {exc}",
-                        detail={"task_id": p.task_id},
-                    )
-                )
             finally:
                 with _RUNNING_GUARD:
-                    _RUNNING.pop(p.task_id, None)
+                    # 只摘自己这一张牌（占位，或换上的真 future）。池里同一个 task_id
+                    # 绝不会有两个在飞（上面那道 `existing.done()` 闸），但把"是不是我的"
+                    # 写清楚，免得将来有人加第二条提交路径时，前一个的 finally 把后一个的
+                    # 登记摘掉。
+                    if _RUNNING.get(p.task_id) in (placeholder, submitted):
+                        _RUNNING.pop(p.task_id, None)
 
-        _RUNNING[p.task_id] = submit_with_context(_UPLOAD_POOL, _run)
+    # 占位登记完毕、锁已放掉，这时才提交（理由见上面那条 ⚠）。
+    # worker 可能在这之后、换牌之前就跑完并摘牌 —— 所以换牌前必须确认占位仍在，
+    # 否则会把一枚**已完成**的 future 写回去：`is_running` 永远 False，而 `_RUNNING`
+    # 里永久残留一条死记录（就是上面 ② 那个竞态）。
+    submitted = submit_with_context(_UPLOAD_POOL, _run)
+    with _RUNNING_GUARD:
+        if _RUNNING.get(p.task_id) is placeholder:
+            _RUNNING[p.task_id] = submitted
     return True
 
 
@@ -657,25 +698,38 @@ def submit_scope_import(
         if existing is not None and not existing.done():
             return False
 
+        # 与 `submit_processing` 同一套排布：先占位、锁外提交、换牌前确认占位仍在。
+        # 持锁 submit 会让就地跑起来的 worker 在同一把不可重入的锁上死等 —— 这里是
+        # 2026-12-27 一起修的第二处（`test_直导后台吞可读失败与兜底记账` 抓到）。
+        placeholder: Future[None] = Future()
+        _RUNNING[p.task_id] = placeholder
+        submitted: Future[None] | None = None
+
         def _run() -> None:
             try:
-                process_scope_import(
-                    p,
-                    scope=scope,
-                    ingestion=ingestion,
-                    knowledge=knowledge,
-                    ocr_candidates=ocr_candidates,
-                    tracer=tracer,
-                )
-            except UploadUnreadable:
-                return  # 台账已 failed：进度端点读得到
-            except Exception as exc:  # noqa: BLE001 — 后台兜底与 submit_processing 同族
-                with contextlib.suppress(Exception):
-                    ingestion.record_failure(p.task_id, f"{type(exc).__name__}: {exc}")
-                return
+                try:
+                    process_scope_import(
+                        p,
+                        scope=scope,
+                        ingestion=ingestion,
+                        knowledge=knowledge,
+                        ocr_candidates=ocr_candidates,
+                        tracer=tracer,
+                    )
+                except UploadUnreadable:
+                    return  # 台账已 failed：进度端点读得到
+                except Exception as exc:  # noqa: BLE001 — 后台兜底与 submit_processing 同族
+                    with contextlib.suppress(Exception):
+                        ingestion.record_failure(p.task_id, f"{type(exc).__name__}: {exc}")
+                    return
             finally:
+                # 摘牌挂在最外层：两条 `return` 也要经过这里，否则账上永久留一条死记录。
                 with _RUNNING_GUARD:
-                    _RUNNING.pop(p.task_id, None)
+                    if _RUNNING.get(p.task_id) in (placeholder, submitted):
+                        _RUNNING.pop(p.task_id, None)
 
-        _RUNNING[p.task_id] = submit_with_context(_UPLOAD_POOL, _run)
+    submitted = submit_with_context(_UPLOAD_POOL, _run)
+    with _RUNNING_GUARD:
+        if _RUNNING.get(p.task_id) is placeholder:
+            _RUNNING[p.task_id] = submitted
     return True

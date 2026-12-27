@@ -242,18 +242,18 @@ def test_解析出空文本只到_parsed(tmp_path: pathlib.Path, monkeypatch: py
 
 @pytest.fixture
 def inline_pool(monkeypatch: pytest.MonkeyPatch):
-    """把 submit_with_context 换成就地执行：后台线程的异常路径在同步测试里可断言。"""
+    """把 submit_with_context 换成就地执行：后台线程的异常路径在同步测试里可断言。
+
+    ⚠ 从前这里要手工 `release()` / `acquire()` 一把 `_RUNNING_GUARD`：那时提交发生在
+    持锁期间，就地执行会让 `_run` 的 finally 在同一把不可重入的锁上死等。2026-12-27
+    把提交挪到锁外之后（持锁 submit 本身就会卡死单 worker 池），这里不需要了 ——
+    就地跑与真线程跑走的是同一条加锁路径。
+    """
 
     def fake(_pool: object, fn: object) -> Future:
         fut: Future = Future()
         fut.set_result(None)
-        # 调用方（submit_*）此刻正握着 `_RUNNING_GUARD`，而 `_run` 的 finally 也要它 ——
-        # 锁不可重入，就地跑之前必须先交还、跑完再拿回，进出 with 的配对原样成立。
-        us._RUNNING_GUARD.release()
-        try:
-            fn()  # type: ignore[operator]
-        finally:
-            us._RUNNING_GUARD.acquire()
+        fn()  # type: ignore[operator]
         return fut
 
     monkeypatch.setattr(us, "submit_with_context", fake)
