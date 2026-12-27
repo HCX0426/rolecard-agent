@@ -401,3 +401,20 @@ def session_list_rows(conn: SqlConnection, user_id: str) -> list[Any]:
             (user_id,),
         ).fetchall()
     )
+
+
+def role_threads(conn: SqlConnection, role_id: str, *, user_id: str) -> list[Any]:
+    """某个角色的全部会话行（角色卡导出历史时用）。
+
+    与 `session_list_rows` 的区别只在过滤条件：那一份是侧栏的"我的全部会话"，
+    这一份是"**这个角色的**会话"—— 导出必须只带这个角色的，带多了就是把别人的私事
+    塞进这张卡。顺序按创建时间正序：导回去时线程之间的先后与原来一致。
+    """
+    return list(
+        conn.execute(
+            "SELECT thread_id, title, model_name, agent_mode, created_at, updated_at"
+            " FROM session_thread WHERE current_role_id = ? AND user_id = ?"
+            " ORDER BY created_at, thread_id",
+            (role_id, user_id),
+        ).fetchall()
+    )

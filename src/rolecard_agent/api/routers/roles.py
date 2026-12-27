@@ -32,7 +32,7 @@ from rolecard_agent.core.memory import (
 from rolecard_agent.core.memory import (
     set_pinned as memory_set_pinned,
 )
-from rolecard_agent.core.proactive import timeline
+from rolecard_agent.core.proactive import proactive_state, timeline
 from rolecard_agent.features.card_import import (
     CardImportError,
     build_st_v2_card,
@@ -154,6 +154,23 @@ def import_role_card(
                 memory_set_pinned(
                     ctx.conn, user_id=ctx.current_user(), item_id=stored["id"], pinned=True
                 )
+    result.report["memory_items_written"] = written
+    # 关系数值与对话历史（2026-12-27）：与记忆同一条路 —— 有才写，没有就一个字不动。
+    restored_relationship = False
+    if result.relationship:
+        try:
+            restored_relationship = _restore_relationship(ctx, created.role_id, result.relationship)
+        except Exception as exc:  # noqa: BLE001 - 卡已经建好了，关系没写进去要如实说
+            result.report["relationship_error"] = str(exc)[:200]
+    result.report["relationship_restored"] = restored_relationship
+    if result.sessions:
+        try:
+            done_s, done_m = _restore_sessions(ctx, created.role_id, result.sessions)
+        except Exception as exc:  # noqa: BLE001 - 同上
+            result.report["sessions_error"] = str(exc)[:200]
+            done_s = done_m = 0
+        result.report["sessions_restored"] = done_s
+        result.report["messages_restored"] = done_m
     ctx.audit.log(
         actor=actor.id,
         action="import_role_card",
@@ -162,9 +179,10 @@ def import_role_card(
             "source_name": result.report.get("source_name"),
             "spec": result.report.get("spec"),
             "memory_items": written,
+            "relationship": restored_relationship,
+            "sessions": result.report.get("sessions_restored", 0),
         },
     )
-    result.report["memory_items_written"] = written
     return {"role": created.model_dump(mode="json"), "report": result.report}
 
 
@@ -259,6 +277,144 @@ def tools_catalog(ctx: AppContext = Depends(get_context)) -> object:
     return {"kernel": kernel, "domains": domains}
 
 
+def _export_relationship(ctx: AppContext, role_id: str) -> dict[str, Any] | None:
+    """把关系数值抄成可随卡走的形状；没这行就回 None。
+
+    `affinity` 是"她跟你处到哪一步"的数：从前它只在库里，换机就归零，而她下次开口
+    的语气立刻跟着变。语句与口径都在 `core/proactive/proactive_state.exportable()`。
+    """
+    return proactive_state.exportable(ctx.conn, role_id, user_id=ctx.current_user())
+
+
+def _export_sessions(ctx: AppContext, role_id: str) -> list[dict[str, Any]]:
+    """这个角色的会话 + 每个会话的消息（**每条线程的最新快照**就是全部真相）。
+
+    为什么只取最新一条检查点：langgraph 每轮写的是**整份 state 快照**而不是增量
+    （`storage/checkpointer.py` 的模块 docstring 记着这件事），所以一条线程最新的那个
+    检查点已经含着完整对话历史；祖先快照是"编辑重跑"的历史版本，对换机没有意义。
+
+    读消息走 `graph.get_state`（与前端回放同一个入口），序列化走
+    `message_view.serialize_message`（与前端回放同一个形状）—— 不在这里另写一份，
+    否则"导出的历史"与"界面上看到的历史"迟早是两份不一样的。
+    """
+    from rolecard_agent.api.message_view import serialize_message
+    from rolecard_agent.core.agent.graph import build_graph_config
+    from rolecard_agent.core.sessions import session_service
+    from rolecard_agent.storage import threads as threads_store
+
+    rows = threads_store.role_threads(ctx.conn, role_id, user_id=ctx.current_user())
+    graph = ctx.app_state["graph"]
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        thread_id = str(row["thread_id"])
+        mode = session_service.resolve_agent_mode(row["agent_mode"], ctx.settings)
+        config = build_graph_config(thread_id, ctx.settings, agent_mode=mode == "agent")
+        snapshot = graph.get_state(config)
+        messages = list((snapshot.values or {}).get("messages") or [])
+        out.append(
+            {
+                "thread_id": thread_id,
+                "title": row["title"],
+                "model_name": row["model_name"],
+                "agent_mode": row["agent_mode"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "messages": [serialize_message(m) for m in messages],
+            }
+        )
+    return out
+
+
+def _restore_relationship(ctx: AppContext, role_id: str, relationship: dict[str, Any]) -> bool:
+    """把关系数值写回去（有就覆盖指定列、没有就新建）。语句归 `proactive_state`。"""
+    return proactive_state.restore_exportable(
+        ctx.conn, role_id, relationship, user_id=ctx.current_user()
+    )
+
+
+#: 回放形状的 `role` → langchain 消息类。只认导出侧 `serialize_message` 产得出来的那三种。
+def _message_of(row: dict[str, Any]) -> Any:
+    """把导出时的回放形状还原成 langchain 消息（带 id 与时间戳）。
+
+    `id` 是编辑/删除历史时的寻址依据；回放形状里的 `ts` 背后是
+    `additional_kwargs["created_at"]` —— 不还原它，导回去的历史每一行都没有时间，
+    而"她什么时候说的这句话"在长会话里是要紧信息（测试实测过：只比正文会漏掉它）。
+    """
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    role = str(row.get("role") or "")
+    content = row.get("content") or ""
+    msg_id = row.get("id")
+    extra: dict[str, Any] = {}
+    if row.get("ts"):
+        extra["created_at"] = row["ts"]
+    if role == "user":
+        if row.get("image"):
+            return HumanMessage(
+                content=[
+                    {"type": "text", "text": content},
+                    {"type": "image_url", "image_url": {"url": row["image"]}},
+                ],
+                id=msg_id,
+                additional_kwargs=extra,
+            )
+        return HumanMessage(content=content, id=msg_id, additional_kwargs=extra)
+    if role == "tool":
+        return ToolMessage(
+            content=content,
+            tool_call_id=str(row.get("tool_call_id") or ""),
+            name=str(row.get("name") or ""),
+            id=msg_id,
+            additional_kwargs=extra,
+        )
+    kwargs: dict[str, Any] = {"content": content, "id": msg_id, "additional_kwargs": extra}
+    if row.get("tool_calls"):
+        kwargs["tool_calls"] = row["tool_calls"]
+    return AIMessage(**kwargs)
+
+
+def _restore_sessions(
+    ctx: AppContext, role_id: str, sessions: list[dict[str, Any]]
+) -> tuple[int, int]:
+    """把会话与消息写回去，返回 (会话数, 消息数)。
+
+    已存在的 `thread_id` 跳过而不是覆盖：那是同一台机器上重导同一张卡，
+    覆盖等于把用户在这边新聊的内容抹掉 —— 而"导入"从来不该做减法。
+    """
+    from rolecard_agent.core.agent.graph import build_graph_config
+    from rolecard_agent.core.common.thread_locks import thread_write
+    from rolecard_agent.core.sessions import session_service
+    from rolecard_agent.storage import threads as threads_store
+
+    graph = ctx.app_state["graph"]
+    user_id = ctx.current_user()
+    done_sessions = done_messages = 0
+    for session in sessions:
+        thread_id = session["thread_id"]
+        if threads_store.thread_exists(ctx.conn, thread_id):
+            continue
+        threads_store.create_thread(
+            ctx.conn,
+            thread_id=thread_id,
+            user_id=user_id,
+            role_id=role_id,
+            tool_epoch=ctx.plugins.tool_epoch(),
+            title=session.get("title"),
+        )
+        if session.get("model_name"):
+            session_service.set_model(ctx.conn, thread_id, session["model_name"])
+        mode = session_service.resolve_agent_mode(session.get("agent_mode"), ctx.settings)
+        config = build_graph_config(thread_id, ctx.settings, agent_mode=mode == "agent")
+        messages = [_message_of(row) for row in session["messages"]]
+        with thread_write(thread_id, timeout=session_service.WRITE_WAIT):
+            graph.update_state(config, {"messages": messages, "current_role_id": role_id})
+        # 计数在锁外刷（`bump_message_count` 自己就带 `thread_write`，套在里面会自锁死等）
+        session_service.bump_message_count(ctx.conn, thread_id, len(messages))
+        done_sessions += 1
+        done_messages += len(messages)
+    return done_sessions, done_messages
+
+
 __all__ = ["router"]
 
 
@@ -266,6 +422,8 @@ __all__ = ["router"]
 def export_role_card(
     role_id: str,
     include_memory: Annotated[str | None, Query(max_length=32)] = None,
+    include_relationship: Annotated[bool, Query()] = False,
+    include_sessions: Annotated[bool, Query()] = False,
     ctx: AppContext = Depends(get_context),
     actor: Actor = Depends(get_actor),
 ) -> Response:
@@ -283,6 +441,11 @@ def export_role_card(
     两档都带 `pinned` / `source` / `importance` / `category`：从前只带后三项，
     于是置顶这条**人工信号**在往返里丢掉了 —— 导出再导入，用户亲手钉过的那几条
     变回普通条目。判据见 `tests/role_memory_export_roundtrip.py`。
+
+    **`include_relationship` / `include_sessions`**（2026-12-27）补的是换机的最后两格：
+    好感度这类关系数值（`role_proactive_state`）与对话历史（该角色的会话 + 消息）。
+    两个都默认关，与记忆同一条隐私口径 —— 这三样都是"关于你和她的私事"，
+    导出/分享不该顺手把它们送出去。开关各自独立，想只要其中一样就只开那一样。
     """
     if include_memory not in (None, "pinned_active", "all_active"):
         raise HTTPException(
@@ -315,12 +478,19 @@ def export_role_card(
             }
             for item in picked
         ]
-    payload = build_st_v2_card(card, memory_items)
+    relationship = _export_relationship(ctx, role_id) if include_relationship else None
+    sessions = _export_sessions(ctx, role_id) if include_sessions else None
+    payload = build_st_v2_card(card, memory_items, relationship, sessions)
     ctx.audit.log(
         actor=actor.id,
         action="export_role_card",
         target=role_id,
-        detail={"include_memory": include_memory, "memory_items": len(memory_items or [])},
+        detail={
+            "include_memory": include_memory,
+            "memory_items": len(memory_items or []),
+            "relationship": bool(relationship),
+            "sessions": len(sessions or []),
+        },
     )
     return Response(
         content=json.dumps(payload, ensure_ascii=False, indent=2),

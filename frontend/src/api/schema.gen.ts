@@ -946,6 +946,11 @@ export interface paths {
          *     两档都带 `pinned` / `source` / `importance` / `category`：从前只带后三项，
          *     于是置顶这条**人工信号**在往返里丢掉了 —— 导出再导入，用户亲手钉过的那几条
          *     变回普通条目。判据见 `tests/role_memory_export_roundtrip.py`。
+         *
+         *     **`include_relationship` / `include_sessions`**（2026-12-27）补的是换机的最后两格：
+         *     好感度这类关系数值（`role_proactive_state`）与对话历史（该角色的会话 + 消息）。
+         *     两个都默认关，与记忆同一条隐私口径 —— 这三样都是"关于你和她的私事"，
+         *     导出/分享不该顺手把它们送出去。开关各自独立，想只要其中一样就只开那一样。
          */
         get: operations["export_role_card_api_roles__role_id__export_get"];
         put?: never;
@@ -5619,6 +5624,8 @@ export interface operations {
         parameters: {
             query?: {
                 include_memory?: string | null;
+                include_relationship?: boolean;
+                include_sessions?: boolean;
             };
             header?: never;
             path: {

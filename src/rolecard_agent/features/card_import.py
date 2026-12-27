@@ -75,6 +75,10 @@ class CardImportResult:
     card: RoleCardCreate
     report: dict[str, Any] = field(default_factory=dict)
     memory: list[dict[str, Any]] = field(default_factory=list)
+    #: 关系数值（好感度等）。`None` = 这份卡没带，调用方不该动目标库里已有的那一行。
+    relationship: dict[str, Any] | None = None
+    #: 会话与消息。空列表 = 这份卡没带历史。
+    sessions: list[dict[str, Any]] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------- 载体层（PNG / JSON）
@@ -321,7 +325,77 @@ def parse_sillytavern_card(data: dict[str, Any]) -> CardImportResult:
     except Exception as exc:  # noqa: BLE001 - 形状校验失败要给人话，不能 500
         raise CardImportError(f"卡数据过了映射但没过本仓的形状校验：{exc}") from exc
     report["role_id"] = role_id
-    return CardImportResult(card=card, report=report, memory=_envelope_memory(envelope, report))
+    return CardImportResult(
+        card=card,
+        report=report,
+        memory=_envelope_memory(envelope, report),
+        relationship=_envelope_relationship(envelope, report),
+        sessions=_envelope_sessions(envelope, report),
+    )
+
+
+def _envelope_relationship(
+    envelope: dict[str, Any], report: dict[str, Any]
+) -> dict[str, Any] | None:
+    """信封里的 `relationship`；没有或不认识就回 None（**None 与空字典不是一回事**）。
+
+    回 None = "这份卡没带关系数值"，调用方不该去覆盖目标库里已有的那一行 ——
+    把"没带"当成"归零"，会让导入别家卡时把本机的好感度抹掉。
+    """
+    raw = envelope.get("relationship")
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    affinity = raw.get("affinity")
+    if isinstance(affinity, (int, float)) and not isinstance(affinity, bool):
+        out["affinity"] = float(affinity)
+    elif affinity is not None:
+        report.setdefault("relationship_rejected", []).append("affinity")
+    for key in ("last_interaction_utc", "calibration_json"):
+        value = raw.get(key)
+        if value is None or isinstance(value, str):
+            out[key] = value
+        else:
+            report.setdefault("relationship_rejected", []).append(key)
+    return out or None
+
+
+def _envelope_sessions(envelope: dict[str, Any], report: dict[str, Any]) -> list[dict[str, Any]]:
+    """信封里的 `sessions`：只做形状过滤，坏会话计数进对账单、不硬塞。
+
+    一条会话至少要 `thread_id` 与非空的 `messages` —— 空会话导回去只是噪音。
+    """
+    raw = envelope.get("sessions")
+    if not isinstance(raw, list):
+        return []
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    for entry in raw:
+        if not isinstance(entry, dict):
+            dropped += 1
+            continue
+        thread_id = str(entry.get("thread_id") or "").strip()
+        messages = entry.get("messages")
+        if not thread_id or not isinstance(messages, list) or not messages:
+            dropped += 1
+            continue
+        kept.append(
+            {
+                "thread_id": thread_id,
+                "title": entry.get("title"),
+                "model_name": entry.get("model_name"),
+                "agent_mode": entry.get("agent_mode"),
+                "created_at": entry.get("created_at"),
+                "updated_at": entry.get("updated_at"),
+                "messages": messages,
+            }
+        )
+    if dropped:
+        report["sessions_dropped"] = dropped
+    if kept:
+        report["sessions"] = len(kept)
+        report["messages"] = sum(len(s["messages"]) for s in kept)
+    return kept
 
 
 def _envelope_memory(envelope: dict[str, Any], report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -387,6 +461,8 @@ def _memory_source(raw: object) -> str:
 def build_st_v2_card(
     card: Any,
     memory_items: list[dict[str, Any]] | None = None,
+    relationship: dict[str, Any] | None = None,
+    sessions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """本仓的卡 → ST V2 形状（`spec: "chara_card_v2"`），设计稿 §3 那条"隐私出口"的落地。
 
@@ -405,6 +481,9 @@ def build_st_v2_card(
       * **记忆默认不随卡走**：调用方显式给了 `memory_items`（pinned+active，见路由层
         `?include_memory=pinned_active`）才写进 `data.extensions.rolecard_agent.memory`。
         这是设计稿 §3 的原话口径 —— 导出/分享是卡文件的出口，不是记忆的出口。
+      * **关系状态与对话历史**（2026-12-27）：`relationship`（好感度等关系数值）与
+        `sessions`（该角色的会话与消息）同样只在调用方显式给出时才写。两者都是
+        "关于你和她的私事"，与记忆同一条隐私口径 —— 默认一个都不带。
     """
     data: dict[str, Any] = {
         "name": card.role_name,
@@ -431,5 +510,9 @@ def build_st_v2_card(
     extensions: dict[str, Any] = {"rolecard_agent": envelope}
     if memory_items:
         envelope["memory"] = memory_items
+    if relationship:
+        envelope["relationship"] = relationship
+    if sessions:
+        envelope["sessions"] = sessions
     data["extensions"] = extensions
     return {"spec": "chara_card_v2", "spec_version": "2.0", "data": data}

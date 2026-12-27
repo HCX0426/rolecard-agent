@@ -144,6 +144,61 @@ def save_open_threads(
     return state
 
 
+#: 随卡走的关系数值那几列（角色卡导出/导入用）。**不含** `open_threads` / `recall_at`：
+#: 那是"这台机器上她上次什么时候想开口"的调度缓存，换台机器带过去没有意义，
+#: 带着反而会让新机器一上来就被旧的冷却/话题缓存压住。
+EXPORTABLE_FIELDS: tuple[str, ...] = ("affinity", "last_interaction_utc", "calibration_json")
+
+
+def exportable(conn: SqlConnection, role_id: str, *, user_id: str) -> dict[str, Any] | None:
+    """关系数值 → 可随卡走的形状；**没有这一行就回 None**（不是空字典）。
+
+    `None` 与 `{}` 必须分开：前者是"这份卡没带关系数值、调用方不该动目标库"，
+    后者会被当成"带了、但每一项都空"而去覆盖 —— 导一张别家卡时把本机好感度抹掉。
+    """
+    row = conn.execute(
+        "SELECT affinity, last_interaction_utc, calibration_json"
+        " FROM role_proactive_state WHERE user_id = ? AND role_id = ?",
+        (user_id, role_id),
+    ).fetchone()
+    if row is None:
+        return None
+    return {name: row[name] for name in EXPORTABLE_FIELDS}
+
+
+def restore_exportable(
+    conn: SqlConnection, role_id: str, values: dict[str, Any], *, user_id: str
+) -> bool:
+    """把随卡带来的关系数值写回去；返回是否动了库。
+
+    **只写带来的那几列**：目标库里可能已经有这一行（同机重导同一张卡），
+    而 `open_threads` 这些不该随卡走的列要原样留着 —— 所以是 UPDATE 指定列，
+    不是整行覆盖。
+    """
+    cols = [name for name in EXPORTABLE_FIELDS if name in values]
+    if not cols:
+        return False
+    exists = conn.execute(
+        "SELECT 1 FROM role_proactive_state WHERE user_id = ? AND role_id = ?",
+        (user_id, role_id),
+    ).fetchone()
+    if exists is None:
+        conn.execute(
+            f"INSERT INTO role_proactive_state (user_id, role_id, {', '.join(cols)})"
+            f" VALUES (?, ?, {', '.join('?' * len(cols))})",
+            (user_id, role_id, *(values[c] for c in cols)),
+        )
+    else:
+        assignments = ", ".join(f"{c} = ?" for c in cols)
+        conn.execute(
+            f"UPDATE role_proactive_state SET {assignments}, updated_at = CURRENT_TIMESTAMP"
+            " WHERE user_id = ? AND role_id = ?",
+            (*(values[c] for c in cols), user_id, role_id),
+        )
+    conn.commit()
+    return True
+
+
 def record_recall_open(
     conn: SqlConnection, role_id: str, *, user_id: str, now: datetime
 ) -> ProactiveState:
@@ -173,10 +228,13 @@ __all__ = [
     "AFFINITY_GAIN_PER_OPEN",
     "AFFINITY_MAX",
     "DEFAULT_AFFINITY_THRESHOLD",
+    "EXPORTABLE_FIELDS",
     "ProactiveState",
+    "exportable",
     "get_state",
     "record_interaction",
     "record_recall_open",
+    "restore_exportable",
     "save_open_threads",
     "save_state",
 ]
