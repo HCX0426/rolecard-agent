@@ -6,8 +6,9 @@
 // 菜单本身不关（导入成功后由 RolesPage 把 `open` 设回 false）—— 所以这里不测"点了
 // 菜单项之后自己收起来"，那条是父组件的事，在这里测会把没实现的行为当成事实钉死。
 //
-// 关闭方式以实现为准：没有 Esc / 点外监听，只有菜单底部那颗「关闭示例列表」。
-// 本文件把"没有 Esc"也钉住 —— 哪天有人补了监听，这条会红，提醒他同步改说明。
+// 关闭有三条路：菜单底部那颗「关闭示例列表」、**Esc**、**点菜单外**。后两条是照
+// `components/PetContextMenu.tsx` 的口径补的（这菜单浮在页面按钮上方，用户习惯"点别处就收"）。
+// 监听只在 `open` 为真时挂、关掉/卸载就摘 —— 所以还有一条钉"卸载后不再回回调"。
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -82,12 +83,54 @@ describe("SampleCardMenu 关闭", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("没有 Esc 监听：按 Esc 不关闭（关闭只有按钮这一条路）", () => {
+  it("按 Esc 回 onOpenChange(false)", () => {
     const onOpenChange = vi.fn();
     render(
       <SampleCardMenu open onOpenChange={onOpenChange} importing={false} onPick={() => {}} />,
     );
     fireEvent.keyDown(document, { key: "Escape" });
+    expect(onOpenChange).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("点菜单外（pointerdown）回 onOpenChange(false)", () => {
+    const onOpenChange = vi.fn();
+    render(
+      <SampleCardMenu open onOpenChange={onOpenChange} importing={false} onPick={() => {}} />,
+    );
+    fireEvent.pointerDown(document.body);
+    expect(onOpenChange).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("点菜单里（pointerdown）不回回调 —— 选卡/读说明都不该先被收起", () => {
+    const onOpenChange = vi.fn();
+    render(
+      <SampleCardMenu open onOpenChange={onOpenChange} importing={false} onPick={() => {}} />,
+    );
+    fireEvent.pointerDown(screen.getByText("随包样例，一键导入。"));
+    fireEvent.pointerDown(screen.getByRole("button", { name: /同一张的 PNG 内嵌卡/ }));
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("关着时不挂监听：Esc 与点外都不回回调", () => {
+    const onOpenChange = vi.fn();
+    render(
+      <SampleCardMenu open={false} onOpenChange={onOpenChange} importing={false} onPick={() => {}} />,
+    );
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.pointerDown(document.body);
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("卸载时摘掉监听：再按 Esc / 点外都不回回调（不泄漏）", () => {
+    const onOpenChange = vi.fn();
+    const { unmount } = render(
+      <SampleCardMenu open onOpenChange={onOpenChange} importing={false} onPick={() => {}} />,
+    );
+    unmount();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.pointerDown(document.body);
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 });

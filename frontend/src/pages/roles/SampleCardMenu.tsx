@@ -7,7 +7,14 @@
 //
 // 不管什么：不读角色表、不碰表单、不发请求 —— `onPick` 交回文件名，导入与状态栏
 // 归 RolesPage（导入失败要写进页面顶部那条 Notice，那是页级的事）。
+//
+// 怎么关：底部那颗「关闭示例列表」只服务鼠标随手关，真正托底的是 Esc 与"点外面"。
+// 这菜单浮在页面按钮上方，用户习惯是"点别处就收"，不认那颗按钮。口径照
+// `components/PetContextMenu.tsx`：捕获阶段 `pointerdown`、落在外就关、`Escape` 也关。
+// 没抽共享 hook：全仓量过，这套行为只有那两处（`rg -n pointerdown frontend/src`），
+// 抽早了是过早抽象；第三、四处出现时再收。
 
+import { useEffect, useRef } from "react";
 import { Button } from "../../components/ui";
 
 /** 随包发布的规范样例（离线、无许可证雷区）。ST 官方仓库本身不带成品卡，所以这些是
@@ -39,8 +46,32 @@ export default function SampleCardMenu({
   importing: boolean;
   onPick: (file: string) => void;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  // 只在打开时挂监听：关着还监听等于给整页白挂一个"点哪都回 onOpenChange(false)"。
+  // `onOpenChange` 进了依赖表。量过（临时用例跑一次：`useState` 的 setter 在同一组件重渲后
+  // 引用不变）—— 调用方 `RolesPage` 传的就是 `setShowSamples`，所以重渲不会反复摘挂监听。
+  // 但那是调用方的实现细节，这里不拿它当前提：哪天换成内联箭头函数，靠依赖表重挂才不出幽灵 handler。
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) onOpenChange(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onOpenChange(false);
+    };
+    // 捕获阶段：菜单项自己的 onClick 先跑也无所谓，这一层只负责"落在菜单外就关"，
+    // 不拦默认行为、不 preventDefault。
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", key);
+    };
+  }, [open, onOpenChange]);
+
   return (
-    <div className="relative">
+    <div ref={ref} className="relative">
       <Button
         variant="outline"
         disabled={importing}

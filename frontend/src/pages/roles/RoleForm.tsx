@@ -363,6 +363,7 @@ export default function RoleForm({
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <span className="text-11 text-slate-400">从已有作用域添加：</span>
               <select
+                aria-label="知识作用域"
                 value=""
                 onChange={(e) => {
                   if (e.target.value) onToggleScope(e.target.value);

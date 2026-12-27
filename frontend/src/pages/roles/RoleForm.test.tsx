@@ -294,7 +294,8 @@ describe("RoleForm 知识作用域", () => {
     render(
       <RoleForm {...props({ availableScopes: ["notes", "docs"], onToggleScope })} />,
     );
-    // 这个 select 是裸控件（没有 label 包住，可访问名来自占位 option），所以按选项找它。
+    // 这个 select 不是 label 包的（整块标题是 <div>，见组件里 2026-10-29 那条注释），
+    // 可访问名来自组件上的 `aria-label`；这里仍按选项找，顺带证明"按选项也能定位"。
     const select = screen
       .getAllByRole("combobox")
       .find((el) => Array.from((el as HTMLSelectElement).options).some((o) => o.value === "docs")) as
@@ -305,6 +306,18 @@ describe("RoleForm 知识作用域", () => {
     expect(onToggleScope).not.toHaveBeenCalled();
     fireEvent.change(select, { target: { value: "docs" } });
     expect(onToggleScope).toHaveBeenCalledWith("docs");
+  });
+
+  it("作用域下拉有稳定可访问名「知识作用域」（不靠占位 option 充数）", () => {
+    // 回归钉：这个 select 曾经是裸控件 —— 没有 label 包住，可读名只能来自占位 option
+    // 「＋ 选择作用域…」，读屏念出来是"选择作用域… 下拉框"，而不是"知识作用域"。
+    // 用 `getByRole("combobox", { name })` 取：名字对不上这条就红。
+    // `name` 传字符串 = 可访问名整串相等，所以占位 option 的「＋ 选择作用域…」不算命中。
+    render(<RoleForm {...props({ availableScopes: ["notes", "docs"] })} />);
+    const select = screen.getByRole("combobox", { name: "知识作用域" }) as HTMLSelectElement;
+    expect(Array.from(select.options).some((o) => o.value === "docs")).toBe(true);
+    // 顺带钉唯一性：这条表单里还有「桌宠形象」下拉，名字不能撞（撞了 getByRole 直接抛）。
+    expect(screen.getAllByRole("combobox", { name: "知识作用域" })).toHaveLength(1);
   });
 
   it("没有可选作用域时下拉不出现", () => {
